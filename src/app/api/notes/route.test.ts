@@ -17,15 +17,20 @@ vi.mock("@/lib/blob", () => ({
   uploadNoteFile: vi.fn().mockResolvedValue({ url: "https://blob.vercel-storage.com/notes/x.pdf" }),
 }));
 const sendMock = vi.fn().mockResolvedValue(undefined);
-vi.mock("@/inngest/client", () => ({ inngest: { send: (...args: unknown[]) => sendMock(...args) } }));
+vi.mock("@/inngest/client", () => ({
+  inngest: { send: (...args: unknown[]) => sendMock(...args) },
+  NOTE_UPLOADED_EVENT: "note/uploaded",
+}));
 
 const createMock = vi.fn();
 const findMock = vi.fn();
+const noteSaveMock = vi.fn().mockResolvedValue(undefined);
 vi.mock("@/models/note.model", () => ({
   Note: { create: (...args: unknown[]) => createMock(...args), find: (...args: unknown[]) => findMock(...args) },
 }));
 
 import { auth } from "@clerk/nextjs/server";
+import { NOTE_UPLOADED_EVENT } from "@/inngest/client";
 import { POST, GET } from "./route";
 
 function makeRequest(file: { name: string; type: string; content: string }) {
@@ -38,13 +43,15 @@ describe("POST /api/notes", () => {
   beforeEach(() => {
     vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
     findMock.mockReturnValue({ select: vi.fn().mockResolvedValue([]) });
+    noteSaveMock.mockClear();
+    noteSaveMock.mockResolvedValue(undefined);
     createMock.mockResolvedValue({
       _id: "507f1f77bcf86cd799439011",
       userId: "user_123",
       title: "lecture.pdf",
       fileType: "pdf",
       status: "processing",
-      save: vi.fn().mockResolvedValue(undefined),
+      save: noteSaveMock,
     });
   });
 
@@ -72,9 +79,28 @@ describe("POST /api/notes", () => {
     const body = await res.json();
     expect(body.note.status).toBe("processing");
     expect(sendMock).toHaveBeenCalledWith({
-      name: "note/uploaded",
+      name: NOTE_UPLOADED_EVENT,
       data: { noteId: "507f1f77bcf86cd799439011" },
     });
+  });
+
+  it("marks the note failed and returns 500 when inngest.send fails", async () => {
+    const createdNote = {
+      _id: "507f1f77bcf86cd799439011",
+      userId: "user_123",
+      title: "lecture.pdf",
+      fileType: "pdf",
+      status: "processing",
+      save: noteSaveMock,
+    };
+    createMock.mockResolvedValueOnce(createdNote);
+    sendMock.mockRejectedValueOnce(new Error("event key missing"));
+
+    const res = await POST(makeRequest({ name: "lecture.pdf", type: "application/pdf", content: "pdf bytes" }));
+
+    expect(res.status).toBe(500);
+    expect(noteSaveMock).toHaveBeenCalled();
+    expect(createdNote.status).toBe("failed");
   });
 });
 

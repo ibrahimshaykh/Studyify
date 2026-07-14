@@ -40,6 +40,8 @@ describe("extractNoteTextFn handler", () => {
     const note = await runExtraction({ noteId: "507f1f77bcf86cd799439011" });
 
     expect(fetchMock).toHaveBeenCalledWith("https://blob.vercel-storage.com/notes/x.pdf");
+    expect(note).not.toBeNull();
+    if (!note) throw new Error("unreachable");
     expect(note.status).toBe("ready");
     expect(note.extractedText).toBe("extracted text");
     expect(saveMock).toHaveBeenCalled();

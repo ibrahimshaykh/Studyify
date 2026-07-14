@@ -1,4 +1,4 @@
-import { inngest } from "@/inngest/client";
+import { inngest, NOTE_UPLOADED_EVENT } from "@/inngest/client";
 import { connectDB } from "@/lib/db";
 import { Note } from "@/models/note.model";
 import { extractNoteText } from "@/lib/text-extraction";
@@ -27,7 +27,7 @@ export async function runExtraction({ noteId }: { noteId: string }) {
 }
 
 export const extractNoteTextFn = inngest.createFunction(
-  { id: "extract-note-text", retries: 3, triggers: { event: "note/uploaded" } },
+  { id: "extract-note-text", retries: 3, triggers: { event: NOTE_UPLOADED_EVENT } },
   async ({ event }) => {
     await runExtraction({ noteId: event.data.noteId });
   }

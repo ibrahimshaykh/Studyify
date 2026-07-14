@@ -5,7 +5,7 @@ import { Note } from "@/models/note.model";
 import { validateNoteFile } from "@/lib/validators/note.schema";
 import { notesRatelimit } from "@/lib/rate-limit";
 import { uploadNoteFile } from "@/lib/blob";
-import { inngest } from "@/inngest/client";
+import { inngest, NOTE_UPLOADED_EVENT } from "@/inngest/client";
 import { MAX_USER_STORAGE_BYTES } from "@/lib/constants";
 
 const CONTENT_TYPE_BY_FILE_TYPE: Record<string, string> = {
@@ -70,7 +70,16 @@ export async function POST(request: Request) {
     status: "processing",
   });
 
-  await inngest.send({ name: "note/uploaded", data: { noteId: note._id.toString() } });
+  try {
+    await inngest.send({ name: NOTE_UPLOADED_EVENT, data: { noteId: note._id.toString() } });
+  } catch {
+    note.status = "failed";
+    await note.save();
+    return NextResponse.json(
+      { message: "Failed to queue note processing. Please try uploading again." },
+      { status: 500 }
+    );
+  }
 
   return NextResponse.json({ note }, { status: 201 });
 }
