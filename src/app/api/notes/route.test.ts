@@ -29,7 +29,7 @@ vi.mock("@/models/note.model", () => ({
 }));
 
 import { auth } from "@clerk/nextjs/server";
-import { POST } from "./route";
+import { POST, GET } from "./route";
 
 function makeRequest(file: { name: string; type: string; content: string }) {
   const formData = new FormData();
@@ -103,5 +103,33 @@ describe("POST /api/notes", () => {
     // The mocked after() callback fires without being awaited by POST, so
     // give its internal try/catch a chance to settle before asserting.
     await vi.waitFor(() => expect(saveMock).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("GET /api/notes", () => {
+  beforeEach(() => {
+    vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
+  });
+
+  it("returns 401 when unauthenticated", async () => {
+    vi.mocked(auth).mockResolvedValue({ userId: null } as never);
+    const res = await GET(new Request("http://localhost/api/notes"));
+    expect(res.status).toBe(401);
+  });
+
+  it("returns the user's notes sorted newest-first, paginated", async () => {
+    const sortMock = vi.fn().mockReturnThis();
+    const skipMock = vi.fn().mockReturnThis();
+    const limitMock = vi.fn().mockResolvedValue([{ _id: "1", title: "Note 1" }]);
+    findMock.mockReturnValue({ sort: sortMock, skip: skipMock, limit: limitMock });
+
+    const res = await GET(new Request("http://localhost/api/notes?page=1&pageSize=20"));
+    expect(res.status).toBe(200);
+    expect(findMock).toHaveBeenCalledWith({ userId: "user_123" });
+    expect(sortMock).toHaveBeenCalledWith({ createdAt: -1 });
+    expect(skipMock).toHaveBeenCalledWith(0);
+    expect(limitMock).toHaveBeenCalledWith(20);
+    const body = await res.json();
+    expect(body.notes).toEqual([{ _id: "1", title: "Note 1" }]);
   });
 });

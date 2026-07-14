@@ -79,3 +79,25 @@ export async function POST(request: Request) {
 
   return NextResponse.json({ note }, { status: 201 });
 }
+
+const DEFAULT_PAGE_SIZE = 20;
+
+export async function GET(request: Request) {
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+  }
+
+  await connectDB();
+
+  const { searchParams } = new URL(request.url);
+  const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const pageSize = Math.min(100, Number(searchParams.get("pageSize")) || DEFAULT_PAGE_SIZE);
+
+  const notes = await Note.find({ userId })
+    .sort({ createdAt: -1 })
+    .skip((page - 1) * pageSize)
+    .limit(pageSize);
+
+  return NextResponse.json({ notes });
+}
