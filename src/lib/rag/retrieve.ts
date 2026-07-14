@@ -1,0 +1,97 @@
+// src/lib/rag/retrieve.ts
+import { Chunk } from "@/models/chunk.model";
+import { Note } from "@/models/note.model";
+import { embed, cosineSim } from "@/lib/embeddings";
+
+const MIN_SCORE = 0.18;
+const VECTOR_INDEX = process.env.VECTOR_INDEX || "chunk_vector_index";
+
+export type RetrievedChunk = {
+  text: string;
+  noteId: string;
+  score: number;
+};
+
+let warnedVectorFallback = false;
+
+export async function retrieve(
+  userId: string,
+  query: string,
+  k = 5
+): Promise<RetrievedChunk[]> {
+  if (!query || !query.trim()) return [];
+  const qVec = await embed(query);
+
+  try {
+    return await retrieveAtlas(userId, qVec, k);
+  } catch (err) {
+    if (!warnedVectorFallback) {
+      warnedVectorFallback = true;
+      console.warn(
+        `Atlas Vector Search unavailable (${(err as Error).message}); using in-memory retrieval. ` +
+          `Create the "${VECTOR_INDEX}" vector index on the chunks collection to enable it.`
+      );
+    }
+    return retrieveInMemory(userId, qVec, k);
+  }
+}
+
+// NOTE: userId is a Clerk string, NOT a Mongoose ObjectId — filter by it directly.
+// (The old pre-rewrite app cast this to `new mongoose.Types.ObjectId(userId)`,
+// which does not apply here; Chunk.userId is a plain String field.)
+async function retrieveAtlas(userId: string, qVec: number[], k: number) {
+  const hits = await Chunk.aggregate([
+    {
+      $vectorSearch: {
+        index: VECTOR_INDEX,
+        path: "embedding",
+        queryVector: qVec,
+        numCandidates: Math.max(150, k * 30),
+        limit: k,
+        filter: { userId },
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        text: 1,
+        noteId: 1,
+        score: { $meta: "vectorSearchScore" },
+      },
+    },
+  ]);
+  // Atlas reports cosine as (1 + rawCosine) / 2 — convert back so MIN_SCORE means
+  // the same thing on both the Atlas and in-memory paths.
+  return hits
+    .map((h) => ({ text: h.text, noteId: String(h.noteId), score: h.score * 2 - 1 }))
+    .filter((h) => h.score >= MIN_SCORE);
+}
+
+async function retrieveInMemory(userId: string, qVec: number[], k: number) {
+  const chunks = await Chunk.find({ userId }).select("text noteId embedding");
+  if (!chunks.length) return [];
+  const scored = chunks.map((c) => ({
+    text: c.text,
+    noteId: String(c.noteId),
+    score: cosineSim(qVec, c.embedding),
+  }));
+  scored.sort((a, b) => b.score - a.score);
+  return scored.filter((s) => s.score >= MIN_SCORE).slice(0, k);
+}
+
+export async function sourcesFromHits(
+  hits: RetrievedChunk[]
+): Promise<{ noteId: string; noteName: string }[]> {
+  const uniqueNoteIds = [...new Set(hits.map((h) => h.noteId))];
+  const notes = await Note.find({ _id: { $in: uniqueNoteIds } }).select("title");
+  const titleById = new Map(notes.map((n) => [String(n._id), n.title]));
+
+  const seen = new Set<string>();
+  const out: { noteId: string; noteName: string }[] = [];
+  for (const h of hits) {
+    if (seen.has(h.noteId)) continue;
+    seen.add(h.noteId);
+    out.push({ noteId: h.noteId, noteName: titleById.get(h.noteId) ?? "Untitled note" });
+  }
+  return out;
+}

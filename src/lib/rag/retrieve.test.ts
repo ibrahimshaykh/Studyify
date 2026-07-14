@@ -1,0 +1,84 @@
+// src/lib/rag/retrieve.test.ts
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("@/lib/embeddings", () => ({
+  embed: vi.fn().mockResolvedValue([1, 0, 0]),
+  cosineSim: vi.fn((a: number[], b: number[]) => {
+    // simple real dot-product for these test vectors (all unit-length on one axis)
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  }),
+}));
+
+const aggregateMock = vi.fn();
+const findMock = vi.fn();
+vi.mock("@/models/chunk.model", () => ({
+  Chunk: {
+    aggregate: (...args: unknown[]) => aggregateMock(...args),
+    find: (...args: unknown[]) => findMock(...args),
+  },
+}));
+
+vi.mock("@/models/note.model", () => ({
+  Note: { find: vi.fn().mockReturnValue({ select: vi.fn().mockResolvedValue([]) }) },
+}));
+
+describe("retrieve", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("returns an empty array for an empty query", async () => {
+    const { retrieve } = await import("./retrieve");
+    expect(await retrieve("user_123", "   ")).toEqual([]);
+  });
+
+  it("uses Atlas $vectorSearch when it succeeds, filtering by userId as a plain string", async () => {
+    aggregateMock.mockResolvedValue([
+      { text: "atlas hit", noteId: "note1", score: 0.9 }, // pre-converted score (see retrieve.ts's *2-1 note)
+    ]);
+    const { retrieve } = await import("./retrieve");
+    const hits = await retrieve("user_123", "what is photosynthesis", 5);
+
+    const pipeline = aggregateMock.mock.calls[0][0];
+    expect(pipeline[0].$vectorSearch.filter).toEqual({ userId: "user_123" });
+    expect(hits.length).toBeGreaterThan(0);
+  });
+
+  it("falls back to in-memory scoring when Atlas $vectorSearch throws", async () => {
+    aggregateMock.mockRejectedValue(new Error("$vectorSearch index not found"));
+    findMock.mockReturnValue({
+      select: vi.fn().mockResolvedValue([
+        { text: "relevant chunk", noteId: "note1", embedding: [1, 0, 0] },
+        { text: "irrelevant chunk", noteId: "note2", embedding: [0, 1, 0] },
+      ]),
+    });
+
+    const { retrieve } = await import("./retrieve");
+    const hits = await retrieve("user_123", "relevant query", 5);
+
+    expect(hits[0].text).toBe("relevant chunk");
+    expect(findMock).toHaveBeenCalledWith({ userId: "user_123" });
+  });
+});
+
+describe("sourcesFromHits", () => {
+  it("returns unique note titles, looked up from Note, preserving best-first order", async () => {
+    const { Note } = await import("@/models/note.model");
+    vi.mocked(Note.find).mockReturnValue({
+      select: vi.fn().mockResolvedValue([
+        { _id: "note1", title: "Biology Lecture 1" },
+        { _id: "note2", title: "Chemistry Basics" },
+      ]),
+    } as never);
+
+    const { sourcesFromHits } = await import("./retrieve");
+    const sources = await sourcesFromHits([
+      { text: "a", noteId: "note1", score: 0.9 },
+      { text: "b", noteId: "note1", score: 0.8 }, // duplicate noteId, should be deduped
+      { text: "c", noteId: "note2", score: 0.5 },
+    ]);
+
+    expect(sources).toEqual([
+      { noteId: "note1", noteName: "Biology Lecture 1" },
+      { noteId: "note2", noteName: "Chemistry Basics" },
+    ]);
+  });
+});
