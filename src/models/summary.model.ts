@@ -1,4 +1,4 @@
-import { Schema, model, models, type InferSchemaType } from "mongoose";
+import { Schema, model, models, Model, type InferSchemaType } from "mongoose";
 
 const summarySchema = new Schema(
   {
@@ -12,4 +12,4 @@ const summarySchema = new Schema(
 summarySchema.index({ userId: 1, noteId: 1 }, { unique: true });
 
 export type SummaryDoc = InferSchemaType<typeof summarySchema>;
-export const Summary = models.Summary || model("Summary", summarySchema);
+export const Summary = (models.Summary as Model<SummaryDoc>) || model<SummaryDoc>("Summary", summarySchema);

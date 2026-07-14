@@ -10,6 +10,7 @@ vi.mock("mongoose", () => {
 describe("connectDB", () => {
   beforeEach(() => {
     vi.resetModules();
+    delete (globalThis as any)._mongooseConn;
     process.env.MONGODB_URI = "mongodb://localhost:27017/studify-test";
   });
 

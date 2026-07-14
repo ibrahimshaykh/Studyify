@@ -14,7 +14,10 @@ export function connectDB(): Promise<typeof mongoose> {
   }
 
   if (!global._mongooseConn) {
-    global._mongooseConn = mongoose.connect(uri);
+    global._mongooseConn = mongoose.connect(uri).catch((err) => {
+      global._mongooseConn = undefined;
+      throw err;
+    });
   }
   return global._mongooseConn;
 }

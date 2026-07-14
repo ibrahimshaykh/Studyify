@@ -1,4 +1,4 @@
-import { Schema, model, models, type InferSchemaType } from "mongoose";
+import { Schema, model, models, Model, type InferSchemaType } from "mongoose";
 
 const noteSchema = new Schema(
   {
@@ -22,4 +22,4 @@ const noteSchema = new Schema(
 );
 
 export type NoteDoc = InferSchemaType<typeof noteSchema>;
-export const Note = models.Note || model("Note", noteSchema);
+export const Note = (models.Note as Model<NoteDoc>) || model<NoteDoc>("Note", noteSchema);

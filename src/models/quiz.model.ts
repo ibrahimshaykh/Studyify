@@ -1,4 +1,4 @@
-import { Schema, model, models, type InferSchemaType } from "mongoose";
+import { Schema, model, models, Model, type InferSchemaType } from "mongoose";
 
 const mcqSchema = new Schema(
   {
@@ -38,4 +38,4 @@ const quizSchema = new Schema(
 quizSchema.index({ userId: 1, noteId: 1 }, { unique: true });
 
 export type QuizDoc = InferSchemaType<typeof quizSchema>;
-export const Quiz = models.Quiz || model("Quiz", quizSchema);
+export const Quiz = (models.Quiz as Model<QuizDoc>) || model<QuizDoc>("Quiz", quizSchema);

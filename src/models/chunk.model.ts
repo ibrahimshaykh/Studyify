@@ -1,4 +1,4 @@
-import { Schema, model, models, type InferSchemaType } from "mongoose";
+import { Schema, model, models, Model, type InferSchemaType } from "mongoose";
 
 const chunkSchema = new Schema(
   {
@@ -12,4 +12,4 @@ const chunkSchema = new Schema(
 );
 
 export type ChunkDoc = InferSchemaType<typeof chunkSchema>;
-export const Chunk = models.Chunk || model("Chunk", chunkSchema);
+export const Chunk = (models.Chunk as Model<ChunkDoc>) || model<ChunkDoc>("Chunk", chunkSchema);

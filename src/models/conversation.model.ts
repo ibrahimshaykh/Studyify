@@ -1,4 +1,4 @@
-import { Schema, model, models, type InferSchemaType } from "mongoose";
+import { Schema, model, models, Model, type InferSchemaType } from "mongoose";
 
 const messageSchema = new Schema(
   {
@@ -20,4 +20,5 @@ const conversationSchema = new Schema(
 
 export type ConversationDoc = InferSchemaType<typeof conversationSchema>;
 export const Conversation =
-  models.Conversation || model("Conversation", conversationSchema);
+  (models.Conversation as Model<ConversationDoc>) ||
+  model<ConversationDoc>("Conversation", conversationSchema);
