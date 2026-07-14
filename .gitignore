@@ -6,16 +6,18 @@ node_modules/
 *.env
 !*.env.example
 
-# Credential dumps / DB user notes — never commit
-*db_user*.txt
-*credentials*.txt
-
 # Build output
 dist/
 build/
+.next/
+out/
 
 # OCR language models — downloaded by tesseract.js at runtime, never committed
 *.traineddata
+
+# Credential dumps / DB user notes — never commit
+*db_user*.txt
+*credentials*.txt
 
 # Logs
 *.log
@@ -24,3 +26,13 @@ npm-debug.log*
 # OS / editor junk
 .DS_Store
 Thumbs.db
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# Brainstorming companion session files (mockups/state, not project artifacts)
+.superpowers/
