@@ -1,4 +1,4 @@
-import { inngest, NOTE_UPLOADED_EVENT } from "@/inngest/client";
+import { inngest, NOTE_UPLOADED_EVENT, NOTE_TEXT_EXTRACTED_EVENT } from "@/inngest/client";
 import { connectDB } from "@/lib/db";
 import { Note } from "@/models/note.model";
 import { extractNoteText } from "@/lib/text-extraction";
@@ -18,6 +18,11 @@ export async function runExtraction({ noteId }: { noteId: string }) {
     note.extractedText = text;
     note.status = "ready";
     await note.save();
+    try {
+      await inngest.send({ name: NOTE_TEXT_EXTRACTED_EVENT, data: { noteId: note._id.toString() } });
+    } catch (err) {
+      console.error("failed to send note/text-extracted event:", err);
+    }
     return note;
   } catch (err) {
     note.status = "failed";

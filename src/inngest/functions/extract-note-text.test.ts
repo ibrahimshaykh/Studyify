@@ -3,6 +3,16 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/text-extraction", () => ({ extractNoteText: vi.fn() }));
 
+const sendMock = vi.fn().mockResolvedValue(undefined);
+vi.mock("@/inngest/client", () => ({
+  inngest: {
+    send: (...args: unknown[]) => sendMock(...args),
+    createFunction: vi.fn(() => ({})),
+  },
+  NOTE_UPLOADED_EVENT: "note/uploaded",
+  NOTE_TEXT_EXTRACTED_EVENT: "note/text-extracted",
+}));
+
 const saveMock = vi.fn().mockResolvedValue(undefined);
 const findByIdMock = vi.fn();
 vi.mock("@/models/note.model", () => ({
@@ -16,6 +26,7 @@ describe("extractNoteTextFn handler", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     saveMock.mockResolvedValue(undefined);
+    sendMock.mockResolvedValue(undefined);
   });
 
   it("does nothing if the note no longer exists", async () => {
@@ -45,6 +56,26 @@ describe("extractNoteTextFn handler", () => {
     expect(note.status).toBe("ready");
     expect(note.extractedText).toBe("extracted text");
     expect(saveMock).toHaveBeenCalled();
+  });
+
+  it("sends a note/text-extracted event with the note's id on success", async () => {
+    const { extractNoteText } = await import("@/lib/text-extraction");
+    findByIdMock.mockResolvedValue({
+      _id: "507f1f77bcf86cd799439011",
+      fileType: "pdf",
+      storageKey: "https://blob.vercel-storage.com/notes/x.pdf",
+      save: saveMock,
+    });
+    fetchMock.mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) });
+    vi.mocked(extractNoteText).mockResolvedValue("extracted text");
+
+    const { runExtraction } = await import("./extract-note-text");
+    await runExtraction({ noteId: "507f1f77bcf86cd799439011" });
+
+    expect(sendMock).toHaveBeenCalledWith({
+      name: "note/text-extracted",
+      data: { noteId: "507f1f77bcf86cd799439011" },
+    });
   });
 
   it("marks the note failed and rethrows when extraction fails, so Inngest retries", async () => {
