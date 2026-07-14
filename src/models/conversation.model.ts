@@ -14,6 +14,7 @@ const conversationSchema = new Schema(
     userId: { type: String, required: true, index: true },
     title: { type: String, default: "New conversation" },
     messages: [messageSchema],
+    model: { type: String, default: "llama-3.1-8b-instant" },
   },
   { timestamps: true }
 );
