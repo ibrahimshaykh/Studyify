@@ -1,0 +1,41 @@
+import { Schema, model, models, type InferSchemaType } from "mongoose";
+
+const mcqSchema = new Schema(
+  {
+    question: { type: String, required: true },
+    options: { type: [String], required: true },
+    correctIndex: { type: Number, required: true },
+    explanation: { type: String, required: true },
+  },
+  { _id: false }
+);
+
+const saqSchema = new Schema(
+  {
+    question: { type: String, required: true },
+    answer: { type: String, required: true },
+  },
+  { _id: false }
+);
+
+const quizSchema = new Schema(
+  {
+    userId: { type: String, required: true, index: true },
+    noteId: { type: Schema.Types.ObjectId, required: true, ref: "Note" },
+    mcqs: { type: [mcqSchema], default: [] },
+    saqs: { type: [saqSchema], default: [] },
+    attempts: [
+      {
+        score: Number,
+        total: Number,
+        takenAt: { type: Date, default: Date.now },
+      },
+    ],
+  },
+  { timestamps: true }
+);
+
+quizSchema.index({ userId: 1, noteId: 1 }, { unique: true });
+
+export type QuizDoc = InferSchemaType<typeof quizSchema>;
+export const Quiz = models.Quiz || model("Quiz", quizSchema);
