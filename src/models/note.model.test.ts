@@ -26,4 +26,16 @@ describe("Note model", () => {
     });
     expect(note.status).toBe("processing");
   });
+
+  it("accepts image as a fileType", () => {
+    const note = new Note({
+      userId: "user_123",
+      title: "Whiteboard photo",
+      storageKey: "blob://abc",
+      fileType: "image",
+      sizeBytes: 1024,
+    });
+    const err = note.validateSync();
+    expect(err?.errors.fileType).toBeUndefined();
+  });
 });

@@ -8,7 +8,7 @@ const noteSchema = new Schema(
     fileType: {
       type: String,
       required: true,
-      enum: ["pdf", "pptx", "docx", "txt"],
+      enum: ["pdf", "pptx", "docx", "txt", "image"],
     },
     sizeBytes: { type: Number, required: true },
     status: {
