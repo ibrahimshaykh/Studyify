@@ -4,6 +4,7 @@ import { Conversation } from "@/models/conversation.model";
 import { chatRatelimit } from "@/lib/rate-limit";
 import { retrieve, sourcesFromHits } from "@/lib/rag/retrieve";
 import { chatStream, type ChatMessage } from "@/lib/ai-providers";
+import { conversationIdParamSchema } from "@/lib/validators/chat.schema";
 
 const PERSONA =
   "You are Studify's AI study assistant. You help students understand concepts and " +
@@ -57,6 +58,13 @@ export async function POST(request: Request) {
     return new Response(JSON.stringify({ message: "Please choose a model." }), { status: 400 });
   }
 
+  if (conversationId) {
+    const parsed = conversationIdParamSchema.safeParse(conversationId);
+    if (!parsed.success) {
+      return new Response(JSON.stringify({ message: "Invalid conversation id." }), { status: 400 });
+    }
+  }
+
   await connectDB();
 
   let conversation;
@@ -69,17 +77,11 @@ export async function POST(request: Request) {
       return new Response(JSON.stringify({ message: "Access denied." }), { status: 403 });
     }
   } else {
-    conversation = new Conversation({ userId, title: titleFromMessage(content), model });
+    conversation = new Conversation({ userId, title: titleFromMessage(content), lastModel: model });
   }
 
   conversation.messages.push({ role: "user", content: content.trim() });
-  // The schema's `model` field collides with Mongoose's inherited `Document.prototype.model()`
-  // method, so a plain `conversation.model = model` assignment fails to type-check (TS resolves
-  // `.model` to the method signature, not the string field). `$set()` would be the idiomatic
-  // Mongoose escape hatch, but it's a real Document method the test's plain fake object doesn't
-  // implement — so we do a runtime-plain assignment through a narrow type cast instead, which
-  // works identically against both the real Mongoose document and the test's FakeConversation.
-  (conversation as unknown as { model: string }).model = model;
+  conversation.lastModel = model;
   const history: ChatMessage[] = conversation.messages.map((m) => ({ role: m.role, content: m.content }));
 
   let systemPrompt: string | undefined;
@@ -125,15 +127,19 @@ export async function POST(request: Request) {
         return;
       }
 
+      if (!full) {
+        send({ type: "error", message: "The AI returned an empty response. Please try again." });
+        controller.close();
+        return;
+      }
+
       try {
-        if (full) {
-          conversation.messages.push({
-            role: "assistant",
-            content: full,
-            sourceNoteIds: sources.map((s) => s.noteId),
-          });
-          await conversation.save();
-        }
+        conversation.messages.push({
+          role: "assistant",
+          content: full,
+          sourceNoteIds: sources.map((s) => s.noteId),
+        });
+        await conversation.save();
         send({ type: "done", conversationId: conversation._id, title: conversation.title });
       } catch (err) {
         console.error("chat save error:", err);

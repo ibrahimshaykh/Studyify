@@ -23,7 +23,7 @@ class FakeConversation {
   _id = "convo_1";
   userId = "user_123";
   title = "New conversation";
-  model = "llama-3.1-8b-instant";
+  lastModel = "llama-3.1-8b-instant";
   messages: { role: string; content: string }[] = [];
   save = saveMock;
   constructor(fields: Partial<FakeConversation> = {}) {
@@ -57,6 +57,8 @@ function makeRequest(body: unknown) {
     body: JSON.stringify(body),
   });
 }
+
+const VALID_CONVO_ID = "507f1f77bcf86cd799439011";
 
 describe("POST /api/chat/send", () => {
   beforeEach(() => {
@@ -92,5 +94,64 @@ describe("POST /api/chat/send", () => {
     expect(events.some((e) => e.type === "delta" && e.text === " there")).toBe(true);
     expect(events[events.length - 1].type).toBe("done");
     expect(saveMock).toHaveBeenCalled();
+  });
+
+  it("returns 400 for a malformed conversationId, before any DB call", async () => {
+    const res = await POST(
+      makeRequest({ conversationId: "not-a-valid-id", model: "llama-3.1-8b-instant", content: "hi" })
+    );
+    expect(res.status).toBe(400);
+    expect(findByIdMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when conversationId is well-formed but no conversation exists", async () => {
+    findByIdMock.mockResolvedValueOnce(null);
+    const res = await POST(
+      makeRequest({ conversationId: VALID_CONVO_ID, model: "llama-3.1-8b-instant", content: "hi" })
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 403 when the conversation belongs to a different user", async () => {
+    findByIdMock.mockResolvedValueOnce(
+      new FakeConversation({ _id: VALID_CONVO_ID, userId: "someone_else" })
+    );
+    const res = await POST(
+      makeRequest({ conversationId: VALID_CONVO_ID, model: "llama-3.1-8b-instant", content: "hi" })
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("degrades gracefully when RAG retrieval fails, still completing with done", async () => {
+    const { retrieve } = await import("@/lib/rag/retrieve");
+    vi.mocked(retrieve).mockRejectedValueOnce(new Error("vector search down"));
+
+    const res = await POST(makeRequest({ model: "llama-3.1-8b-instant", content: "hi" }));
+    expect(res.status).toBe(200);
+    const events = await readNdjson(res);
+    expect(events[events.length - 1].type).toBe("done");
+  });
+
+  it("sends an error event and does not save when chatStream throws", async () => {
+    const { chatStream } = await import("@/lib/ai-providers");
+    vi.mocked(chatStream).mockRejectedValueOnce(new Error("provider exploded"));
+
+    const res = await POST(makeRequest({ model: "llama-3.1-8b-instant", content: "hi" }));
+    expect(res.status).toBe(200);
+    const events = await readNdjson(res);
+    expect(events[events.length - 1].type).toBe("error");
+    expect(saveMock).not.toHaveBeenCalled();
+  });
+
+  it("sends an error event and does not save when chatStream resolves with an empty string", async () => {
+    const { chatStream } = await import("@/lib/ai-providers");
+    vi.mocked(chatStream).mockResolvedValueOnce("");
+
+    const res = await POST(makeRequest({ model: "llama-3.1-8b-instant", content: "hi" }));
+    expect(res.status).toBe(200);
+    const events = await readNdjson(res);
+    expect(events[events.length - 1].type).toBe("error");
+    expect(events.some((e) => e.type === "done")).toBe(false);
+    expect(saveMock).not.toHaveBeenCalled();
   });
 });
