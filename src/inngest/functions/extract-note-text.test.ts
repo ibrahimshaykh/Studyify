@@ -33,7 +33,7 @@ describe("extractNoteTextFn handler", () => {
       storageKey: "https://blob.vercel-storage.com/notes/x.pdf",
       save: saveMock,
     });
-    fetchMock.mockResolvedValue({ arrayBuffer: async () => new ArrayBuffer(8) });
+    fetchMock.mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) });
     vi.mocked(extractNoteText).mockResolvedValue("extracted text");
 
     const { runExtraction } = await import("./extract-note-text");
@@ -53,7 +53,7 @@ describe("extractNoteTextFn handler", () => {
       storageKey: "https://blob.vercel-storage.com/notes/x.pdf",
       save: saveMock,
     });
-    fetchMock.mockResolvedValue({ arrayBuffer: async () => new ArrayBuffer(8) });
+    fetchMock.mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) });
     vi.mocked(extractNoteText).mockRejectedValue(new Error("ocr crashed"));
 
     const { runExtraction } = await import("./extract-note-text");
@@ -61,5 +61,26 @@ describe("extractNoteTextFn handler", () => {
       "ocr crashed"
     );
     expect(saveMock).toHaveBeenCalled();
+  });
+
+  it("marks the note failed and never calls extractNoteText when the fetch response is not ok", async () => {
+    const { extractNoteText } = await import("@/lib/text-extraction");
+    const note = {
+      _id: "507f1f77bcf86cd799439011",
+      fileType: "pdf",
+      storageKey: "https://blob.vercel-storage.com/notes/x.pdf",
+      status: "processing",
+      save: saveMock,
+    };
+    findByIdMock.mockResolvedValue(note);
+    fetchMock.mockResolvedValue({ ok: false, status: 404, statusText: "Not Found" });
+
+    const { runExtraction } = await import("./extract-note-text");
+    await expect(runExtraction({ noteId: "507f1f77bcf86cd799439011" })).rejects.toThrow(
+      "Failed to fetch note file: 404 Not Found"
+    );
+    expect(note.status).toBe("failed");
+    expect(saveMock).toHaveBeenCalled();
+    expect(extractNoteText).not.toHaveBeenCalled();
   });
 });

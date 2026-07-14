@@ -10,6 +10,9 @@ export async function runExtraction({ noteId }: { noteId: string }) {
 
   try {
     const res = await fetch(note.storageKey);
+    if (!res.ok) {
+      throw new Error(`Failed to fetch note file: ${res.status} ${res.statusText}`);
+    }
     const buffer = Buffer.from(await res.arrayBuffer());
     const text = await extractNoteText(note.fileType, buffer);
     note.extractedText = text;
