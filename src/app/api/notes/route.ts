@@ -68,8 +68,12 @@ export async function POST(request: Request) {
       await note.save();
     } catch (err) {
       console.error("note extraction failed:", err);
-      note.status = "failed";
-      await note.save();
+      try {
+        note.status = "failed";
+        await note.save();
+      } catch (saveErr) {
+        console.error("failed to mark note as failed:", saveErr);
+      }
     }
   });
 

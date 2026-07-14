@@ -78,4 +78,30 @@ describe("POST /api/notes", () => {
       expect.objectContaining({ userId: "user_123", fileType: "pdf", status: "processing" })
     );
   });
+
+  it("does not throw when both text extraction and the failure-path save reject", async () => {
+    const { extractNoteText } = await import("@/lib/text-extraction");
+    vi.mocked(extractNoteText).mockRejectedValueOnce(new Error("extraction blew up"));
+
+    const saveMock = vi.fn().mockRejectedValue(new Error("db unreachable"));
+    createMock.mockResolvedValueOnce({
+      _id: "507f1f77bcf86cd799439011",
+      userId: "user_123",
+      title: "lecture.pdf",
+      fileType: "pdf",
+      status: "processing",
+      save: saveMock,
+    });
+
+    // The route's after() callback runs synchronously (mocked above) and must
+    // resolve cleanly even when both saves fail; a rejection here would mean
+    // an unhandled rejection in production since the response is already sent.
+    await expect(
+      POST(makeRequest({ name: "lecture.pdf", type: "application/pdf", content: "pdf bytes" }))
+    ).resolves.toBeInstanceOf(Response);
+
+    // The mocked after() callback fires without being awaited by POST, so
+    // give its internal try/catch a chance to settle before asserting.
+    await vi.waitFor(() => expect(saveMock).toHaveBeenCalledTimes(1));
+  });
 });
