@@ -115,4 +115,28 @@ describe("DELETE /api/notes/[id]", () => {
     expect(deleteNoteFile).toHaveBeenCalledWith("https://blob.vercel-storage.com/notes/x.pdf");
     expect(deleteOneNoteMock).toHaveBeenCalled();
   });
+
+  it("deletes dependents before the note itself", async () => {
+    const callOrder: string[] = [];
+    deleteOneNoteMock.mockImplementation(async () => {
+      callOrder.push("note");
+    });
+    deleteOneMock.mockImplementation(async () => {
+      callOrder.push("dependent");
+    });
+    findByIdMock.mockResolvedValue({
+      _id: "507f1f77bcf86cd799439011",
+      userId: "user_123",
+      storageKey: "https://blob.vercel-storage.com/notes/x.pdf",
+      deleteOne: deleteOneNoteMock,
+    });
+
+    await DELETE(
+      new Request("http://localhost/api/notes/507f1f77bcf86cd799439011", { method: "DELETE" }),
+      ctx("507f1f77bcf86cd799439011")
+    );
+
+    expect(callOrder[0]).toBe("dependent");
+    expect(callOrder[callOrder.length - 1]).toBe("note");
+  });
 });

@@ -5,19 +5,26 @@ vi.mock("@upstash/redis", () => ({
 }));
 
 const limitMock = vi.fn().mockResolvedValue({ success: true });
+const RatelimitConstructorMock = vi.fn(function (this: unknown) {
+  return { limit: limitMock };
+});
 vi.mock("@upstash/ratelimit", () => ({
-  Ratelimit: Object.assign(
-    vi.fn(function () {
-      return { limit: limitMock };
-    }),
-    { slidingWindow: vi.fn((count: number, window: string) => ({ count, window })) }
-  ),
+  Ratelimit: Object.assign(RatelimitConstructorMock, {
+    slidingWindow: vi.fn((count: number, window: string) => ({ count, window })),
+  }),
 }));
 
 describe("notesRatelimit", () => {
-  it("calls limit with the given key and returns the result", async () => {
+  it("does not construct the Ratelimit client until first use", async () => {
+    await import("./rate-limit");
+    expect(RatelimitConstructorMock).not.toHaveBeenCalled();
+  });
+
+  it("constructs lazily on first .limit() call and returns the result", async () => {
+    vi.resetModules();
     const { notesRatelimit } = await import("./rate-limit");
     const result = await notesRatelimit.limit("user_123");
+    expect(RatelimitConstructorMock).toHaveBeenCalledTimes(1);
     expect(limitMock).toHaveBeenCalledWith("user_123");
     expect(result).toEqual({ success: true });
   });

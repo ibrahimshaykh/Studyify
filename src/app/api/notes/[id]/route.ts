@@ -58,10 +58,10 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
   }
 
   await deleteNoteFile(note.storageKey);
-  await note.deleteOne();
   await Summary.deleteOne({ noteId: note._id });
   await Quiz.deleteOne({ noteId: note._id });
   await Chunk.deleteMany({ noteId: note._id });
+  await note.deleteOne();
 
   return NextResponse.json({ message: "Note deleted." });
 }

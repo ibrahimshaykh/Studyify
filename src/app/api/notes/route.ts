@@ -1,12 +1,20 @@
-import { NextResponse, after } from "next/server";
+import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
 import { Note } from "@/models/note.model";
 import { validateNoteFile } from "@/lib/validators/note.schema";
 import { notesRatelimit } from "@/lib/rate-limit";
 import { uploadNoteFile } from "@/lib/blob";
-import { extractNoteText } from "@/lib/text-extraction";
+import { inngest } from "@/inngest/client";
 import { MAX_USER_STORAGE_BYTES } from "@/lib/constants";
+
+const CONTENT_TYPE_BY_FILE_TYPE: Record<string, string> = {
+  pdf: "application/pdf",
+  txt: "text/plain",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  image: "application/octet-stream", // exact image subtype isn't load-bearing for this app's usage
+};
 
 export async function POST(request: Request) {
   const { userId } = await auth();
@@ -46,7 +54,12 @@ export async function POST(request: Request) {
   }
 
   const buffer = Buffer.from(await file.arrayBuffer());
-  const { url } = await uploadNoteFile(userId, file.name, buffer, file.type);
+  const { url } = await uploadNoteFile(
+    userId,
+    file.name,
+    buffer,
+    CONTENT_TYPE_BY_FILE_TYPE[validation.fileType]
+  );
 
   const note = await Note.create({
     userId,
@@ -57,25 +70,7 @@ export async function POST(request: Request) {
     status: "processing",
   });
 
-  // Respond immediately; extract text in the background so the upload feels
-  // instant. Failures here mark the note "failed" rather than breaking the
-  // upload response.
-  after(async () => {
-    try {
-      const text = await extractNoteText(validation.fileType, buffer);
-      note.extractedText = text;
-      note.status = "ready";
-      await note.save();
-    } catch (err) {
-      console.error("note extraction failed:", err);
-      try {
-        note.status = "failed";
-        await note.save();
-      } catch (saveErr) {
-        console.error("failed to mark note as failed:", saveErr);
-      }
-    }
-  });
+  await inngest.send({ name: "note/uploaded", data: { noteId: note._id.toString() } });
 
   return NextResponse.json({ note }, { status: 201 });
 }
@@ -92,9 +87,10 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
-  const pageSize = Math.min(100, Number(searchParams.get("pageSize")) || DEFAULT_PAGE_SIZE);
+  const pageSize = Math.min(100, Math.max(1, Number(searchParams.get("pageSize")) || DEFAULT_PAGE_SIZE));
 
   const notes = await Note.find({ userId })
+    .select("-extractedText")
     .sort({ createdAt: -1 })
     .skip((page - 1) * pageSize)
     .limit(pageSize);

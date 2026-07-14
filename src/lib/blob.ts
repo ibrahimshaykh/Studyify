@@ -7,7 +7,8 @@ export async function uploadNoteFile(
   buffer: Buffer,
   contentType: string
 ): Promise<{ url: string }> {
-  const pathname = `notes/${userId}/${randomUUID()}-${filename}`;
+  const safeFilename = filename.replace(/[/\\]/g, "_");
+  const pathname = `notes/${userId}/${randomUUID()}-${safeFilename}`;
   const blob = await put(pathname, buffer, {
     access: "public",
     contentType,
