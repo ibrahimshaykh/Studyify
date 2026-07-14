@@ -1,0 +1,61 @@
+import { z } from "zod";
+import { MAX_FILE_SIZE } from "@/lib/constants";
+
+export type NoteFileType = "pdf" | "pptx" | "docx" | "txt" | "image";
+
+const MIME_TO_TYPE: Record<string, NoteFileType> = {
+  "application/pdf": "pdf",
+  "text/plain": "txt",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "image/jpeg": "image",
+  "image/png": "image",
+  "image/webp": "image",
+};
+
+const EXT_TO_TYPE: Record<string, NoteFileType> = {
+  ".pdf": "pdf",
+  ".txt": "txt",
+  ".pptx": "pptx",
+  ".docx": "docx",
+  ".jpg": "image",
+  ".jpeg": "image",
+  ".png": "image",
+  ".webp": "image",
+};
+
+function extOf(filename: string): string {
+  const i = filename.lastIndexOf(".");
+  return i === -1 ? "" : filename.slice(i).toLowerCase();
+}
+
+export type ValidateNoteFileResult =
+  | { valid: true; fileType: NoteFileType }
+  | { valid: false; error: string };
+
+export function validateNoteFile(file: {
+  name: string;
+  type: string;
+  size: number;
+}): ValidateNoteFileResult {
+  if (file.size > MAX_FILE_SIZE) {
+    return { valid: false, error: "Files must be 50MB or smaller." };
+  }
+
+  const byMime = MIME_TO_TYPE[file.type];
+  const byExt = EXT_TO_TYPE[extOf(file.name)];
+  const fileType = byMime ?? byExt;
+
+  if (!fileType) {
+    return {
+      valid: false,
+      error: "Only PDF, PowerPoint, Word, image, and text files are allowed.",
+    };
+  }
+
+  return { valid: true, fileType };
+}
+
+export const noteIdParamSchema = z
+  .string()
+  .regex(/^[0-9a-fA-F]{24}$/, "Invalid note id");

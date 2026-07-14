@@ -1,0 +1,62 @@
+import { describe, it, expect } from "vitest";
+import { validateNoteFile, noteIdParamSchema } from "./note.schema";
+
+describe("validateNoteFile", () => {
+  it("accepts a PDF under the size cap", () => {
+    const result = validateNoteFile({
+      name: "lecture.pdf",
+      type: "application/pdf",
+      size: 1024,
+    });
+    expect(result).toEqual({ valid: true, fileType: "pdf" });
+  });
+
+  it("accepts an image by mimetype", () => {
+    const result = validateNoteFile({
+      name: "whiteboard.png",
+      type: "image/png",
+      size: 2048,
+    });
+    expect(result).toEqual({ valid: true, fileType: "image" });
+  });
+
+  it("accepts office files reported as octet-stream by falling back to extension", () => {
+    const result = validateNoteFile({
+      name: "slides.pptx",
+      type: "application/octet-stream",
+      size: 4096,
+    });
+    expect(result).toEqual({ valid: true, fileType: "pptx" });
+  });
+
+  it("rejects a file over the 50MB cap", () => {
+    const result = validateNoteFile({
+      name: "huge.pdf",
+      type: "application/pdf",
+      size: 51 * 1024 * 1024,
+    });
+    expect(result.valid).toBe(false);
+    if (!result.valid) expect(result.error).toMatch(/50 ?MB/i);
+  });
+
+  it("rejects an unsupported file type", () => {
+    const result = validateNoteFile({
+      name: "archive.zip",
+      type: "application/zip",
+      size: 1024,
+    });
+    expect(result.valid).toBe(false);
+  });
+});
+
+describe("noteIdParamSchema", () => {
+  it("accepts a valid ObjectId string", () => {
+    const result = noteIdParamSchema.safeParse("507f1f77bcf86cd799439011");
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects a malformed id", () => {
+    const result = noteIdParamSchema.safeParse("not-an-id");
+    expect(result.success).toBe(false);
+  });
+});
