@@ -27,3 +27,8 @@ export const notesRatelimit = createLazyRatelimit("ratelimit:notes", 20, "15 m")
 // 30 chat messages per 15 minutes per user — protects the shared Groq/Cerebras
 // API key budget, mirroring the old app's aiLimiter.
 export const chatRatelimit = createLazyRatelimit("ratelimit:chat", 30, "15 m");
+
+// 15 summary generations per 15 minutes per user — map-reduce summarization can
+// make several AI calls per request (one per segment, plus the combine pass),
+// so this budget is intentionally tighter than chat's per-message limit.
+export const summariesRatelimit = createLazyRatelimit("ratelimit:summaries", 15, "15 m");

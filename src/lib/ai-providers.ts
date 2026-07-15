@@ -184,3 +184,67 @@ export async function chatStream(
   }
   throw lastErr;
 }
+
+export type ChatCompleteOptions = {
+  system?: string;
+  temperature?: number;
+  maxTokens?: number;
+};
+
+async function completeOnce(
+  provider: { name: string; url: string },
+  modelId: string,
+  messages: ChatMessage[],
+  options: ChatCompleteOptions,
+  retry: boolean
+): Promise<string> {
+  const body: Record<string, unknown> = {
+    model: providerModelId(provider.name, modelId),
+    messages: toMessages(messages, options.system),
+  };
+  if (options.temperature != null) body.temperature = options.temperature;
+  if (options.maxTokens != null) body.max_tokens = options.maxTokens;
+
+  const maxRetries = retry ? MAX_RETRIES : 0;
+  let res: Response;
+  for (let attempt = 0; ; attempt++) {
+    res = await fetch(provider.url, { method: "POST", headers: authHeaders(provider.name), body: JSON.stringify(body) });
+    if (isRetryable(res.status) && attempt < maxRetries) {
+      await sleep(retryDelayMs(res, attempt));
+      continue;
+    }
+    break;
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(friendlyError(res.status, data)) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  const text = data?.choices?.[0]?.message?.content || "";
+  if (!text) throw new Error("The model returned an empty response. Try again.");
+  return text;
+}
+
+export async function chatComplete(
+  modelId: string,
+  messages: ChatMessage[],
+  options: ChatCompleteOptions = {}
+): Promise<string> {
+  resolveModel(modelId);
+  const providers = activeProviders();
+  if (!providers.length) throw new Error("AI isn't configured — add GROQ_API_KEY (or CEREBRAS_API_KEY) on the server.");
+
+  let lastErr: Error | undefined;
+  for (let i = 0; i < providers.length; i++) {
+    const isLast = i === providers.length - 1;
+    try {
+      return await completeOnce(providers[i], modelId, messages, options, isLast);
+    } catch (err) {
+      lastErr = err as Error;
+      if (!isQuotaError(err as { status?: number; message?: string }) || isLast) throw err;
+    }
+  }
+  throw lastErr;
+}

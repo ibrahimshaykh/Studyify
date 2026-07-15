@@ -214,3 +214,61 @@ describe("chatStream", () => {
     expect(chunks).toEqual(["Partial"]);
   });
 });
+
+describe("chatComplete", () => {
+  beforeEach(() => {
+    process.env.GROQ_API_KEY = "test-key";
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    delete process.env.GROQ_API_KEY;
+    global.fetch = originalFetch;
+  });
+
+  it("returns the full text from a non-streaming completion", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: "The answer is 42." } }] }),
+    }) as never;
+
+    const { chatComplete } = await import("./ai-providers");
+    const result = await chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }]);
+    expect(result).toBe("The answer is 42.");
+  });
+
+  it("throws when the model returns an empty response", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: "" } }] }),
+    }) as never;
+
+    const { chatComplete } = await import("./ai-providers");
+    await expect(
+      chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }])
+    ).rejects.toThrow(/empty response/i);
+  });
+
+  it("falls back to Cerebras on a Groq quota error", async () => {
+    process.env.CEREBRAS_API_KEY = "test-cerebras-key";
+    vi.resetModules();
+    const fetchMock = vi.fn();
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      headers: { get: () => null },
+      json: async () => ({ error: { message: "rate limited" } }),
+    });
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: "Fallback answer." } }] }),
+    });
+    global.fetch = fetchMock as never;
+
+    const { chatComplete } = await import("./ai-providers");
+    const result = await chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }]);
+    expect(result).toBe("Fallback answer.");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    delete process.env.CEREBRAS_API_KEY;
+  });
+});
