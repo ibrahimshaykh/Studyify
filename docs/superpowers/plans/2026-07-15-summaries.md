@@ -1595,7 +1595,7 @@ git commit -m "feat: add summaries UI with generate, download, and delete"
 
 ## Definition of done for this phase
 
-- `POST /api/summaries/[noteId]` generates (or regenerates, upserting) a map-reduce Markdown summary of a `"ready"` note with extractable text, rate-limited per user, with clear 4xx responses for not-ready/empty-text notes and 502 on AI failure.
+- `POST /api/notes/[id]/summary` (relocated from the originally-planned `/api/summaries/[noteId]` during Task 5's review, to avoid a Next.js sibling-dynamic-segment conflict) generates (or regenerates, upserting) a map-reduce Markdown summary of a `"ready"` note with extractable text, rate-limited per user, with clear 4xx responses for not-ready/empty-text notes and 502 on AI failure.
 - `GET /api/summaries` and `DELETE /api/summaries/[id]` enforce auth + ownership with Zod-validated ids (400 on malformed input, not a 500).
 - Summaries can be downloaded as PDF or CSV, entirely client-side, matching the old app's formatting.
 - No Mongoose schema field is named `model` anywhere in the codebase (the Phase 3 collision lesson is applied proactively via `aiModel`).
