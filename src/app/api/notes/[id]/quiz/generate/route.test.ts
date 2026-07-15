@@ -1,0 +1,102 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn() }));
+vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@/lib/rate-limit", () => ({
+  quizzesRatelimit: { limit: vi.fn().mockResolvedValue({ success: true }) },
+}));
+vi.mock("@/lib/quizzes/generate", () => ({ generateQuestions: vi.fn() }));
+
+const findByIdMock = vi.fn();
+vi.mock("@/models/note.model", () => ({ Note: { findById: (...args: unknown[]) => findByIdMock(...args) } }));
+
+const findOneAndUpdateMock = vi.fn();
+vi.mock("@/models/quiz.model", () => ({
+  Quiz: { findOneAndUpdate: (...args: unknown[]) => findOneAndUpdateMock(...args) },
+}));
+
+import { auth } from "@clerk/nextjs/server";
+import { generateQuestions } from "@/lib/quizzes/generate";
+import { POST } from "./route";
+
+function ctx(id: string) {
+  return { params: Promise.resolve({ id }) };
+}
+
+function req(body: unknown) {
+  return new Request("http://localhost", { method: "POST", body: JSON.stringify(body) });
+}
+
+describe("POST /api/notes/[id]/quiz/generate", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
+  });
+
+  it("returns 401 when unauthenticated", async () => {
+    vi.mocked(auth).mockResolvedValue({ userId: null } as never);
+    const res = await POST(req({ types: ["mcq"] }), ctx("507f1f77bcf86cd799439011"));
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 400 for a malformed note id", async () => {
+    const res = await POST(req({ types: ["mcq"] }), ctx("bad-id"));
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 400 when neither mcq nor saq is requested", async () => {
+    const res = await POST(req({ types: [] }), ctx("507f1f77bcf86cd799439011"));
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 404 when the note doesn't exist", async () => {
+    findByIdMock.mockResolvedValue(null);
+    const res = await POST(req({ types: ["mcq"] }), ctx("507f1f77bcf86cd799439011"));
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 403 when the note belongs to another user", async () => {
+    findByIdMock.mockResolvedValue({ userId: "someone_else" });
+    const res = await POST(req({ types: ["mcq"] }), ctx("507f1f77bcf86cd799439011"));
+    expect(res.status).toBe(403);
+  });
+
+  it("returns 422 when the note has no extractable text", async () => {
+    findByIdMock.mockResolvedValue({ userId: "user_123", status: "ready", extractedText: "   " });
+    const res = await POST(req({ types: ["mcq"] }), ctx("507f1f77bcf86cd799439011"));
+    expect(res.status).toBe(422);
+  });
+
+  it("returns 502 when no questions could be generated at all", async () => {
+    findByIdMock.mockResolvedValue({ userId: "user_123", status: "ready", extractedText: "Real content." });
+    vi.mocked(generateQuestions).mockResolvedValue([]);
+    const res = await POST(req({ types: ["mcq"] }), ctx("507f1f77bcf86cd799439011"));
+    expect(res.status).toBe(502);
+  });
+
+  it("generates and upserts a quiz on success, with a shortfall notice if under target", async () => {
+    findByIdMock.mockResolvedValue({
+      _id: "507f1f77bcf86cd799439011",
+      userId: "user_123",
+      title: "Lecture 1",
+      status: "ready",
+      extractedText: "Real content.",
+    });
+    vi.mocked(generateQuestions).mockResolvedValue([
+      { question: "Q1?", options: ["A", "B"], correctIndex: 0, explanation: "" },
+    ]);
+    findOneAndUpdateMock.mockResolvedValue({ mcqs: [{ question: "Q1?" }] });
+
+    const res = await POST(req({ types: ["mcq"], mcqCount: 5 }), ctx("507f1f77bcf86cd799439011"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.notice).toMatch(/1 of 5/);
+  });
+
+  it("returns 429 when rate limited", async () => {
+    const { quizzesRatelimit } = await import("@/lib/rate-limit");
+    vi.mocked(quizzesRatelimit.limit).mockResolvedValueOnce({ success: false } as never);
+    const res = await POST(req({ types: ["mcq"] }), ctx("507f1f77bcf86cd799439011"));
+    expect(res.status).toBe(429);
+  });
+});
