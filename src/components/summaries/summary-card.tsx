@@ -15,11 +15,15 @@ export function SummaryCard({
   onDownloadPdf,
   onDownloadCsv,
   onDelete,
+  onRegenerate,
+  isRegenerating = false,
 }: {
   summary: Summary;
   onDownloadPdf: (summary: Summary) => void;
   onDownloadCsv: (summary: Summary) => void;
   onDelete: (id: string) => void;
+  onRegenerate: (noteId: string) => void;
+  isRegenerating?: boolean;
 }) {
   return (
     <Card className="flex flex-col gap-2 p-4">
@@ -41,6 +45,14 @@ export function SummaryCard({
         </Button>
         <Button size="sm" variant="outline" onClick={() => onDownloadCsv(summary)}>
           Download CSV
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={isRegenerating}
+          onClick={() => onRegenerate(summary.noteId)}
+        >
+          {isRegenerating ? "Regenerating…" : "Regenerate"}
         </Button>
       </div>
     </Card>

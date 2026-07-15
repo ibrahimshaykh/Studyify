@@ -93,6 +93,8 @@ export default function SummariesPage() {
             onDownloadPdf={downloadSummaryPdf}
             onDownloadCsv={downloadSummaryCsv}
             onDelete={deleteSummary}
+            onRegenerate={generateSummary}
+            isRegenerating={generatingNoteId === summary.noteId}
           />
         ))}
       </div>

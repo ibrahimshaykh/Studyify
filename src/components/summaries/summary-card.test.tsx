@@ -12,10 +12,11 @@ const summary = {
 };
 
 describe("SummaryCard", () => {
-  it("renders the note name and calls onDownloadPdf/onDownloadCsv/onDelete", () => {
+  it("renders the note name and calls onDownloadPdf/onDownloadCsv/onDelete/onRegenerate", () => {
     const onDownloadPdf = vi.fn();
     const onDownloadCsv = vi.fn();
     const onDelete = vi.fn();
+    const onRegenerate = vi.fn();
 
     render(
       <SummaryCard
@@ -23,6 +24,7 @@ describe("SummaryCard", () => {
         onDownloadPdf={onDownloadPdf}
         onDownloadCsv={onDownloadCsv}
         onDelete={onDelete}
+        onRegenerate={onRegenerate}
       />
     );
 
@@ -31,6 +33,8 @@ describe("SummaryCard", () => {
     expect(onDownloadPdf).toHaveBeenCalledWith(summary);
     fireEvent.click(screen.getByRole("button", { name: /csv/i }));
     expect(onDownloadCsv).toHaveBeenCalledWith(summary);
+    fireEvent.click(screen.getByRole("button", { name: /regenerate/i }));
+    expect(onRegenerate).toHaveBeenCalledWith("note1");
     fireEvent.click(screen.getByRole("button", { name: /delete/i }));
     expect(onDelete).toHaveBeenCalledWith("1");
   });
@@ -42,8 +46,24 @@ describe("SummaryCard", () => {
         onDownloadPdf={vi.fn()}
         onDownloadCsv={vi.fn()}
         onDelete={vi.fn()}
+        onRegenerate={vi.fn()}
       />
     );
     expect(screen.getByText(/covers the first part/i)).toBeInTheDocument();
+  });
+
+  it("disables the regenerate button and shows loading text while regenerating", () => {
+    render(
+      <SummaryCard
+        summary={summary}
+        onDownloadPdf={vi.fn()}
+        onDownloadCsv={vi.fn()}
+        onDelete={vi.fn()}
+        onRegenerate={vi.fn()}
+        isRegenerating
+      />
+    );
+    const button = screen.getByRole("button", { name: /regenerating/i });
+    expect(button).toBeDisabled();
   });
 });
