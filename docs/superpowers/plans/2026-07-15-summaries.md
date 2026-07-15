@@ -1346,7 +1346,7 @@ git commit -m "feat: add client-side PDF/CSV summary export"
 - Test: `src/components/summaries/summary-card.test.tsx`
 
 **Interfaces:**
-- Consumes: `GET /api/summaries`, `POST /api/summaries/[noteId]`, `DELETE /api/summaries/[id]` (Tasks 4-5), `downloadSummaryPdf`/`downloadSummaryCsv` (Task 6), `GET /api/notes` (Phase 2, to list notes eligible for summarization), shadcn `Button`/`Card` (Phase 1).
+- Consumes: `GET /api/summaries`, `POST /api/notes/[id]/summary` (relocated during Task 5's review to avoid a Next.js dynamic-segment routing conflict — see Task 5's fix commit), `DELETE /api/summaries/[id]` (Tasks 4-5), `downloadSummaryPdf`/`downloadSummaryCsv` (Task 6), `GET /api/notes` (Phase 2, to list notes eligible for summarization), shadcn `Button`/`Card` (Phase 1).
 - Produces: the real `/summaries` page — the last piece of Phase 4.
 
 - [ ] **Step 1: Write the failing test**
@@ -1512,7 +1512,7 @@ export default function SummariesPage() {
     setError(null);
     setGeneratingNoteId(noteId);
     try {
-      const res = await fetch(`/api/summaries/${noteId}`, { method: "POST" });
+      const res = await fetch(`/api/notes/${noteId}/summary`, { method: "POST" });
       const body = await res.json();
       if (!res.ok) {
         setError(body.message ?? "Could not generate summary.");
