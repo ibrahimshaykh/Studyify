@@ -1,0 +1,48 @@
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+
+type Summary = {
+  _id: string;
+  noteId: string;
+  noteName?: string;
+  content: string;
+  updatedAt: string;
+  truncated?: boolean;
+};
+
+export function SummaryCard({
+  summary,
+  onDownloadPdf,
+  onDownloadCsv,
+  onDelete,
+}: {
+  summary: Summary;
+  onDownloadPdf: (summary: Summary) => void;
+  onDownloadCsv: (summary: Summary) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <Card className="flex flex-col gap-2 p-4">
+      <div className="flex items-center justify-between">
+        <h3 className="font-medium">{summary.noteName ?? "Untitled note"}</h3>
+        <Button variant="ghost" size="sm" onClick={() => onDelete(summary._id)}>
+          Delete
+        </Button>
+      </div>
+      {summary.truncated && (
+        <p className="text-xs text-muted-foreground">
+          Note: source was long; this summary covers the first part.
+        </p>
+      )}
+      <p className="line-clamp-3 text-sm text-muted-foreground whitespace-pre-wrap">{summary.content}</p>
+      <div className="flex gap-2">
+        <Button size="sm" onClick={() => onDownloadPdf(summary)}>
+          Download PDF
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => onDownloadCsv(summary)}>
+          Download CSV
+        </Button>
+      </div>
+    </Card>
+  );
+}
