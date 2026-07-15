@@ -31,6 +31,8 @@ const quizSchema = new Schema(
         takenAt: { type: Date, default: Date.now },
       },
     ],
+    aiModel: { type: String }, // never name a schema field "model" — collides with Mongoose's Document.model() method
+    truncated: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

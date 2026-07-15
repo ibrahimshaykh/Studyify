@@ -271,4 +271,20 @@ describe("chatComplete", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     delete process.env.CEREBRAS_API_KEY;
   });
+
+  it("passes responseFormat through to the request body when provided", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: '{"questions":[]}' } }] }),
+    });
+    global.fetch = fetchMock as never;
+
+    const { chatComplete } = await import("./ai-providers");
+    await chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }], {
+      responseFormat: { type: "json_object" },
+    });
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.response_format).toEqual({ type: "json_object" });
+  });
 });

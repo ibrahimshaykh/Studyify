@@ -189,6 +189,7 @@ export type ChatCompleteOptions = {
   system?: string;
   temperature?: number;
   maxTokens?: number;
+  responseFormat?: { type: "json_object" };
 };
 
 async function completeOnce(
@@ -204,6 +205,7 @@ async function completeOnce(
   };
   if (options.temperature != null) body.temperature = options.temperature;
   if (options.maxTokens != null) body.max_tokens = options.maxTokens;
+  if (options.responseFormat) body.response_format = options.responseFormat;
 
   const maxRetries = retry ? MAX_RETRIES : 0;
   let res: Response;

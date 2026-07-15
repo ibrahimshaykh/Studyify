@@ -32,3 +32,7 @@ export const chatRatelimit = createLazyRatelimit("ratelimit:chat", 30, "15 m");
 // make several AI calls per request (one per segment, plus the combine pass),
 // so this budget is intentionally tighter than chat's per-message limit.
 export const summariesRatelimit = createLazyRatelimit("ratelimit:summaries", 15, "15 m");
+
+// 10 quiz generate/add-more requests per 15 minutes per user — batched question
+// generation can make several AI calls per request (one per 10-question batch).
+export const quizzesRatelimit = createLazyRatelimit("ratelimit:quizzes", 10, "15 m");
