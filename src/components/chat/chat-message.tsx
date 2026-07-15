@@ -4,6 +4,7 @@ type Message = {
   role: "user" | "assistant";
   content: string;
   sources?: { noteId: string; noteName: string }[];
+  isError?: boolean;
 };
 
 export function ChatMessage({ message }: { message: Message }) {
@@ -12,7 +13,11 @@ export function ChatMessage({ message }: { message: Message }) {
       <div
         className={cn(
           "max-w-[80%] rounded-lg px-4 py-2 text-sm whitespace-pre-wrap",
-          message.role === "user" ? "bg-accent-gradient text-white" : "bg-muted"
+          message.role === "user"
+            ? "bg-accent-gradient text-white"
+            : message.isError
+              ? "bg-destructive/10 text-destructive"
+              : "bg-muted"
         )}
       >
         {message.content}

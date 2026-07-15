@@ -5,7 +5,12 @@ import { ChatInput } from "@/components/chat/chat-input";
 import { ChatMessage } from "@/components/chat/chat-message";
 import { ConversationSidebar } from "@/components/chat/conversation-sidebar";
 
-type Message = { role: "user" | "assistant"; content: string; sources?: { noteId: string; noteName: string }[] };
+type Message = {
+  role: "user" | "assistant";
+  content: string;
+  sources?: { noteId: string; noteName: string }[];
+  isError?: boolean;
+};
 type ConversationSummary = { _id: string; title: string; updatedAt: string };
 
 const DEFAULT_MODEL = "llama-3.1-8b-instant";
@@ -89,6 +94,12 @@ export default function ChatPage() {
           });
         } else if (event.type === "done") {
           loadConversations();
+        } else if (event.type === "error") {
+          setMessages((prev) => {
+            const next = [...prev];
+            next[next.length - 1] = { role: "assistant", content: event.message, isError: true };
+            return next;
+          });
         }
       }
     }
