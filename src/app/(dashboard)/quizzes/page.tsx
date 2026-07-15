@@ -1,0 +1,94 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { QuizList } from "@/components/quizzes/quiz-list";
+import { QuizTaker } from "@/components/quizzes/quiz-taker";
+import { Button } from "@/components/ui/button";
+
+type Note = { _id: string; title: string; status: "processing" | "ready" | "failed" };
+type Mcq = { question: string; options: string[]; correctIndex: number; explanation: string };
+type Quiz = { _id: string; noteId: string; noteName?: string; mcqs: Mcq[]; saqs: { question: string; answer: string }[] };
+
+export default function QuizzesPage() {
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
+  const [activeQuiz, setActiveQuiz] = useState<Quiz | null>(null);
+  const [generatingNoteId, setGeneratingNoteId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const [notesRes, quizzesRes] = await Promise.all([fetch("/api/notes"), fetch("/api/quizzes")]);
+    const notesBody = await notesRes.json();
+    const quizzesBody = await quizzesRes.json();
+    setNotes(notesBody.notes ?? []);
+    setQuizzes(quizzesBody.quizzes ?? []);
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function generateQuiz(noteId: string) {
+    setError(null);
+    setGeneratingNoteId(noteId);
+    try {
+      const res = await fetch(`/api/notes/${noteId}/quiz/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ types: ["mcq", "saq"] }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        setError(body.message ?? "Could not generate quiz.");
+        return;
+      }
+      await load();
+    } finally {
+      setGeneratingNoteId(null);
+    }
+  }
+
+  async function deleteQuiz(id: string) {
+    await fetch(`/api/quizzes/${id}`, { method: "DELETE" });
+    setQuizzes((prev) => prev.filter((q) => q._id !== id));
+    if (activeQuiz?._id === id) setActiveQuiz(null);
+  }
+
+  if (activeQuiz) {
+    return <QuizTaker mcqs={activeQuiz.mcqs} onExit={() => setActiveQuiz(null)} />;
+  }
+
+  const quizzedNoteIds = new Set(quizzes.map((q) => q.noteId));
+
+  return (
+    <div className="flex flex-col gap-6">
+      <h1 className="text-2xl font-semibold">Quizzes</h1>
+      {error && <p className="text-sm text-destructive">{error}</p>}
+
+      <div className="flex flex-col gap-2">
+        <h2 className="text-sm font-medium text-muted-foreground">Generate a quiz</h2>
+        <div className="flex flex-wrap gap-2">
+          {notes
+            .filter((n) => n.status === "ready" && !quizzedNoteIds.has(n._id))
+            .map((note) => (
+              <Button
+                key={note._id}
+                variant="outline"
+                size="sm"
+                disabled={generatingNoteId === note._id}
+                onClick={() => generateQuiz(note._id)}
+              >
+                {generatingNoteId === note._id ? "Generating…" : note.title}
+              </Button>
+            ))}
+        </div>
+      </div>
+
+      <QuizList
+        quizzes={quizzes.map((q) => ({ ...q, noteName: q.noteName ?? notes.find((n) => n._id === q.noteId)?.title }))}
+        onTake={(quiz) => setActiveQuiz(quizzes.find((q) => q._id === quiz._id) ?? null)}
+        onDelete={deleteQuiz}
+      />
+    </div>
+  );
+}
