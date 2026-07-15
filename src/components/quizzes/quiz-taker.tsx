@@ -6,8 +6,17 @@ import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 type Mcq = { question: string; options: string[]; correctIndex: number; explanation: string };
+type Saq = { question: string; answer: string };
 
-export function QuizTaker({ mcqs, onExit }: { mcqs: Mcq[]; onExit: () => void }) {
+export function QuizTaker({
+  mcqs,
+  saqs = [],
+  onExit,
+}: {
+  mcqs: Mcq[];
+  saqs?: Saq[];
+  onExit: () => void;
+}) {
   const [choice, setChoice] = useState<Record<number, number>>({});
   const [submitted, setSubmitted] = useState(false);
 
@@ -81,6 +90,22 @@ export function QuizTaker({ mcqs, onExit }: { mcqs: Mcq[]; onExit: () => void })
         <Button onClick={() => setSubmitted(true)} disabled={Object.keys(choice).length === 0}>
           Submit
         </Button>
+      )}
+
+      {saqs.length > 0 && (
+        <div className="flex flex-col gap-4">
+          <h2 className="text-lg font-medium">Short answer questions</h2>
+          <ol className="flex flex-col gap-4">
+            {saqs.map((q, i) => (
+              <li key={i}>
+                <Card className="flex flex-col gap-2 p-4">
+                  <p className="font-medium">{q.question}</p>
+                  <p className="text-sm text-muted-foreground whitespace-pre-wrap">{q.answer}</p>
+                </Card>
+              </li>
+            ))}
+          </ol>
+        </div>
       )}
     </div>
   );

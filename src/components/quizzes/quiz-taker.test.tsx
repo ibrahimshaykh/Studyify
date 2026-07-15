@@ -37,4 +37,18 @@ describe("QuizTaker", () => {
     const option = screen.getByText("4").closest("button");
     expect(option).not.toBeDisabled();
   });
+
+  it("renders SAQ questions and their model answers for review", () => {
+    const saqs = [{ question: "Explain photosynthesis.", answer: "Plants convert light into energy." }];
+    render(<QuizTaker mcqs={mcqs} saqs={saqs} onExit={() => {}} />);
+
+    expect(screen.getByText(/short answer questions/i)).toBeInTheDocument();
+    expect(screen.getByText("Explain photosynthesis.")).toBeInTheDocument();
+    expect(screen.getByText("Plants convert light into energy.")).toBeInTheDocument();
+  });
+
+  it("does not render the SAQ section when no saqs are provided", () => {
+    render(<QuizTaker mcqs={mcqs} onExit={() => {}} />);
+    expect(screen.queryByText(/short answer questions/i)).not.toBeInTheDocument();
+  });
 });

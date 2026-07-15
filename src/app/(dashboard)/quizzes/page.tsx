@@ -14,6 +14,7 @@ export default function QuizzesPage() {
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [activeQuiz, setActiveQuiz] = useState<Quiz | null>(null);
   const [generatingNoteId, setGeneratingNoteId] = useState<string | null>(null);
+  const [addingMore, setAddingMore] = useState<{ quizId: string; kind: "mcq" | "saq" } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -54,8 +55,31 @@ export default function QuizzesPage() {
     if (activeQuiz?._id === id) setActiveQuiz(null);
   }
 
+  async function addMore(noteId: string, quizId: string, kind: "mcq" | "saq") {
+    setError(null);
+    setAddingMore({ quizId, kind });
+    try {
+      const res = await fetch(`/api/notes/${noteId}/quiz/more`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, count: kind === "mcq" ? 10 : 5 }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        setError(body.message ?? "Could not add more questions.");
+        return;
+      }
+      await load();
+      if (activeQuiz?._id === quizId) {
+        setActiveQuiz((prev) => (prev ? { ...prev, ...body.quiz } : prev));
+      }
+    } finally {
+      setAddingMore(null);
+    }
+  }
+
   if (activeQuiz) {
-    return <QuizTaker mcqs={activeQuiz.mcqs} onExit={() => setActiveQuiz(null)} />;
+    return <QuizTaker mcqs={activeQuiz.mcqs} saqs={activeQuiz.saqs} onExit={() => setActiveQuiz(null)} />;
   }
 
   const quizzedNoteIds = new Set(quizzes.map((q) => q.noteId));
@@ -88,6 +112,10 @@ export default function QuizzesPage() {
         quizzes={quizzes.map((q) => ({ ...q, noteName: q.noteName ?? notes.find((n) => n._id === q.noteId)?.title }))}
         onTake={(quiz) => setActiveQuiz(quizzes.find((q) => q._id === quiz._id) ?? null)}
         onDelete={deleteQuiz}
+        onRegenerate={generateQuiz}
+        onAddMore={addMore}
+        regeneratingNoteId={generatingNoteId}
+        addingMore={addingMore}
       />
     </div>
   );
