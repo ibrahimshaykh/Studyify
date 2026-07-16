@@ -1,5 +1,73 @@
 import { describe, expect, it } from "vitest";
-import { computeDrift, computeRepulsion } from "./jellyfish-swarm";
+import { clusterParameter, computeDrift, computeRepulsion, waveHomePosition } from "./jellyfish-swarm";
+
+describe("clusterParameter", () => {
+  it("maps the endpoints 0 and 1 to themselves", () => {
+    expect(clusterParameter(0, 4, 0.85)).toBeCloseTo(0);
+    expect(clusterParameter(1, 4, 0.85)).toBeCloseTo(1);
+  });
+
+  it("is monotonically increasing for strength < 1", () => {
+    let previous = clusterParameter(0, 4, 0.85);
+    for (let u = 0.01; u <= 1; u += 0.01) {
+      const current = clusterParameter(u, 4, 0.85);
+      expect(current).toBeGreaterThan(previous);
+      previous = current;
+    }
+  });
+
+  it("compresses samples near clump centers and stretches them between", () => {
+    // u=0 is a clump center (cos term at its max): outputs bunch up tightly.
+    const nearClump = clusterParameter(0.02, 4, 0.85) - clusterParameter(0, 4, 0.85);
+    expect(nearClump).toBeLessThan(0.02 * 0.5);
+    // Halfway between clumps (u=0.125 for 4 clumps): outputs spread apart.
+    const betweenClumps = clusterParameter(0.135, 4, 0.85) - clusterParameter(0.115, 4, 0.85);
+    expect(betweenClumps).toBeGreaterThan(0.02);
+  });
+
+  it("is the identity when strength is 0", () => {
+    expect(clusterParameter(0.37, 4, 0)).toBeCloseTo(0.37);
+  });
+});
+
+describe("waveHomePosition", () => {
+  it("flows from far negative depth toward the camera as u goes 0 to 1", () => {
+    expect(waveHomePosition(0, 0, 0).z).toBeLessThan(-10);
+    expect(waveHomePosition(1, 0, 0).z).toBeGreaterThan(0);
+  });
+
+  it("increases in z monotonically along the band", () => {
+    expect(waveHomePosition(0.25, 0, 0).z).toBeLessThan(waveHomePosition(0.75, 0, 0).z);
+  });
+
+  it("sweeps from screen-left to screen-right in x", () => {
+    expect(waveHomePosition(0, 0, 0).x).toBeLessThan(waveHomePosition(1, 0, 0).x);
+  });
+
+  it("applies the lateral offset to x exactly", () => {
+    const base = waveHomePosition(0.5, 0, 0);
+    const shifted = waveHomePosition(0.5, 2, 0);
+    expect(shifted.x - base.x).toBeCloseTo(2);
+  });
+
+  it("applies the vertical offset to y exactly", () => {
+    const base = waveHomePosition(0.5, 0, 0);
+    const shifted = waveHomePosition(0.5, 0, -1.5);
+    expect(shifted.y - base.y).toBeCloseTo(-1.5);
+  });
+
+  it("meanders in y rather than following a straight line", () => {
+    const start = waveHomePosition(0, 0, 0);
+    const end = waveHomePosition(1, 0, 0);
+    const linearMidY = (start.y + end.y) / 2;
+    // For 2 meander twists the quarter point carries the full sine amplitude.
+    const quarter = waveHomePosition(0.25, 0, 0);
+    const linearQuarterY = start.y + (end.y - start.y) * 0.25;
+    expect(Math.abs(quarter.y - linearQuarterY)).toBeGreaterThan(1);
+    // ...while the midpoint (sin(PI)=0) sits back on the straight line.
+    expect(waveHomePosition(0.5, 0, 0).y).toBeCloseTo(linearMidY);
+  });
+});
 
 describe("computeDrift", () => {
   const home = { x: 2, y: -1, z: 0.5 };
