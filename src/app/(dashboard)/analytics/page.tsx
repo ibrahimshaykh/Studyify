@@ -1,0 +1,79 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { StatTile } from "@/components/analytics/stat-tile";
+import { ActivityChart } from "@/components/analytics/activity-chart";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+
+type Analytics = {
+  totals: {
+    notes: number;
+    conversations: number;
+    messages: number;
+    summaries: number;
+    quizzes: number;
+    questions: number;
+    chunks: number;
+    storageBytes: number;
+  };
+  activity: { date: string; notes: number; conversations: number; summaries: number; quizzes: number }[];
+  streak: { current: number; longest: number; activeDays: number };
+};
+
+export default function AnalyticsPage() {
+  const [data, setData] = useState<Analytics | null>(null);
+  const [insights, setInsights] = useState<string | null>(null);
+  const [loadingInsights, setLoadingInsights] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/analytics")
+      .then((res) => res.json())
+      .then(setData);
+  }, []);
+
+  async function loadInsights() {
+    setLoadingInsights(true);
+    try {
+      const res = await fetch("/api/analytics/insights");
+      const body = await res.json();
+      setInsights(res.ok ? body.insights : (body.message ?? "Could not load insights."));
+    } finally {
+      setLoadingInsights(false);
+    }
+  }
+
+  if (!data) return <p className="text-sm text-muted-foreground">Loading…</p>;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <h1 className="text-2xl font-semibold">Analytics</h1>
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <StatTile label="Notes" value={data.totals.notes} />
+        <StatTile label="AI chats" value={data.totals.conversations} />
+        <StatTile label="Summaries" value={data.totals.summaries} />
+        <StatTile label="Quizzes" value={data.totals.quizzes} />
+        <StatTile label="Questions" value={data.totals.questions} />
+        <StatTile label="Storage used" value={data.totals.storageBytes} unit="bytes" />
+        <StatTile label="Current streak" value={data.streak.current} />
+        <StatTile label="Longest streak" value={data.streak.longest} />
+      </div>
+
+      <Card className="p-4">
+        <h2 className="mb-2 text-sm font-medium text-muted-foreground">Last 14 days</h2>
+        <ActivityChart data={data.activity} />
+      </Card>
+
+      <Card className="flex flex-col gap-2 p-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-medium text-muted-foreground">Study coach</h2>
+          <Button size="sm" variant="outline" onClick={loadInsights} disabled={loadingInsights}>
+            {loadingInsights ? "Thinking…" : insights ? "Refresh" : "Get insights"}
+          </Button>
+        </div>
+        {insights && <p className="whitespace-pre-wrap text-sm">{insights}</p>}
+      </Card>
+    </div>
+  );
+}
