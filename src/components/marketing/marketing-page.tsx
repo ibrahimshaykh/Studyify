@@ -1,3 +1,4 @@
+import { motion } from "framer-motion";
 import { Spotlight } from "@/components/aceternity/spotlight";
 import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
@@ -17,7 +18,7 @@ export default function MarketingPage() {
       <ScrollHeroScene />
       <Spotlight className="left-1/2 top-[-10rem] -translate-x-1/2" />
       <MarketingNav />
-      <main className="mx-auto flex max-w-4xl flex-col items-center px-6 pb-32 pt-24 text-center">
+      <main className="mx-auto flex min-h-[220vh] max-w-4xl flex-col items-center px-6 pb-32 pt-24 text-center">
         <h1 className="text-5xl font-bold tracking-tight sm:text-6xl">
           Study smarter with{" "}
           <AnimatedGradientText>your own notes, powered by AI</AnimatedGradientText>
@@ -30,14 +31,18 @@ export default function MarketingPage() {
           <SignUpButton />
         </div>
         <div className="mt-24 grid w-full grid-cols-1 gap-6 sm:grid-cols-2">
-          {FEATURES.map((feature) => (
-            <div
+          {FEATURES.map((feature, index) => (
+            <motion.div
               key={feature.title}
+              initial={{ opacity: 0, y: 60, scale: 0.85 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              viewport={{ once: true, amount: 0.4 }}
+              transition={{ type: "spring", stiffness: 260, damping: 20, delay: index * 0.12 }}
               className="rounded-2xl border bg-card p-6 text-left shadow-sm"
             >
               <h2 className="font-semibold">{feature.title}</h2>
               <p className="mt-2 text-sm text-muted-foreground">{feature.body}</p>
-            </div>
+            </motion.div>
           ))}
         </div>
       </main>

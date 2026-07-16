@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { resolveAccentColors, scrollProgressToRotation } from "./scroll-hero-scene";
+import {
+  resolveAccentColors,
+  scrollProgressToBurstScale,
+  scrollProgressToRotation,
+} from "./scroll-hero-scene";
 
 describe("scrollProgressToRotation", () => {
   it("maps scroll progress 0 to 0 radians", () => {
@@ -34,5 +38,23 @@ describe("resolveAccentColors", () => {
     const dark = resolveAccentColors("dark");
     expect(light.from).not.toBe(dark.from);
     expect(light.to).not.toBe(dark.to);
+  });
+});
+
+describe("scrollProgressToBurstScale", () => {
+  it("returns the resting scale (1) at progress 0", () => {
+    expect(scrollProgressToBurstScale(0)).toBeCloseTo(1);
+  });
+
+  it("spikes above the resting scale near a burst point (progress 0.33)", () => {
+    expect(scrollProgressToBurstScale(0.33)).toBeGreaterThan(1.15);
+  });
+
+  it("returns to the resting scale between burst points (progress 0.5)", () => {
+    expect(scrollProgressToBurstScale(0.5)).toBeCloseTo(1, 1);
+  });
+
+  it("spikes again near the second burst point (progress 0.66)", () => {
+    expect(scrollProgressToBurstScale(0.66)).toBeGreaterThan(1.15);
   });
 });

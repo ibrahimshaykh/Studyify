@@ -1,6 +1,6 @@
 "use client";
 
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, MeshDistortMaterial, Sphere } from "@react-three/drei";
 import { useReducedMotion, useScroll, useTransform } from "framer-motion";
 import { useTheme } from "next-themes";
@@ -9,6 +9,22 @@ import type { Mesh } from "three";
 
 export function scrollProgressToRotation(progress: number): number {
   return progress * Math.PI * 2;
+}
+
+const BURST_POINTS = [0.33, 0.66];
+const BURST_WIDTH = 0.06;
+const BURST_PEAK = 1.35;
+
+export function scrollProgressToBurstScale(progress: number): number {
+  let scale = 1;
+  for (const point of BURST_POINTS) {
+    const distance = Math.abs(progress - point);
+    if (distance < BURST_WIDTH) {
+      const falloff = 1 - distance / BURST_WIDTH;
+      scale = Math.max(scale, 1 + (BURST_PEAK - 1) * falloff);
+    }
+  }
+  return scale;
 }
 
 /** Accent gradient hexes mirroring `--accent-from`/`--accent-to` in globals.css for each theme. */
@@ -49,6 +65,7 @@ function RotatingBlob({
   const { from, to } = resolveAccentColors(resolvedTheme);
   const meshRef = useRef<Mesh>(null);
   const rotation = useTransform(scrollYProgress, [0, 1], [0, scrollProgressToRotation(1)]);
+  const burstScale = useTransform(scrollYProgress, (v) => scrollProgressToBurstScale(v));
 
   useFrame((_, delta) => {
     if (!meshRef.current) return;
@@ -59,6 +76,8 @@ function RotatingBlob({
     const targetTiltZ = -pointer.x * 0.4;
     meshRef.current.rotation.x += (targetTiltX - meshRef.current.rotation.x) * Math.min(delta * 4, 1);
     meshRef.current.rotation.z += (targetTiltZ - meshRef.current.rotation.z) * Math.min(delta * 4, 1);
+    const scale = burstScale.get();
+    meshRef.current.scale.setScalar(scale);
   });
 
   return (
@@ -74,6 +93,34 @@ function RotatingBlob({
       />
     </Sphere>
   );
+}
+
+/** One-shot mount animation: camera eases down from an aerial view into its resting position. */
+function IntroCameraDescent() {
+  const { camera } = useThree();
+  const startTime = useRef<number | null>(null);
+  const START_POSITION: [number, number, number] = [0, 6, 9];
+  const REST_POSITION: [number, number, number] = [0, 0, 4];
+  const DURATION_MS = 1800;
+
+  useFrame((state) => {
+    if (startTime.current === null) {
+      startTime.current = state.clock.elapsedTime * 1000;
+      camera.position.set(...START_POSITION);
+    }
+    const elapsed = state.clock.elapsedTime * 1000 - startTime.current;
+    const t = Math.min(elapsed / DURATION_MS, 1);
+    // ease-out cubic: fast descent that settles smoothly, not linear
+    const eased = 1 - Math.pow(1 - t, 3);
+    camera.position.set(
+      START_POSITION[0] + (REST_POSITION[0] - START_POSITION[0]) * eased,
+      START_POSITION[1] + (REST_POSITION[1] - START_POSITION[1]) * eased,
+      START_POSITION[2] + (REST_POSITION[2] - START_POSITION[2]) * eased,
+    );
+    camera.lookAt(0, 0, 0);
+  });
+
+  return null;
 }
 
 /** Looping video fallback for prefers-reduced-motion / no-WebGL visitors. */
@@ -113,7 +160,8 @@ export function ScrollHeroScene() {
         setPointer({ x, y });
       }}
     >
-      <Canvas camera={{ position: [0, 0, 4] }}>
+      <Canvas camera={{ position: [0, 6, 9] }}>
+        <IntroCameraDescent />
         <ambientLight intensity={0.6} />
         <pointLight position={[5, 5, 5]} intensity={1.2} color={to} />
         <pointLight position={[-5, -3, 2]} intensity={0.8} color={from} />
