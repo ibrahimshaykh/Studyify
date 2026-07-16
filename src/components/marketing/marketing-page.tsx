@@ -1,8 +1,7 @@
 import { Spotlight } from "@/components/aceternity/spotlight";
 import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
-import { ShimmerButton } from "@/components/magicui/shimmer-button";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
-import Link from "next/link";
+import { SignUpButton } from "@/components/marketing/sign-up-button";
 
 const FEATURES = [
   { title: "AI-grounded chat", body: "Ask questions over your own notes and get cited, sourced answers." },
@@ -25,9 +24,9 @@ export default function MarketingPage() {
           Studify turns the notes you already have into grounded answers, summaries, and quizzes —
           so you spend your time studying, not organizing.
         </p>
-        <Link href="/sign-up" className="mt-10">
-          <ShimmerButton>Get started for free</ShimmerButton>
-        </Link>
+        <div className="mt-10">
+          <SignUpButton />
+        </div>
         <div className="mt-24 grid w-full grid-cols-1 gap-6 sm:grid-cols-2">
           {FEATURES.map((feature) => (
             <div
