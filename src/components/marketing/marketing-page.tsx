@@ -1,6 +1,7 @@
 import { Spotlight } from "@/components/aceternity/spotlight";
 import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
+import { ScrollHeroScene } from "@/components/marketing/scroll-hero-scene";
 import { SignUpButton } from "@/components/marketing/sign-up-button";
 
 const FEATURES = [
@@ -13,6 +14,7 @@ const FEATURES = [
 export default function MarketingPage() {
   return (
     <div className="relative min-h-screen overflow-hidden">
+      <ScrollHeroScene />
       <Spotlight className="left-1/2 top-[-10rem] -translate-x-1/2" />
       <MarketingNav />
       <main className="mx-auto flex max-w-4xl flex-col items-center px-6 pb-32 pt-24 text-center">
