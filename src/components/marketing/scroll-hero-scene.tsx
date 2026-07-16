@@ -6,9 +6,8 @@ import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import type { MotionValue } from "framer-motion";
 import { useReducedMotion, useScroll, useTransform } from "framer-motion";
 import { useTheme } from "next-themes";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useRef } from "react";
 import type { RefObject } from "react";
-import { MathUtils } from "three";
 import type { Group, Mesh } from "three";
 import { FEATURES } from "@/components/marketing/feature-grid";
 import { BorderBeam } from "@/components/magicui/border-beam";
@@ -188,10 +187,6 @@ const ORBIT_RADIUS_Z = 1.8;
 const MAX_TILT_RADIANS = 0.6;
 // Fraction of each card's local scroll window over which it fades in/out.
 const CARD_FADE_EDGE = 0.12;
-// How quickly the flatten/tilt rotation eases toward its target each frame
-// (MathUtils.damp's exponential-decay rate) -- higher settles faster, lower
-// is smoother/laggier. Framerate-independent, unlike a fixed per-frame step.
-const TILT_DAMP_LAMBDA = 8;
 
 function easeInOut(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
@@ -212,18 +207,6 @@ function orbitProgress(t: number): number {
  * other mesh, rather than sitting flat as a 2D overlay) and `occlude`
  * (blending mode), so the jellyfish mesh physically hides it while it's
  * behind -- true depth occlusion, not a manual z-index/backface hack.
- *
- * Orbit architecture: a pivot group is rotated on the Y axis each frame
- * instead of recomputing the card's X/Z position from sin/cos every tick --
- * offloading the orbit motion to Three's own transform update rather than
- * fighting it with manual per-frame position writes. A single Y-rotation
- * only ever traces a circle, so the elliptical shape (ORBIT_RADIUS_X !=
- * ORBIT_RADIUS_Z) comes from a static, non-rotating scale on the OUTER
- * wrapper (applied after the pivot's rotation in the transform hierarchy,
- * so it stretches the already-rotated circle into an ellipse). That same
- * outer scale would squash the card's own shape if left uncorrected, so
- * cardRef carries the exact inverse scale to cancel it back out -- only
- * the ellipse math is shared with the position, not the card's geometry.
  */
 function FeatureOrbitCard3D({
   feature,
@@ -238,15 +221,14 @@ function FeatureOrbitCard3D({
   windowSize: number;
   scrollYProgress: MotionValue<number>;
 }) {
-  const pivotRef = useRef<Group>(null);
-  const cardRef = useRef<Group>(null);
+  const groupRef = useRef<Group>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const localT = useTransform(scrollYProgress, [windowStart, windowStart + windowSize], [0, 1], {
     clamp: true,
   });
 
-  useFrame((_state, delta) => {
-    if (!pivotRef.current || !cardRef.current) return;
+  useFrame(() => {
+    if (!groupRef.current) return;
     const rawT = localT.get();
     // orbitProgress reshapes linear scroll into eased motion that also slows
     // to a near-standstill around the front-facing midpoint (t = 0.5), giving
@@ -257,22 +239,16 @@ function FeatureOrbitCard3D({
     // already coming in from the right -- a continuous 4-card carousel
     // rather than one card looping alone.
     const angle = Math.PI + t * Math.PI * 2 + phaseOffset;
-    // angle - PI/2 is the exact rotation that, once the outer ellipse-scale
-    // is applied, reproduces the original sin(angle)*RADIUS_X /
-    // cos(angle)*RADIUS_Z position -- derived from the Y-axis rotation
-    // matrix, not approximated.
-    pivotRef.current.rotation.y = angle - Math.PI / 2;
+    groupRef.current.position.x = Math.sin(angle) * ORBIT_RADIUS_X;
+    groupRef.current.position.z = Math.cos(angle) * ORBIT_RADIUS_Z;
+    groupRef.current.position.y = -0.4;
 
     // Tilt the card as it swings past the sides (bounded well short of a full
     // 90-degree edge-on turn, which would make it disappear to a sliver from
     // the camera's view), then blend that tilt back to fully flat (0) as it
     // nears the front of the orbit for maximum readability.
     const frontCloseness = Math.max(0, Math.cos(angle));
-    const targetTilt = Math.sin(angle) * MAX_TILT_RADIANS * (1 - frontCloseness);
-    // Damped rather than snapped to the target every frame: a framerate-
-    // independent exponential ease, so the flatten/tilt transition stays
-    // smooth even under uneven frame timing instead of jumping frame to frame.
-    cardRef.current.rotation.y = MathUtils.damp(cardRef.current.rotation.y, targetTilt, TILT_DAMP_LAMBDA, delta);
+    groupRef.current.rotation.y = Math.sin(angle) * MAX_TILT_RADIANS * (1 - frontCloseness);
 
     if (contentRef.current) {
       const opacity =
@@ -286,39 +262,33 @@ function FeatureOrbitCard3D({
   });
 
   return (
-    <group position={[0, -0.4, 0]} scale={[ORBIT_RADIUS_X, 1, ORBIT_RADIUS_Z]}>
-      <group ref={pivotRef}>
-        <group position={[1, 0, 0]}>
-          <group ref={cardRef} scale={[1 / ORBIT_RADIUS_X, 1, 1 / ORBIT_RADIUS_Z]}>
-            {/*
-              occlude is intentionally omitted: "blending" reads the WebGL depth
-              buffer to occlude the card behind the jellyfish, but that read was
-              clipping a rectangular chunk out of the jellyfish mesh (a depth-sort
-              bug), producing a black void. Without occlusion the card just renders
-              in DOM order on top, which the pivot's own rotation/tilt already
-              sells well enough.
+    <group ref={groupRef}>
+      {/*
+        occlude is intentionally omitted: "blending" reads the WebGL depth
+        buffer to occlude the card behind the jellyfish, but that read was
+        clipping a rectangular chunk out of the jellyfish mesh (a depth-sort
+        bug), producing a black void. Without occlusion the card just renders
+        in DOM order on top, which the group's own Z-position/rotation
+        already sells well enough.
 
-              scale is 4x smaller than the card's actual CSS size (0.1 instead of
-              0.4) while every CSS dimension below (width/padding/rounding/font
-              sizes) is 4x larger than before -- the classic drei Html "scale-down"
-              trick. Html renders the DOM at real CSS pixel density regardless of
-              3D scale, so rendering 4x larger then shrinking via `scale` quadruples
-              the effective pixel density of the text instead of stretching a
-              small, blurry render.
-            */}
-            <Html transform scale={0.1} style={{ pointerEvents: "none" }}>
-              <div
-                ref={contentRef}
-                className="relative w-320 overflow-hidden rounded-[3rem] border border-white/10 bg-black/80 p-28 text-left antialiased transform-gpu will-change-transform shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_20px_40px_rgba(0,0,0,0.35)]"
-              >
-                <h2 className="text-7xl font-semibold text-foreground">{feature.title}</h2>
-                <p className="mt-8 text-[56px] text-muted-foreground">{feature.body}</p>
-                <BorderBeam />
-              </div>
-            </Html>
-          </group>
-        </group>
-      </group>
+        scale is 4x smaller than the card's actual CSS size (0.1 instead of
+        0.4) while every CSS dimension below (width/padding/rounding/font
+        sizes) is 4x larger than before -- the classic drei Html "scale-down"
+        trick. Html renders the DOM at real CSS pixel density regardless of
+        3D scale, so rendering 4x larger then shrinking via `scale` quadruples
+        the effective pixel density of the text instead of stretching a
+        small, blurry render.
+      */}
+      <Html transform scale={0.1} style={{ pointerEvents: "none" }}>
+        <div
+          ref={contentRef}
+          className="relative w-320 overflow-hidden rounded-[3rem] border border-white/10 bg-black/80 p-28 text-left antialiased transform-gpu shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_20px_40px_rgba(0,0,0,0.35)]"
+        >
+          <h2 className="text-7xl font-semibold text-foreground">{feature.title}</h2>
+          <p className="mt-8 text-[56px] text-muted-foreground">{feature.body}</p>
+          <BorderBeam />
+        </div>
+      </Html>
     </group>
   );
 }
@@ -403,21 +373,6 @@ export function ScrollHeroScene() {
   const prefersReducedMotion = useReducedMotion();
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
-  // This scene is a fixed, full-viewport background behind the entire page,
-  // not a section that scrolls out of view -- there's no "off-screen" state
-  // from scrolling alone to pause for. The real equivalent here is pausing
-  // all rendering when the browser tab itself isn't visible: frameloop
-  // "never" stops useFrame from firing entirely (not just capping
-  // resolution) until the tab is focused again.
-  const [isTabVisible, setIsTabVisible] = useState(true);
-
-  useEffect(() => {
-    function handleVisibilityChange() {
-      setIsTabVisible(!document.hidden);
-    }
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, []);
 
   if (prefersReducedMotion) {
     return <ReducedMotionFallback />;
@@ -432,12 +387,7 @@ export function ScrollHeroScene() {
         pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
       }}
     >
-      {/* dpr capped at 1.5 (not the OS-reported device pixel ratio, which is
-          3 on many Retina/high-DPI screens) -- rendering at full native
-          resolution on those screens is the single biggest cost driving the
-          reported scroll lag, since every pixel is a WebGL fragment-shader
-          cost that has nothing to do with visual fidelity beyond ~1.5x. */}
-      <Canvas camera={{ position: [0, 8, 11] }} dpr={[1, 1.5]} frameloop={isTabVisible ? "always" : "never"}>
+      <Canvas camera={{ position: [0, 8, 11] }}>
         <IntroCameraDescent />
         {/* Kept dim on purpose: the jellyfish swarm below should mostly read
             as dark silhouettes, lighting up only near the cursor's point
