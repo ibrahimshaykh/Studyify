@@ -60,13 +60,18 @@ function FeatureOrbitCard({
   // `angle` drives depth (scale/z-index/rotateY) and stays phase-locked to the
   // dwell easing above (front-facing exactly at its slowest point, t=0.5).
   const angle = useTransform(localT, windowToAngle);
-  // `screenAngle` drives only the on-screen X/Y position, offset by -45deg so
-  // the card starts/ends in the bottom-right (rather than dead-center-bottom)
-  // while still passing through front-center at the same depth-dwell moment.
+  // Screen X sweeps fully left-right with the orbit angle, offset so the
+  // card enters from the bottom-right. Screen Y is deliberately NOT a full
+  // circle: a circular Y sweep necessarily puts the entry point and the
+  // front-facing "peak" moment on opposite sides (a full orbit's diameter
+  // apart), which put the most visible moment at the top-left -- the exact
+  // opposite of "enters from the bottom-right". Instead Y stays anchored in
+  // the lower half of frame throughout, with only a gentle bob, so the whole
+  // visible pass-by reads as coming from bottom-right and sweeping across.
   const screenAngle = useTransform(angle, (a) => a - Math.PI / 4);
 
   const rawX = useTransform(screenAngle, (a) => Math.sin(a) * RADIUS_X);
-  const rawY = useTransform(screenAngle, (a) => -Math.cos(a) * RADIUS_Y);
+  const rawY = useTransform(angle, (a) => RADIUS_Y - Math.cos(a) * (RADIUS_Y * 0.35));
   const rawScale = useTransform(angle, (a) => 0.65 + 0.45 * ((Math.cos(a) + 1) / 2));
   // Full rotateY tied to the same orbit angle: the card turns to face along
   // its path like a satellite's solar panel, curving around the jellyfish.
@@ -87,10 +92,9 @@ function FeatureOrbitCard({
   const rotateY = useSpring(rawRotateY, { stiffness: 160, damping: 28 });
 
   // Bake the card's own -50%/-50% self-centering directly into the same `x`/`y`
-  // motion values that drive the orbit offset, rather than relying on a
-  // separate Tailwind translate utility class: framer-motion writes x/y/scale/
-  // rotateY as one combined inline `transform`, which otherwise silently wins
-  // over (and can conflict with) a class-based translate on the same element.
+  // motion values that drive the orbit offset, instead of a separate Tailwind
+  // translate utility class -- one less moving part to reason about (the
+  // centering and the animated offset are the same calc() string).
   const x = useTransform(xSpring, (v) => `calc(-50% + ${v}px)`);
   const y = useTransform(ySpring, (v) => `calc(-50% + ${v}px)`);
 
