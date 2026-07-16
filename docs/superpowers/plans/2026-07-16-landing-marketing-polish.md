@@ -28,7 +28,7 @@
 **Interfaces:**
 - Produces: `Spotlight` — `function Spotlight({ className }: { className?: string }): JSX.Element`. A purely decorative, absolutely-positioned radial-gradient glow div meant to sit inside a `relative` parent. Consumed by Task 2 (landing hero) and Task 5 (auth screens).
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```tsx
 // src/components/aceternity/spotlight.test.tsx
@@ -51,12 +51,12 @@ describe("Spotlight", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `npx vitest run src/components/aceternity/spotlight.test.tsx`
 Expected: FAIL — `Cannot find module './spotlight'`
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 ```tsx
 // src/components/aceternity/spotlight.tsx
@@ -77,17 +77,17 @@ export function Spotlight({ className }: { className?: string }) {
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `npx vitest run src/components/aceternity/spotlight.test.tsx`
 Expected: PASS (2 tests)
 
-- [ ] **Step 5: Run the full suite and build**
+- [x] **Step 5: Run the full suite and build**
 
 Run: `npm test && npm run build`
 Expected: all tests pass, build succeeds.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/components/aceternity/spotlight.tsx src/components/aceternity/spotlight.test.tsx
@@ -108,7 +108,7 @@ git commit -m "feat: add Aceternity-style Spotlight glow component"
 - Produces: `ShimmerButton` — `function ShimmerButton(props: React.ComponentProps<"button">): JSX.Element`, a `<button>` wrapper forwarding all native button props (`onClick`, `type`, `disabled`, `children`, etc.) plus the shimmer visual treatment. Consumed by Task 3 (landing hero CTA).
 - Produces: `AnimatedGradientText` — `function AnimatedGradientText({ children, className }: { children: React.ReactNode; className?: string }): JSX.Element`, wraps text in the accent gradient with a moving background-position animation. Consumed by Task 3 (landing hero headline).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```tsx
 // src/components/magicui/shimmer-button.test.tsx
@@ -146,12 +146,12 @@ describe("AnimatedGradientText", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `npx vitest run src/components/magicui/shimmer-button.test.tsx src/components/magicui/animated-gradient-text.test.tsx`
 Expected: FAIL — both modules missing
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 ```tsx
 // src/components/magicui/shimmer-button.tsx
@@ -228,17 +228,17 @@ Add the two keyframe animations referenced above to `src/app/globals.css` (appen
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `npx vitest run src/components/magicui/shimmer-button.test.tsx src/components/magicui/animated-gradient-text.test.tsx`
 Expected: PASS (3 tests)
 
-- [ ] **Step 5: Run the full suite and build**
+- [x] **Step 5: Run the full suite and build**
 
 Run: `npm test && npm run build`
 Expected: all tests pass, build succeeds.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/components/magicui/shimmer-button.tsx src/components/magicui/animated-gradient-text.tsx src/components/magicui/shimmer-button.test.tsx src/components/magicui/animated-gradient-text.test.tsx src/app/globals.css
@@ -260,7 +260,7 @@ git commit -m "feat: add Magic UI ShimmerButton and AnimatedGradientText"
 - Consumes: `Spotlight` (Task 1), `ShimmerButton` and `AnimatedGradientText` (Task 2), `ThemeToggle` (existing, `src/components/theme-toggle.tsx`).
 - Produces: `/(marketing)/page.tsx` renders at route `/` for unauthenticated visitors. `MarketingNav` — `function MarketingNav(): JSX.Element`, top nav with logo, sign-in/sign-up links, theme toggle. Consumed only by `(marketing)/layout.tsx`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```tsx
 // src/components/marketing/marketing-nav.test.tsx
@@ -282,12 +282,12 @@ describe("MarketingNav", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `npx vitest run src/components/marketing/marketing-nav.test.tsx`
 Expected: FAIL — module not found
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 ```tsx
 // src/components/marketing/marketing-nav.tsx
@@ -393,21 +393,21 @@ export default async function Home() {
 
 Note: with this change, `src/app/(marketing)/page.tsx` is reachable directly only via the re-export above (Next.js route groups don't add a `/` segment, so `(marketing)/page.tsx` would itself resolve to `/` and collide with the root `page.tsx`). To avoid the collision, delete the route-group `page.tsx` file after confirming the import above works, keeping the marketing UI as a plain component re-exported from root — rename `src/app/(marketing)/page.tsx` to `src/components/marketing/marketing-page.tsx` (a component, not a route file) and keep `src/app/(marketing)/layout.tsx` only if another marketing route (e.g. `/pricing`) is added later; otherwise delete the now-empty `(marketing)` route group entirely and import `MarketingPage` from its new component path in `src/app/page.tsx`.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `npx vitest run src/components/marketing/marketing-nav.test.tsx`
 Expected: PASS (2 tests)
 
-- [ ] **Step 5: Manual verification**
+- [x] **Step 5: Manual verification**
 
 Run: `npm run dev`, visit `/` signed out — confirm the hero, spotlight glow, gradient headline, feature grid, and shimmer CTA render, and that "Log in"/"Sign up" links go to Clerk's screens. Toggle theme and confirm the spotlight/gradient still read correctly in light mode.
 
-- [ ] **Step 6: Run the full suite and build**
+- [x] **Step 6: Run the full suite and build**
 
 Run: `npm test && npm run build`
 Expected: all tests pass, build succeeds, no route collision error on `/`.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/app/page.tsx src/components/marketing src/app/\(marketing\)
@@ -417,6 +417,8 @@ git commit -m "feat: add Bold & Premium marketing landing page"
 ---
 
 ### Task 4: WebGL scroll-driven 3D hero object
+
+> **Amendment (2026-07-16):** the code below is the *original* first pass and stayed accurate through Task 5. Since then, the scene has evolved substantially (the sphere became a jellyfish with orbiting feature cards, then the jellyfish's material/lighting/performance were reworked again) — the current, accurate description of `scroll-hero-scene.tsx` lives in **Task 12** below. Read Task 12 for what's actually in the file today; treat this task's code samples as historical context for *why* the file looks the way it does, not as its current state.
 
 **Files:**
 - Create: `src/components/marketing/scroll-hero-scene.tsx`
@@ -428,12 +430,12 @@ git commit -m "feat: add Bold & Premium marketing landing page"
 - Consumes: nothing from earlier tasks (self-contained visual layer).
 - Produces: `ScrollHeroScene` — `function ScrollHeroScene(): JSX.Element`, a client component that (1) shows a lightweight wireframe/loading placeholder until the R3F canvas + `Environment` assets finish loading (matching the reference's "wireframe → fully lit object" load-in), (2) tilts the object toward the pointer via `onPointerMove` (cursor-reactive, like the reference's mouse-follow), and (3) drives rotation from scroll progress via `framer-motion`'s `useScroll`/`useTransform` (already a dependency — no GSAP ScrollTrigger needed). Consumed by `(marketing)/page.tsx` as an absolutely-positioned background layer behind the hero content.
 
-- [ ] **Step 1: Install Three.js/React Three Fiber**
+- [x] **Step 1: Install Three.js/React Three Fiber**
 
 Run: `npm install three @react-three/fiber @react-three/drei`
 Run: `npm install -D @types/three`
 
-- [ ] **Step 2: Write the failing test**
+- [x] **Step 2: Write the failing test**
 
 `@react-three/fiber`'s `<Canvas>` requires a WebGL context, which jsdom doesn't provide — so this component is tested the same way `ActivityChart` was in Phase 6 (no dedicated behavioral test for the 3D rendering itself), but its scroll-progress mapping logic is pure and testable in isolation. Extract it as an exported pure function first:
 
@@ -457,12 +459,12 @@ describe("scrollProgressToRotation", () => {
 });
 ```
 
-- [ ] **Step 3: Run test to verify it fails**
+- [x] **Step 3: Run test to verify it fails**
 
 Run: `npx vitest run src/components/marketing/scroll-hero-scene.test.tsx`
 Expected: FAIL — module not found
 
-- [ ] **Step 4: Implement**
+- [x] **Step 4: Implement**
 
 ```tsx
 // src/components/marketing/scroll-hero-scene.tsx
@@ -562,12 +564,12 @@ Mount it in `src/app/(marketing)/page.tsx` (from Task 3), inside the top-level f
 
 (import `{ ScrollHeroScene } from "@/components/marketing/scroll-hero-scene"` at the top of that file.)
 
-- [ ] **Step 5: Run test to verify it passes**
+- [x] **Step 5: Run test to verify it passes**
 
 Run: `npx vitest run src/components/marketing/scroll-hero-scene.test.tsx`
 Expected: PASS (3 tests)
 
-- [ ] **Step 6: Reduced-motion / no-WebGL fallback using an AI-generated video**
+- [x] **Step 6: Reduced-motion / no-WebGL fallback using an AI-generated video**
 
 Some visitors have `prefers-reduced-motion: reduce` set, or land on a device where WebGL init is slow/unsupported — for them, mounting the full R3F canvas is wasted cost and potentially motion-sickness-inducing. Generate a short looping video of the same hero object animating (via the Higgsfield MCP, `veo3_1_lite`, image-to-video from the same still used in Step 4's reference art) and use it as a `<video>` fallback:
 
@@ -630,16 +632,16 @@ export function ScrollHeroScene() {
 
 Add `useReducedMotion` to the `framer-motion` import at the top of the file.
 
-- [ ] **Step 7: Manual verification**
+- [x] **Step 7: Manual verification**
 
 Run: `npm run dev`, visit `/` signed out, scroll the page and confirm the 3D blob rotates in sync with scroll position (scroll-linked, not autoplaying independently of scroll — reload at different scroll positions and confirm the rotation matches where you are on the page, not just time elapsed) and tilts toward the cursor. Confirm it renders behind the hero text/CTA (`-z-10`). Check both dark and light mode — the emissive glow should read clearly on both. Then, in browser dev tools, emulate `prefers-reduced-motion: reduce` and confirm the video fallback plays instead of mounting the canvas.
 
-- [ ] **Step 8: Run the full suite and build**
+- [x] **Step 8: Run the full suite and build**
 
 Run: `npm test && npm run build`
 Expected: all tests pass, build succeeds. If `@react-three/fiber`/`three` add meaningful bundle weight to the marketing route, confirm via `npm run build` output that this stays scoped to `(marketing)` and isn't pulled into the dashboard bundle (it shouldn't be, since dashboard pages never import this component).
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add package.json package-lock.json src/components/marketing/scroll-hero-scene.tsx src/components/marketing/scroll-hero-scene.test.tsx src/app/\(marketing\) public/hero-blob-fallback.mp4
@@ -665,7 +667,7 @@ User feedback driving this task (verbatim intent):
 3. The blob itself should visibly react/animate at points during the scroll (e.g. a burst), not just rotate steadily.
 4. On page load, the camera should feel like it's arriving "from above" — an upward/aerial view that eases down into the resting hero shot as the page finishes rendering, with the blob's wireframe "architecture" briefly visible during that descent (extending Task 4's existing `Suspense`/`LoadingPlaceholder` load-in, not replacing it) before everything settles into its final rendered state.
 
-- [ ] **Step 1: Write the failing test for the new pure function**
+- [x] **Step 1: Write the failing test for the new pure function**
 
 ```tsx
 // add to src/components/marketing/scroll-hero-scene.test.tsx
@@ -690,12 +692,12 @@ describe("scrollProgressToBurstScale", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `npx vitest run src/components/marketing/scroll-hero-scene.test.tsx`
 Expected: FAIL — `scrollProgressToBurstScale` not exported
 
-- [ ] **Step 3: Implement the burst-scale function and wire it into the blob**
+- [x] **Step 3: Implement the burst-scale function and wire it into the blob**
 
 ```tsx
 // add to src/components/marketing/scroll-hero-scene.tsx, alongside scrollProgressToRotation
@@ -737,12 +739,12 @@ useFrame(() => {
 
 (Read the current file first — `useFrame` already has a `delta` param and the rotation/tilt lines from Task 4; add the burst-scale lines to the existing callback rather than replacing it wholesale.)
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `npx vitest run src/components/marketing/scroll-hero-scene.test.tsx`
 Expected: PASS (7 tests: 3 existing rotation tests + 4 new burst-scale tests)
 
-- [ ] **Step 5: Extend scroll length and add staggered spring reveals for feature cards**
+- [x] **Step 5: Extend scroll length and add staggered spring reveals for feature cards**
 
 Read the current `src/components/marketing/marketing-page.tsx` first (from Task 3) to see the exact current hero/feature-grid markup before editing. Increase the vertical scroll room so the hero + burst animation has space to play out, and replace the static feature-grid `<div>` map with a `framer-motion` staggered, spring-entrance reveal:
 
@@ -774,7 +776,7 @@ import { motion } from "framer-motion";
 
 The `whileInView`/`viewport={{ once: true }}` pattern means each card animates in with a spring "pop" (matching the requested "ball on a spring" feel) the first time it scrolls into view, staggered by `index * 0.12`s so they arrive one-by-one rather than all at once. `min-h-[220vh]` (adjust value as needed after a manual check) gives `ScrollHeroScene`'s `useScroll()` (which tracks whole-document scroll by default) enough distance to spread the rotation/tilt/burst animation across, instead of finishing in the first short viewport of scrolling.
 
-- [ ] **Step 6: Add the mount-intro camera descent**
+- [x] **Step 6: Add the mount-intro camera descent**
 
 Read the current `RotatingBlob`/`ScrollHeroScene` implementation first (from Task 4 + the theme-color fix already applied) so the camera/mesh refs and existing `useFrame` are visible before editing. Add a one-shot intro animation that runs once on mount: the camera starts elevated and pulled back (an "upward/aerial" vantage point looking down at the blob) and eases down into its resting position over ~1.8 seconds, independent of scroll or pointer state.
 
@@ -832,16 +834,16 @@ This is a one-shot mount animation, not tied to scroll or reduced-motion — but
 
 No dedicated test for `IntroCameraDescent` — like `RotatingBlob`, it's WebGL-frame-driven with no jsdom-testable pure logic beyond the easing math, which is a trivial inline cubic and not worth extracting into its own exported function for this task (unlike `scrollProgressToRotation`/`scrollProgressToBurstScale`, which map a single scroll input to an output and are natural pure-function candidates).
 
-- [ ] **Step 7: Manual verification**
+- [x] **Step 7: Manual verification**
 
 Run: `npm run dev`, visit `/` signed out (hard-refresh to see the intro fresh each time). Confirm: on load, the camera starts from a higher/further-back angle looking down at the blob, and smoothly eases down into the normal hero framing over roughly 2 seconds; during that descent the blob's wireframe placeholder is what's visible (not a flash of unstyled content); once settled, normal scroll-linked rotation/tilt/burst behavior takes over exactly as before. Then also confirm the rest of Task 5: scrolling takes noticeably longer/more distance before reaching the bottom of the hero section; the blob visibly pulses/"bursts" at roughly 1/3 and 2/3 of the way through that scroll distance; the feature cards each pop in with a springy bounce as scrolled into view, staggered after their predecessor. Finally, emulate `prefers-reduced-motion: reduce` and confirm the camera mounts directly at rest position with no descent animation (on top of the existing Task 4 video-fallback behavior for that same media query).
 
-- [ ] **Step 8: Run the full suite and build**
+- [x] **Step 8: Run the full suite and build**
 
 Run: `npm test && npm run build`
 Expected: all tests pass, build succeeds.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add src/components/marketing/marketing-page.tsx src/components/marketing/scroll-hero-scene.tsx src/components/marketing/scroll-hero-scene.test.tsx
@@ -865,7 +867,7 @@ User feedback driving this task (verbatim intent): clicking the dark/light toggl
 
 This is implemented via the browser's View Transitions API (`document.startViewTransition`), which is supported in Chromium/Edge/Safari and gracefully degrades to an instant (non-animated) toggle in browsers without it — never breaking the toggle, only skipping the animation.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```tsx
 // add to src/components/theme-toggle.test.tsx — read the existing file first
@@ -906,12 +908,12 @@ it("falls back to an instant toggle when the View Transitions API is unavailable
 
 (Add `waitFor` to the existing `@testing-library/react` import if not already imported in this test file.)
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `npx vitest run src/components/theme-toggle.test.tsx`
 Expected: FAIL — button is not disabled after click (current implementation toggles instantly with no transition/lock)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Read the current `src/components/theme-toggle.tsx` first to preserve its existing icon/button markup, then wrap the toggle logic:
 
@@ -992,21 +994,21 @@ Add the wave keyframe/pseudo-element rules to `src/app/globals.css` (append, don
 
 This makes the *incoming* theme's snapshot reveal itself as a circle expanding from the click point (the "wave"), while the outgoing snapshot stays static underneath — the standard View Transitions circular-reveal pattern, driven by the click coordinates set as CSS custom properties.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `npx vitest run src/components/theme-toggle.test.tsx`
 Expected: PASS
 
-- [ ] **Step 5: Manual verification**
+- [x] **Step 5: Manual verification**
 
 Run: `npm run dev` in a Chromium-based browser (View Transitions API support). Click the theme toggle from various positions in the header/nav and confirm a circular wave, centered on the click point, sweeps across the page revealing the new theme, and that clicking the toggle again mid-animation does nothing (button is visibly disabled) until the wave finishes. Also spot-check in a browser without View Transitions support (or by deleting `document.startViewTransition` via devtools) that the toggle still works, just instantly.
 
-- [ ] **Step 6: Run the full suite and build**
+- [x] **Step 6: Run the full suite and build**
 
 Run: `npm test && npm run build`
 Expected: all tests pass, build succeeds.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/components/theme-toggle.tsx src/components/theme-toggle.test.tsx src/app/globals.css
@@ -1016,6 +1018,8 @@ git commit -m "feat: add wave-style animated theme transition with toggle lock"
 ---
 
 ### Task 7: Cursor-tracking robot mascot on the landing page
+
+> **Amendment (2026-07-16):** `RobotMascot` shipped and worked as described here. **Task 13** below removes it entirely, replacing the cursor interaction with a cursor-reactive jellyfish swarm in the 3D scene itself. If Task 13 has already run, `robot-mascot.tsx`/`robot-mascot.test.tsx` no longer exist and the mount line in `marketing-page.tsx` is gone — this task's content is kept for history, not as a description of current code.
 
 **Files:**
 - Create: `src/components/marketing/robot-mascot.tsx`
@@ -1029,7 +1033,7 @@ git commit -m "feat: add wave-style animated theme transition with toggle lock"
 
 Design decision (per discussion with the user): placed on the marketing/landing page only, not the dashboard — the plan's restraint rule keeps heavy/attention-grabbing animation off the working dashboard pages (notes, chat, quiz-taking), and a moving robot face fits the "high-impact marketing surface" bucket, not the calmer in-app bucket.
 
-- [ ] **Step 1: Write the failing test for the pure function**
+- [x] **Step 1: Write the failing test for the pure function**
 
 ```tsx
 // src/components/marketing/robot-mascot.test.tsx
@@ -1054,12 +1058,12 @@ describe("pointerToEyeOffset", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `npx vitest run src/components/marketing/robot-mascot.test.tsx`
 Expected: FAIL — module not found
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 ```tsx
 // src/components/marketing/robot-mascot.tsx
@@ -1125,12 +1129,12 @@ export function RobotMascot() {
 
 Mount `<RobotMascot />` in `src/components/marketing/marketing-page.tsx` (read the current file first — mount it as a sibling near the end of the returned fragment, alongside `ScrollHeroScene`, so it persists across the whole scrollable page via its `fixed` positioning).
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `npx vitest run src/components/marketing/robot-mascot.test.tsx`
 Expected: PASS (3 tests)
 
-- [ ] **Step 5: Translucent light-mode dashboard background**
+- [x] **Step 5: Translucent light-mode dashboard background**
 
 Read the current `src/app/(dashboard)/layout.tsx` first. Add a translucent/glass background treatment for light mode only (dark mode keeps its existing solid background — this is a light-mode-specific ask, not a dashboard-wide redesign, keeping with the restraint rule of not over-animating/over-styling the working dashboard):
 
@@ -1141,16 +1145,16 @@ className="flex min-h-screen bg-background/70 backdrop-blur-xl dark:bg-backgroun
 
 (Merge this into whatever className the root div already has — don't replace unrelated existing classes, just add the light-mode translucency via `bg-background/70 backdrop-blur-xl` and explicitly opt dark mode back out to a solid `dark:bg-background` so dark mode is visually unchanged.)
 
-- [ ] **Step 6: Manual verification**
+- [x] **Step 6: Manual verification**
 
 Run: `npm run dev`, visit `/` signed out. Confirm a small robot face appears fixed in a corner of the landing page, and its "pupils" shift subtly toward the mouse cursor as it moves anywhere on screen, clamped so they don't leave the eye sockets. Then sign in and visit `/dashboard` in light mode — confirm the background now has a subtle translucent/glass look (content behind is faintly blurred/visible through it) — and switch to dark mode to confirm it looks unchanged from before this task.
 
-- [ ] **Step 7: Run the full suite and build**
+- [x] **Step 7: Run the full suite and build**
 
 Run: `npm test && npm run build`
 Expected: all tests pass, build succeeds.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add src/components/marketing/robot-mascot.tsx src/components/marketing/robot-mascot.test.tsx src/components/marketing/marketing-page.tsx src/app/\(dashboard\)/layout.tsx
@@ -1507,17 +1511,631 @@ git commit -m "feat: add SEO/OG metadata and social preview image"
 
 ---
 
+### Task 12: 3D hero scene deep-dive — glass jellyfish, orbiting card carousel, bloom, perf fix
+
+> This task documents everything actually built through hands-on iteration with the user *after* Task 7 shipped, replacing the Task 4 code samples as the accurate description of `src/components/marketing/scroll-hero-scene.tsx`. It was built interactively (screenshot → fix → screenshot → fix), not test-first, which is why the steps below read as "what changed and why" rather than red/green TDD steps — same precedent as `RotatingBlob`'s `useFrame` itself, which has never had a dedicated behavioral test (no jsdom WebGL context). **Status: implemented in the working tree, not yet committed** — see Step 9.
+
+**Files:**
+- Modify: `src/components/marketing/scroll-hero-scene.tsx` (all changes below)
+
+**Interfaces:**
+- Consumes: `BorderBeam` (`@/components/magicui/border-beam`, pre-existing), `FEATURES` (`@/components/marketing/feature-grid`, pre-existing).
+- Produces: no new exports beyond what Task 4/5 already had (`scrollProgressToRotation`, `scrollProgressToBurstScale`, `scrollProgressToRecedeScale`, `resolveAccentColors`) — this task only changes internal implementation and JSX, not the file's public surface. **Task 13 depends on the exact current shape of this file** (see its Interfaces section) — read this task fully before starting Task 13.
+
+- [x] **Step 1: Turn the sphere into a jellyfish with orbiting feature cards**
+
+The plain distorted sphere from Task 4/5 became a squashed-dome "bell" with trailing tentacle cylinders (`RotatingBlob`), and the four `FEATURES` (previously a static grid in `marketing-page.tsx`) now render as `FeatureOrbitCard3D` — real 3D objects via drei's `<Html transform>` that orbit the jellyfish, driven by `scrollYProgress` windows (`FeatureOrbitCards` assigns each card a slice of scroll range via `FEATURE_SECTION_START`). This pulled `FeatureGrid` down to being a pure scroll-space spacer (`<div style={{ height: ... }} />`) — the cards themselves no longer live in `marketing-page.tsx`'s DOM flow.
+
+- [x] **Step 2: Orbit math evolved from a single mirrored loop to a 4-card elliptical carousel**
+
+Iterated through several shapes (full loop → satellite-ring pass → directed arc) before landing on the current design: `ORBIT_RADIUS_X = 6.5` / `ORBIT_RADIUS_Z = 1.8` (elliptical — wide left/right swing, shallow front/back so cards never clip the camera or the jellyfish's bell), all 4 `FeatureOrbitCard3D` instances share one scroll window and are spaced via `phaseOffset={index * (Math.PI / 2)}` (exactly 90° apart, so as one swings to the back the next is already coming in from the right — see `FeatureOrbitCards`). `orbitProgress()` reshapes linear scroll into eased motion that also decelerates to a near-standstill at the front-facing midpoint (`READING_PAUSE_STRENGTH`), giving a "reading pause." Each card's `rotation.y` blends from a bounded side-tilt (`MAX_TILT_RADIANS = 0.6`) down to perfectly flat as it nears the front (`frontCloseness = Math.max(0, Math.cos(angle))`).
+
+- [x] **Step 3: Card styling — shadcn/Tailwind glassmorphism + Magic UI BorderBeam, with the 4x scale-down trick for crisp text**
+
+The card's inner `<div>` uses `bg-black/80` (a solid, not `backdrop-blur`, since CSS `backdrop-filter` was breaking the WebGL depth buffer and clipping a chunk out of the jellyfish mesh — a real bug hit and fixed during this work), `overflow-hidden rounded-[3rem]`, `antialiased transform-gpu`, and mounts `<BorderBeam />` (from `src/components/magicui/border-beam.tsx`, pre-existing) inside a `relative` parent so the beam traces the rounded corners. Text was blurry because `Html transform` renders the DOM at literal CSS pixel density regardless of 3D `scale` — fixed via the standard drei "scale-down" trick: every CSS dimension (`w-320`, `p-28`, `text-7xl`, `text-[56px]`, etc.) is exactly 4x what it would otherwise be, while `<Html scale={0.1}>` is exactly 1/4 of what it'd otherwise be, netting the same on-screen size at 4x the effective pixel density. `occlude` is intentionally **omitted** (not `"blending"`) — that occlusion mode's depth-buffer read was the root cause of the black-void clipping bug above.
+
+- [x] **Step 4: Jellyfish material — MeshTransmissionMaterial + Float + a breathing pulse**
+
+The bell's material changed from `MeshDistortMaterial` to drei's `MeshTransmissionMaterial` (`transmission={1}`, `thickness={0.4}`, `roughness={0.25}`, `ior={1.2}`, `chromaticAberration`/`distortion` for a refractive gel look, `color`/`attenuationColor` driven by the existing theme-aware accent hex pair, `emissive`/`emissiveIntensity` for a soft inner glow). The whole `RotatingBlob` group is wrapped in drei's `<Float speed={1.2} rotationIntensity={0.15} floatIntensity={0.6}>` for an independent gentle bob/rotate, and a `Math.sin(elapsedTime * BREATH_SPEED) * BREATH_AMPLITUDE` term is multiplied into the existing scroll-driven burst/recede scale so it reads as physically breathing.
+
+- [x] **Step 5: Bioluminescent bloom**
+
+Installed `@react-three/postprocessing` (user confirmed the install explicitly, per this project's now-standing rule — see the `feedback_prefer-ecosystem` memory — to ask before adding a new dependency rather than assuming). Added `<EffectComposer><Bloom intensity={0.6} luminanceThreshold={0.25} luminanceSmoothing={0.3} mipmapBlur /></EffectComposer>` as a sibling of the `<Suspense>` block inside `<Canvas>`, tuned via `luminanceThreshold` so only the jellyfish's own emissive glow blooms rather than washing out the whole scene.
+
+- [x] **Step 6: Performance fix — pointer moved from `useState` to a ref**
+
+`ScrollHeroScene`'s cursor-tracking `pointer` was `useState`, updated on every raw `pointermove` event — re-rendering the entire `<Canvas>` React tree dozens of times a second, which was the actual (not hypothetical) source of a reported stutter/low-frame-rate bug. Changed to `const pointer = useRef({ x: 0, y: 0 })`, mutated directly in the `onPointerMove` handler and read directly inside `RotatingBlob`'s `useFrame` via `pointer.current` — bypasses React's render cycle for this value entirely. `RotatingBlob`'s prop type is now `RefObject<{ x: number; y: number }>` instead of a plain object.
+
+- [x] **Step 7: Hoisted per-frame constants**
+
+`MAX_TILT_RADIANS` and the card fade-in/out fraction (now `CARD_FADE_EDGE`) were literals re-declared inside `useFrame` every frame; both are now module-level `const`s alongside the other orbit constants (`ORBIT_RADIUS_X`, `ORBIT_RADIUS_Z`, etc.) at the top of the file.
+
+- [ ] **Step 8: Verify before committing**
+
+Run: `npx tsc --noEmit -p .` and `npx vitest run`
+Expected: no new errors/failures (this task changed no test files — `scroll-hero-scene.test.tsx`'s existing pure-function tests for `scrollProgressToRotation`/`scrollProgressToBurstScale`/`scrollProgressToRecedeScale`/`resolveAccentColors` should still pass unmodified, since none of those functions' signatures changed).
+
+- [ ] **Step 9: Commit**
+
+The working tree currently has these changes unstaged. Commit them as their own checkpoint before starting Task 13, so Task 13's diff is easy to review in isolation:
+
+```bash
+git add src/components/marketing/scroll-hero-scene.tsx
+git commit -m "$(cat <<'EOF'
+feat: upgrade hero jellyfish to glass material with bloom, fix orbit-card render bugs and pointer-state perf issue
+
+EOF
+)"
+```
+
+---
+
+### Task 13: Cursor-reactive jellyfish swarm (replaces the robot mascot)
+
+**Goal:** Remove the robot mascot (Task 7) and replace the hero's cursor interaction with a dark, ambient swarm of ~150 tiny glass jellyfish that drift continuously, get repelled by the cursor, and only light up near a cursor-bound point light.
+
+**Architecture:** A new `JellyfishSwarm` component (`src/components/marketing/jellyfish-swarm.tsx`) renders one `InstancedMesh` inside `ScrollHeroScene`'s existing `<Canvas>` (the one described in Task 12). Each frame, `useFrame` projects the R3F-tracked pointer (`state.pointer`) onto a fixed-depth plane to get one 3D cursor point, then for every instance computes a drift offset (pure function) plus a repulsion displacement (pure function) and writes the result directly into the instance's transform matrix via a single reused `Object3D` — no React state, no per-instance components. A `PointLight` is bound to the same cursor point each frame. The scene's ambient/point lights are dimmed so the swarm is mostly dark except near the cursor light.
+
+**Tech Stack:** React Three Fiber (`useFrame`, `useThree`), three.js (`InstancedMesh`, `Object3D`, `Raycaster`, `Plane`, `Vector3`, `PointLight`), Vitest for pure-function unit tests.
+
+**Task-specific constraints** (in addition to this plan's Global Constraints above):
+- Instance count: 150 (`SWARM_COUNT`).
+- Rendering approach: one `InstancedMesh` + per-instance `Object3D` matrix mutation in `useFrame`, written via `mesh.setMatrixAt` / `instanceMatrix.needsUpdate = true`. No custom `ShaderMaterial`/GLSL vertex shader.
+- Instance material: `MeshPhysicalMaterial` with `transmission`/`roughness`/`thickness`/low `opacity` (not `MeshTransmissionMaterial`, which is too expensive per-instance at this count).
+- Cursor mapping: project the pointer onto a single fixed-depth plane once per frame (not per-instance, not per-depth-layer).
+- The main jellyfish (`RotatingBlob`, as described in Task 12) and its existing pointer-tilt behavior are unchanged.
+- `JellyfishSwarm` is only reachable via `ScrollHeroScene`'s normal-motion branch; the existing `prefersReducedMotion` early-return to `ReducedMotionFallback` already keeps it out of the reduced-motion path — no extra check needed inside the component itself.
+- Pure per-instance math (`computeDrift`, `computeRepulsion`) must be exported and unit-tested; the `useFrame` loop and `InstancedMesh` JSX wiring are not unit-tested, matching how `RotatingBlob`'s `useFrame` isn't tested today.
+
+#### Task 13.1: Remove the robot mascot
+
+**Files:**
+- Delete: `src/components/marketing/robot-mascot.tsx`
+- Delete: `src/components/marketing/robot-mascot.test.tsx`
+- Modify: `src/components/marketing/marketing-page.tsx`
+
+**Interfaces:**
+- Consumes: nothing from other tasks.
+- Produces: nothing later tasks depend on (this is a pure removal).
+
+- [ ] **Step 1: Remove the import and usage from `marketing-page.tsx`**
+
+Current content of `src/components/marketing/marketing-page.tsx`:
+
+```tsx
+import { Spotlight } from "@/components/aceternity/spotlight";
+import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
+import { ArchitectureReveal } from "@/components/marketing/architecture-reveal";
+import { FeatureGrid } from "@/components/marketing/feature-grid";
+import { MarketingNav } from "@/components/marketing/marketing-nav";
+import { RobotMascot } from "@/components/marketing/robot-mascot";
+import { ScrollHeroScene } from "@/components/marketing/scroll-hero-scene";
+import { SignUpButton } from "@/components/marketing/sign-up-button";
+
+export default function MarketingPage() {
+  return (
+    <div className="relative min-h-screen overflow-hidden">
+      <ScrollHeroScene />
+      <Spotlight className="left-1/2 top-[-10rem] -translate-x-1/2" />
+      <MarketingNav />
+      <main className="mx-auto flex min-h-[220vh] max-w-4xl flex-col items-center px-6 pb-32 pt-24 text-center">
+        <ArchitectureReveal>
+          <h1 className="text-5xl font-bold tracking-tight sm:text-6xl">
+            Study smarter with{" "}
+            <AnimatedGradientText>your own notes, powered by AI</AnimatedGradientText>
+          </h1>
+        </ArchitectureReveal>
+        <ArchitectureReveal className="mt-6">
+          <p className="max-w-2xl text-lg text-muted-foreground">
+            Studify turns the notes you already have into grounded answers, summaries, and quizzes —
+            so you spend your time studying, not organizing.
+          </p>
+        </ArchitectureReveal>
+        <div className="mt-10">
+          <SignUpButton />
+        </div>
+        <FeatureGrid />
+      </main>
+      <RobotMascot />
+    </div>
+  );
+}
+```
+
+Replace it with:
+
+```tsx
+import { Spotlight } from "@/components/aceternity/spotlight";
+import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
+import { ArchitectureReveal } from "@/components/marketing/architecture-reveal";
+import { FeatureGrid } from "@/components/marketing/feature-grid";
+import { MarketingNav } from "@/components/marketing/marketing-nav";
+import { ScrollHeroScene } from "@/components/marketing/scroll-hero-scene";
+import { SignUpButton } from "@/components/marketing/sign-up-button";
+
+export default function MarketingPage() {
+  return (
+    <div className="relative min-h-screen overflow-hidden">
+      <ScrollHeroScene />
+      <Spotlight className="left-1/2 top-[-10rem] -translate-x-1/2" />
+      <MarketingNav />
+      <main className="mx-auto flex min-h-[220vh] max-w-4xl flex-col items-center px-6 pb-32 pt-24 text-center">
+        <ArchitectureReveal>
+          <h1 className="text-5xl font-bold tracking-tight sm:text-6xl">
+            Study smarter with{" "}
+            <AnimatedGradientText>your own notes, powered by AI</AnimatedGradientText>
+          </h1>
+        </ArchitectureReveal>
+        <ArchitectureReveal className="mt-6">
+          <p className="max-w-2xl text-lg text-muted-foreground">
+            Studify turns the notes you already have into grounded answers, summaries, and quizzes —
+            so you spend your time studying, not organizing.
+          </p>
+        </ArchitectureReveal>
+        <div className="mt-10">
+          <SignUpButton />
+        </div>
+        <FeatureGrid />
+      </main>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 2: Delete the robot mascot files**
+
+```bash
+rm src/components/marketing/robot-mascot.tsx src/components/marketing/robot-mascot.test.tsx
+```
+
+- [ ] **Step 3: Confirm no other references remain**
+
+Run: `grep -rn "RobotMascot\|robot-mascot" src`
+Expected: no output (no matches).
+
+- [ ] **Step 4: Run the test suite and typecheck**
+
+Run: `npx vitest run` and `npx tsc --noEmit -p .`
+Expected: both pass with no failures/errors related to the marketing page or robot mascot.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A
+git commit -m "$(cat <<'EOF'
+feat: remove robot mascot ahead of jellyfish swarm
+
+EOF
+)"
+```
+
+#### Task 13.2: Pure drift and repulsion math, with tests
+
+**Files:**
+- Create: `src/components/marketing/jellyfish-swarm.tsx`
+- Create: `src/components/marketing/jellyfish-swarm.test.tsx`
+
+**Interfaces:**
+- Consumes: nothing from other tasks.
+- Produces:
+  - `type Vector3Like = { x: number; y: number; z: number }` — exported from `jellyfish-swarm.tsx`.
+  - `export function computeDrift(home: Vector3Like, t: number, phase: number, speed: number, driftRadius: number): Vector3Like`
+  - `export function computeRepulsion(position: Vector3Like, cursor: Vector3Like, radius: number, strength: number): Vector3Like` — returns a **displacement to add** to `position` (zero vector when `position` is at or beyond `radius` from `cursor`, or exactly at `cursor`).
+  - Task 13.3 imports both of these plus `Vector3Like` from this file.
+
+- [ ] **Step 1: Write the failing tests**
+
+Create `src/components/marketing/jellyfish-swarm.test.tsx`:
+
+```tsx
+import { describe, expect, it } from "vitest";
+import { computeDrift, computeRepulsion } from "./jellyfish-swarm";
+
+describe("computeDrift", () => {
+  const home = { x: 2, y: -1, z: 0.5 };
+
+  it("returns the home position unchanged when driftRadius is 0", () => {
+    expect(computeDrift(home, 5, 1.2, 0.3, 0)).toEqual(home);
+  });
+
+  it("offsets away from home when driftRadius is nonzero", () => {
+    const result = computeDrift(home, 5, 1.2, 0.3, 0.8);
+    expect(result).not.toEqual(home);
+  });
+
+  it("keeps the x offset within driftRadius for any t", () => {
+    const driftRadius = 0.8;
+    for (let t = 0; t < 20; t += 0.37) {
+      const result = computeDrift(home, t, 1.2, 0.3, driftRadius);
+      expect(Math.abs(result.x - home.x)).toBeLessThanOrEqual(driftRadius + 1e-9);
+    }
+  });
+
+  it("is periodic in t with period 2*PI/speed on the x axis", () => {
+    const speed = 0.3;
+    const period = (2 * Math.PI) / speed;
+    const a = computeDrift(home, 4, 1.2, speed, 0.8);
+    const b = computeDrift(home, 4 + period, 1.2, speed, 0.8);
+    expect(b.x).toBeCloseTo(a.x, 5);
+  });
+});
+
+describe("computeRepulsion", () => {
+  it("returns zero displacement when the position is exactly at the radius boundary", () => {
+    const position = { x: 2, y: 0, z: 0 };
+    const cursor = { x: 0, y: 0, z: 0 };
+    expect(computeRepulsion(position, cursor, 2, 3)).toEqual({ x: 0, y: 0, z: 0 });
+  });
+
+  it("returns zero displacement when the position is beyond the radius", () => {
+    const position = { x: 5, y: 0, z: 0 };
+    const cursor = { x: 0, y: 0, z: 0 };
+    expect(computeRepulsion(position, cursor, 2, 3)).toEqual({ x: 0, y: 0, z: 0 });
+  });
+
+  it("returns zero displacement when the position exactly matches the cursor", () => {
+    const point = { x: 1, y: 1, z: 1 };
+    expect(computeRepulsion(point, point, 2, 3)).toEqual({ x: 0, y: 0, z: 0 });
+  });
+
+  it("pushes the position directly away from the cursor when within radius", () => {
+    const position = { x: 1, y: 0, z: 0 };
+    const cursor = { x: 0, y: 0, z: 0 };
+    // distance = 1, radius = 2, strength = 3 -> falloff = 1 - 1/2 = 0.5 -> push = 1.5
+    const result = computeRepulsion(position, cursor, 2, 3);
+    expect(result.x).toBeCloseTo(1.5);
+    expect(result.y).toBeCloseTo(0);
+    expect(result.z).toBeCloseTo(0);
+  });
+
+  it("pushes harder the closer the position is to the cursor", () => {
+    const cursor = { x: 0, y: 0, z: 0 };
+    const near = computeRepulsion({ x: 0.5, y: 0, z: 0 }, cursor, 2, 3);
+    const far = computeRepulsion({ x: 1.5, y: 0, z: 0 }, cursor, 2, 3);
+    expect(near.x).toBeGreaterThan(far.x);
+  });
+});
+```
+
+- [ ] **Step 2: Run the tests to verify they fail**
+
+Run: `npx vitest run src/components/marketing/jellyfish-swarm.test.tsx`
+Expected: FAIL — `jellyfish-swarm.tsx` doesn't exist yet (module not found).
+
+- [ ] **Step 3: Implement the pure math functions**
+
+Create `src/components/marketing/jellyfish-swarm.tsx`:
+
+```tsx
+export type Vector3Like = { x: number; y: number; z: number };
+
+/**
+ * A gentle, bounded, periodic wander around `home`, desynced across
+ * instances via `phase`. Each axis uses a different frequency multiplier so
+ * the path isn't a flat circle/line — it reads as an organic drift.
+ */
+export function computeDrift(
+  home: Vector3Like,
+  t: number,
+  phase: number,
+  speed: number,
+  driftRadius: number,
+): Vector3Like {
+  const angle = t * speed + phase;
+  return {
+    x: home.x + Math.sin(angle) * driftRadius,
+    y: home.y + Math.cos(angle * 0.7) * driftRadius * 0.5,
+    z: home.z + Math.sin(angle * 0.5) * driftRadius * 0.5,
+  };
+}
+
+/**
+ * Displacement to add to `position` so it's pushed directly away from
+ * `cursor`, strongest at zero distance and fading linearly to zero at
+ * `radius`. Returns a zero vector outside the radius (or exactly at the
+ * cursor, to avoid a divide-by-zero direction).
+ */
+export function computeRepulsion(
+  position: Vector3Like,
+  cursor: Vector3Like,
+  radius: number,
+  strength: number,
+): Vector3Like {
+  const dx = position.x - cursor.x;
+  const dy = position.y - cursor.y;
+  const dz = position.z - cursor.z;
+  const distance = Math.hypot(dx, dy, dz);
+  if (distance === 0 || distance >= radius) {
+    return { x: 0, y: 0, z: 0 };
+  }
+  const falloff = 1 - distance / radius;
+  const push = falloff * strength;
+  return {
+    x: (dx / distance) * push,
+    y: (dy / distance) * push,
+    z: (dz / distance) * push,
+  };
+}
+```
+
+- [ ] **Step 4: Run the tests to verify they pass**
+
+Run: `npx vitest run src/components/marketing/jellyfish-swarm.test.tsx`
+Expected: PASS, all 10 tests green.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/components/marketing/jellyfish-swarm.tsx src/components/marketing/jellyfish-swarm.test.tsx
+git commit -m "$(cat <<'EOF'
+feat: add pure drift/repulsion math for jellyfish swarm
+
+EOF
+)"
+```
+
+#### Task 13.3: `JellyfishSwarm` R3F component
+
+**Files:**
+- Modify: `src/components/marketing/jellyfish-swarm.tsx` (append the component below the Task 13.2 functions)
+
+**Interfaces:**
+- Consumes: `Vector3Like`, `computeDrift`, `computeRepulsion` from Task 13.2 (same file).
+- Produces: `export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; accentTo: string }): JSX.Element` — Task 13.4 imports this and renders `<JellyfishSwarm accentFrom={from} accentTo={to} />` inside `ScrollHeroScene`'s `<Canvas>`, reusing the `from`/`to` accent strings `ScrollHeroScene` already computes via `resolveAccentColors`.
+
+**Design notes for the implementer:**
+- The cursor's screen position is read from React Three Fiber's own per-frame `state.pointer` (normalized device coordinates, -1..1, automatically tracked by the `Canvas` from real pointer/touch events) — do **not** add a second manual pointer listener; R3F already provides this for free to any component under the `Canvas`. (This is a different pointer source than the manual `pointer` ref `ScrollHeroScene` maintains for `RotatingBlob`'s tilt — see Task 12 Step 6 — the two are independent and both are fine to keep.)
+- Project that pointer onto a fixed-depth plane (`z = CURSOR_PLANE_Z`) once per frame using a reused `THREE.Raycaster` and `THREE.Plane`, to get one `THREE.Vector3` cursor point shared by every instance and the light.
+- Generate the 150 instances' home positions/phases/speeds/scales once via `useMemo` (empty deps) — never regenerate per frame.
+- Mutate a single reused `THREE.Object3D` ("dummy") per instance per frame, writing its computed matrix into the `InstancedMesh` via `setMatrixAt`, then flip `instanceMatrix.needsUpdate = true` once after the loop.
+
+- [ ] **Step 1: Append the component to `jellyfish-swarm.tsx`**
+
+Add these imports to the top of `src/components/marketing/jellyfish-swarm.tsx` (above the `Vector3Like` type from Task 13.2):
+
+```tsx
+"use client";
+
+import { useFrame } from "@react-three/fiber";
+import { useMemo, useRef } from "react";
+import type { InstancedMesh, PointLight } from "three";
+import { Object3D, Plane, Raycaster, Vector3 } from "three";
+```
+
+Then append this below `computeRepulsion`:
+
+```tsx
+const SWARM_COUNT = 150;
+// Home positions are scattered across this box (world units), mostly behind
+// and around the main jellyfish (which sits near the origin; the camera
+// rests at roughly z=5.5 after IntroCameraDescent).
+const SWARM_HOME_RANGE_X = 9;
+const SWARM_HOME_RANGE_Y = 5;
+const SWARM_HOME_Z_MIN = -6;
+const SWARM_HOME_Z_MAX = 2;
+const DRIFT_RADIUS_MIN = 0.3;
+const DRIFT_RADIUS_MAX = 0.9;
+const DRIFT_SPEED_MIN = 0.15;
+const DRIFT_SPEED_MAX = 0.4;
+const SWARM_SCALE_MIN = 0.05;
+const SWARM_SCALE_MAX = 0.16;
+// How far (world units) a cursor push reaches, and how strong it is at zero
+// distance -- see computeRepulsion above.
+const REPULSION_RADIUS = 2.2;
+const REPULSION_STRENGTH = 2.5;
+// The depth (world Z) the cursor is projected onto each frame.
+const CURSOR_PLANE_Z = 0.5;
+const CURSOR_LIGHT_INTENSITY = 8;
+const CURSOR_LIGHT_DISTANCE = 4;
+const CURSOR_LIGHT_DECAY = 2;
+// Matches the main jellyfish's bell squash ratio (see RotatingBlob in
+// scroll-hero-scene.tsx) so the tiny swarm reads as the same species.
+const BELL_SQUASH_Y = 0.62;
+
+type SwarmInstance = {
+  home: Vector3Like;
+  phase: number;
+  speed: number;
+  driftRadius: number;
+  scale: number;
+};
+
+function randomInRange(min: number, max: number): number {
+  return min + Math.random() * (max - min);
+}
+
+function createSwarmInstances(): SwarmInstance[] {
+  return Array.from({ length: SWARM_COUNT }, () => ({
+    home: {
+      x: randomInRange(-SWARM_HOME_RANGE_X, SWARM_HOME_RANGE_X),
+      y: randomInRange(-SWARM_HOME_RANGE_Y, SWARM_HOME_RANGE_Y),
+      z: randomInRange(SWARM_HOME_Z_MIN, SWARM_HOME_Z_MAX),
+    },
+    phase: randomInRange(0, Math.PI * 2),
+    speed: randomInRange(DRIFT_SPEED_MIN, DRIFT_SPEED_MAX),
+    driftRadius: randomInRange(DRIFT_RADIUS_MIN, DRIFT_RADIUS_MAX),
+    scale: randomInRange(SWARM_SCALE_MIN, SWARM_SCALE_MAX),
+  }));
+}
+
+/**
+ * A dark, ambient swarm of tiny glass jellyfish behind the hero's main
+ * jellyfish. Each instance drifts continuously and is pushed away from the
+ * cursor's projected position; a point light bound to the same cursor
+ * position is the only thing that makes nearby instances visible, since the
+ * surrounding scene lighting is intentionally very dim (see
+ * ScrollHeroScene's ambientLight/pointLight intensities).
+ */
+export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; accentTo: string }) {
+  const meshRef = useRef<InstancedMesh>(null);
+  const lightRef = useRef<PointLight>(null);
+  const instances = useMemo(createSwarmInstances, []);
+  const dummy = useMemo(() => new Object3D(), []);
+  const raycaster = useMemo(() => new Raycaster(), []);
+  const cursorPlane = useMemo(() => new Plane(new Vector3(0, 0, 1), -CURSOR_PLANE_Z), []);
+  const cursorPoint = useMemo(() => new Vector3(0, 0, CURSOR_PLANE_Z), []);
+
+  useFrame((state) => {
+    if (!meshRef.current) return;
+
+    // One projection per frame (not per-instance): if the ray is parallel to
+    // the plane (no intersection), intersectPlane leaves cursorPoint
+    // untouched, so it just holds its last valid position for that frame.
+    raycaster.setFromCamera(state.pointer, state.camera);
+    raycaster.ray.intersectPlane(cursorPlane, cursorPoint);
+
+    const t = state.clock.elapsedTime;
+    for (let i = 0; i < instances.length; i++) {
+      const instance = instances[i];
+      const drifted = computeDrift(instance.home, t, instance.phase, instance.speed, instance.driftRadius);
+      const repulsion = computeRepulsion(drifted, cursorPoint, REPULSION_RADIUS, REPULSION_STRENGTH);
+      dummy.position.set(drifted.x + repulsion.x, drifted.y + repulsion.y, drifted.z + repulsion.z);
+      dummy.scale.set(instance.scale, instance.scale * BELL_SQUASH_Y, instance.scale);
+      dummy.updateMatrix();
+      meshRef.current.setMatrixAt(i, dummy.matrix);
+    }
+    meshRef.current.instanceMatrix.needsUpdate = true;
+
+    if (lightRef.current) {
+      lightRef.current.position.copy(cursorPoint);
+    }
+  });
+
+  return (
+    <>
+      <instancedMesh ref={meshRef} args={[undefined, undefined, SWARM_COUNT]}>
+        <sphereGeometry args={[1, 12, 12]} />
+        <meshPhysicalMaterial
+          color={accentTo}
+          transmission={0.9}
+          roughness={0.3}
+          thickness={0.3}
+          transparent
+          opacity={0.5}
+          emissive={accentFrom}
+          emissiveIntensity={0.3}
+        />
+      </instancedMesh>
+      <pointLight
+        ref={lightRef}
+        color={accentTo}
+        intensity={CURSOR_LIGHT_INTENSITY}
+        distance={CURSOR_LIGHT_DISTANCE}
+        decay={CURSOR_LIGHT_DECAY}
+      />
+    </>
+  );
+}
+```
+
+- [ ] **Step 2: Typecheck**
+
+Run: `npx tsc --noEmit -p .`
+Expected: no errors in `jellyfish-swarm.tsx`.
+
+- [ ] **Step 3: Run the full test suite**
+
+Run: `npx vitest run`
+Expected: all tests still pass (this step adds no new tests — the component itself isn't unit-tested per this task's constraints — but must not break existing ones).
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add src/components/marketing/jellyfish-swarm.tsx
+git commit -m "$(cat <<'EOF'
+feat: add JellyfishSwarm instanced-mesh component
+
+EOF
+)"
+```
+
+#### Task 13.4: Wire the swarm into the scene and dim ambient lighting
+
+**Files:**
+- Modify: `src/components/marketing/scroll-hero-scene.tsx` (imports, and the `<Canvas>` body's lights + child list)
+
+**Interfaces:**
+- Consumes: `JellyfishSwarm` from Task 13.3 (`@/components/marketing/jellyfish-swarm`).
+- Produces: nothing further (this is the final integration task for the whole plan).
+
+- [ ] **Step 1: Add the import**
+
+In `src/components/marketing/scroll-hero-scene.tsx`, add this line to the import block (alongside the existing `@/components/...` imports):
+
+```tsx
+import { JellyfishSwarm } from "@/components/marketing/jellyfish-swarm";
+```
+
+- [ ] **Step 2: Dim the scene's ambient/point lights and mount the swarm**
+
+Read the current `<Canvas>` block first (it now matches Task 12's description, not Task 4's original code sample) and locate the `ambientLight`/`pointLight`/`Suspense` lines. Lower the three light intensities substantially and add `<JellyfishSwarm accentFrom={from} accentTo={to} />` as a sibling of `RotatingBlob` inside the `<Suspense>` block:
+
+```tsx
+{/* Kept dim on purpose: the jellyfish swarm below should mostly read
+    as dark silhouettes, lighting up only near the cursor's point
+    light (see JellyfishSwarm). The main jellyfish stays visible via
+    its own MeshTransmissionMaterial emissive glow. */}
+<ambientLight intensity={0.15} />
+<pointLight position={[5, 5, 5]} intensity={0.35} color={to} />
+<pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
+<Suspense fallback={<LoadingPlaceholder />}>
+  <RotatingBlob scrollYProgress={scrollYProgress} pointer={pointer} />
+  <JellyfishSwarm accentFrom={from} accentTo={to} />
+  <FeatureOrbitCards scrollYProgress={scrollYProgress} />
+  <Environment preset="city" />
+</Suspense>
+```
+
+- [ ] **Step 3: Typecheck and run the full test suite**
+
+Run: `npx tsc --noEmit -p .` then `npx vitest run`
+Expected: both pass with no errors/failures.
+
+- [ ] **Step 4: Manual visual check**
+
+Run: `npm run dev`, open the marketing page in a browser, and confirm:
+- The hero background is noticeably darker/dimmer than before.
+- Moving the cursor over the hero reveals small glassy shapes near the pointer that fade back into darkness as the cursor moves away.
+- Instances near the cursor visibly spread away from it, then drift back once the cursor moves off.
+- The main jellyfish and feature-card carousel still look and behave as before (still tilts toward the cursor, cards still orbit).
+
+This step has no automated pass/fail — note any tuning needed (e.g. `REPULSION_STRENGTH`, `CURSOR_LIGHT_INTENSITY`, light dimming amounts) as follow-up adjustments to the constants at the top of `jellyfish-swarm.tsx` / the light intensities in `scroll-hero-scene.tsx`.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/components/marketing/scroll-hero-scene.tsx
+git commit -m "$(cat <<'EOF'
+feat: mount jellyfish swarm in hero scene, dim ambient lighting
+
+EOF
+)"
+```
+
+---
+
+## Status (2026-07-16)
+
+**Done and committed** (Tasks 1–7): `/` renders the Bold & Premium marketing landing page (spotlight glow, animated gradient headline, shimmer CTA) for unauthenticated visitors and redirects signed-in users to `/dashboard`; the hero is a scroll-driven, cursor-reactive WebGL scene with a wireframe loading placeholder and reduced-motion video fallback; staggered spring feature-card reveals, scroll-triggered blob/jellyfish burst, and mount-intro camera descent; the wave-style animated theme transition with toggle lock; the cursor-tracking robot mascot and translucent light-mode dashboard background.
+
+**Done, not yet committed** (Task 12): the hero scene's sphere became a jellyfish with an orbiting 4-card carousel (`FeatureOrbitCard3D`/`FeatureOrbitCards`), `MeshTransmissionMaterial` + `Float` + a breathing pulse, `Bloom` postprocessing, shadcn/Tailwind + Magic UI `BorderBeam` card styling with the 4x scale-down text-crispness trick, and a real performance fix (pointer moved from `useState` to a ref). Commit this via Task 12 Step 9 before starting Task 13.
+
+**Not started** (Task 13): removing the robot mascot in favor of a cursor-reactive jellyfish swarm (`JellyfishSwarm`, `InstancedMesh`, drift + repulsion math, cursor-bound point light, dimmed ambient scene lighting).
+
+**Never implemented, still pending, not dropped** (Tasks 8–11): auth screen spotlight treatment (`/sign-in`, `/sign-up`), dashboard sidebar active-route highlighting + gradient wordmark, animated `NumberTicker` analytics streak counter, SEO/OG metadata and social preview image. These were written into the original plan but no corresponding code or commits exist yet — pick them up whenever landing/marketing work resumes after Task 13.
+
 ## Definition of done for this phase
 
-- `/` renders the Bold & Premium marketing landing page (spotlight glow, animated gradient headline, feature grid, shimmer CTA) for unauthenticated visitors, and redirects straight to `/dashboard` for signed-in users.
-- The landing page hero has a scroll-driven, cursor-reactive WebGL 3D object (rotation bound to scroll progress, tilt bound to pointer position) with a wireframe loading placeholder and an AI-generated (Higgsfield) looping video fallback for `prefers-reduced-motion` visitors.
-- `/sign-in` and `/sign-up` render Clerk's widgets inside a shared spotlight-treated auth layout with a wordmark linking home.
-- The dashboard sidebar highlights the active route and carries the gradient wordmark, with no other visual changes to the calmer in-app pages (notes, chat, summaries, quizzes) per the restraint rule.
-- The analytics streak stat animates via `NumberTicker` on mount.
-- Root layout metadata includes OpenGraph/Twitter card data and a Higgsfield-generated social preview image on-brand with the accent gradient.
-- Both dark and light mode were manually checked on the landing page and auth screens (spotlight/gradient opacity looks correct, not just inverted).
+- `/` renders the Bold & Premium marketing landing page (spotlight glow, animated gradient headline, feature grid, shimmer CTA) for unauthenticated visitors, and redirects straight to `/dashboard` for signed-in users. ✅
+- The landing page hero has a scroll-driven, cursor-reactive WebGL 3D scene (jellyfish + orbiting feature cards, rotation/tilt bound to scroll and pointer) with a wireframe loading placeholder and an AI-generated (Higgsfield) looping video fallback for `prefers-reduced-motion` visitors. ✅
+- The hero's cursor interaction is a dark, ambient jellyfish swarm with cursor repulsion and a cursor-bound point light (Task 13), not the robot mascot. ⏳ pending
+- `/sign-in` and `/sign-up` render Clerk's widgets inside a shared spotlight-treated auth layout with a wordmark linking home. ⏳ pending (Task 8, never started)
+- The dashboard sidebar highlights the active route and carries the gradient wordmark, with no other visual changes to the calmer in-app pages (notes, chat, summaries, quizzes) per the restraint rule. ⏳ pending (Task 9, never started)
+- The analytics streak stat animates via `NumberTicker` on mount. ⏳ pending (Task 10, never started)
+- Root layout metadata includes OpenGraph/Twitter card data and a Higgsfield-generated social preview image on-brand with the accent gradient. ⏳ pending (Task 11, never started)
+- Both dark and light mode were manually checked on the landing page and auth screens (spotlight/gradient opacity looks correct, not just inverted). ✅ for landing (per Task 5/7 manual checks); auth screens pending Task 8.
 - `npm test` and `npm run build` both pass with zero failures.
-- Every task above is committed separately.
+- Every task above is committed separately (Task 12 is the one currently-implemented exception — see Status above).
 - **Deferred, not blocking:** the OG image and hero-fallback video are AI-generated placeholders (real, on-brand, but not hand-designed) — swap for official brand art if/when a designer produces it; full cross-browser/device manual QA (same accepted limitation as every prior phase — no browser automation available in this environment beyond `npm run build` + manual `npm run dev` spot-checks).
 
-**This is the final phase (7 of 7).** Once merged, the new Next.js app reaches feature parity with the old MERN app (studify-six.vercel.app) plus the security/correctness fixes and this visual polish, and is ready to replace it in production.
+**This is the final phase (7 of 7).** All landing/marketing/3D-hero work for this project lives in this single plan file going forward — do not create a separate plan doc for further iterations on this scene; append a new numbered task here instead, the way Tasks 12–13 were appended for the jellyfish/swarm work. Once Tasks 8–13 are complete, the new Next.js app reaches feature parity with the old MERN app (studify-six.vercel.app) plus the security/correctness fixes and this visual polish, and is ready to replace it in production.
