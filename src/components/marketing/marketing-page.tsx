@@ -3,7 +3,6 @@ import { AnimatedGradientText } from "@/components/magicui/animated-gradient-tex
 import { ArchitectureReveal } from "@/components/marketing/architecture-reveal";
 import { FeatureGrid } from "@/components/marketing/feature-grid";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
-import { RobotMascot } from "@/components/marketing/robot-mascot";
 import { ScrollHeroScene } from "@/components/marketing/scroll-hero-scene";
 import { SignUpButton } from "@/components/marketing/sign-up-button";
 
@@ -31,7 +30,6 @@ export default function MarketingPage() {
         </div>
         <FeatureGrid />
       </main>
-      <RobotMascot />
     </div>
   );
 }
