@@ -6,7 +6,7 @@ import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import type { MotionValue } from "framer-motion";
 import { useReducedMotion, useScroll, useTransform } from "framer-motion";
 import { useTheme } from "next-themes";
-import { Suspense, useRef } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { Group, Mesh } from "three";
 import { FEATURES } from "@/components/marketing/feature-grid";
@@ -282,7 +282,7 @@ function FeatureOrbitCard3D({
       <Html transform scale={0.1} style={{ pointerEvents: "none" }}>
         <div
           ref={contentRef}
-          className="relative w-320 overflow-hidden rounded-[3rem] border border-white/10 bg-black/80 p-28 text-left antialiased transform-gpu shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_20px_40px_rgba(0,0,0,0.35)]"
+          className="relative w-320 overflow-hidden rounded-[3rem] border border-white/10 bg-black/80 p-28 text-left antialiased transform-gpu will-change-transform shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_20px_40px_rgba(0,0,0,0.35)]"
         >
           <h2 className="text-7xl font-semibold text-foreground">{feature.title}</h2>
           <p className="mt-8 text-[56px] text-muted-foreground">{feature.body}</p>
@@ -373,6 +373,20 @@ export function ScrollHeroScene() {
   const prefersReducedMotion = useReducedMotion();
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
+  // This scene is a fixed, full-viewport background behind the entire page,
+  // not a section that scrolls out of view -- there's no "off-screen" state
+  // from scrolling alone to pause for. The real equivalent here is pausing
+  // all rendering when the browser tab itself isn't visible: frameloop
+  // "never" stops useFrame from firing entirely until the tab is focused again.
+  const [isTabVisible, setIsTabVisible] = useState(true);
+
+  useEffect(() => {
+    function handleVisibilityChange() {
+      setIsTabVisible(!document.hidden);
+    }
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, []);
 
   if (prefersReducedMotion) {
     return <ReducedMotionFallback />;
@@ -387,7 +401,12 @@ export function ScrollHeroScene() {
         pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
       }}
     >
-      <Canvas camera={{ position: [0, 8, 11] }}>
+      {/* dpr capped at 1.5 (not the OS-reported device pixel ratio, which is
+          3 on many Retina/high-DPI screens) -- rendering at full native
+          resolution on those screens is a major driver of scroll lag, since
+          every pixel is a WebGL fragment-shader cost with little visible
+          benefit past ~1.5x. */}
+      <Canvas camera={{ position: [0, 8, 11] }} dpr={[1, 1.5]} frameloop={isTabVisible ? "always" : "never"}>
         <IntroCameraDescent />
         {/* Kept dim on purpose: the jellyfish swarm below should mostly read
             as dark silhouettes, lighting up only near the cursor's point
