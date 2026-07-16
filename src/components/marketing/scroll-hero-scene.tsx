@@ -11,6 +11,7 @@ import type { RefObject } from "react";
 import type { Group, Mesh } from "three";
 import { FEATURES } from "@/components/marketing/feature-grid";
 import { BorderBeam } from "@/components/magicui/border-beam";
+import { JellyfishSwarm } from "@/components/marketing/jellyfish-swarm";
 
 const TENTACLE_COUNT = 8;
 // Subtle breathing/swimming pulse layered onto the jellyfish's scroll-driven scale.
@@ -388,11 +389,16 @@ export function ScrollHeroScene() {
     >
       <Canvas camera={{ position: [0, 8, 11] }}>
         <IntroCameraDescent />
-        <ambientLight intensity={0.6} />
-        <pointLight position={[5, 5, 5]} intensity={1.2} color={to} />
-        <pointLight position={[-5, -3, 2]} intensity={0.8} color={from} />
+        {/* Kept dim on purpose: the jellyfish swarm below should mostly read
+            as dark silhouettes, lighting up only near the cursor's point
+            light (see JellyfishSwarm). The main jellyfish stays visible via
+            its own MeshTransmissionMaterial emissive glow. */}
+        <ambientLight intensity={0.15} />
+        <pointLight position={[5, 5, 5]} intensity={0.35} color={to} />
+        <pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
         <Suspense fallback={<LoadingPlaceholder />}>
           <Jellyfish scrollYProgress={scrollYProgress} pointer={pointer} />
+          <JellyfishSwarm accentFrom={from} accentTo={to} />
           <FeatureOrbitCards scrollYProgress={scrollYProgress} />
           <Environment preset="city" />
         </Suspense>
