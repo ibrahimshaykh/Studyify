@@ -11,34 +11,26 @@ const FEATURES = [
   { title: "Study analytics", body: "Track your streak, activity, and get an AI study coach's take on your progress." },
 ];
 
-const RADIUS_X = 340;
-const RADIUS_Y = 70;
+// Explicit start/end of the elliptical path, as an angle around the center
+// (0 = due right, PI/2 = due bottom, PI = due left, measuring the same way
+// screen X/Y are derived below). Bottom-right is between "right" and
+// "bottom", so a start angle around 55deg lands there; center-left is
+// exactly PI (due left, y=0 -> vertically centered).
+const THETA_START = (55 * Math.PI) / 180; // bottom-right
+const THETA_END = Math.PI; // center-left
 
-// How strongly scroll progress "dwells" near the front-facing midpoint of
-// each card's window (t=0.5) versus rushing through the rest of the orbit.
-// Must stay below 1/(2*PI) (~0.159) to keep the mapping monotonic.
-const FRONT_DWELL = 0.13;
-
-/**
- * Slows down the effective rate of progress right around t=0.5 (front-facing)
- * and speeds it up elsewhere, so however fast the user scrolls, more of that
- * scroll distance is "spent" while the card is legible face-on than while
- * it's swinging around the back.
- */
-function easeDwellAtFront(t: number): number {
-  return t + FRONT_DWELL * Math.sin(2 * Math.PI * t);
-}
+const ELLIPSE_A = 420; // horizontal radius (px) -- clamped into the viewport below
+const ELLIPSE_B = 220; // vertical radius (px)
 
 /**
- * Maps a card's slice of the overall scroll progress to a full orbit angle,
- * like a satellite ring around a globe: starts behind the jellyfish
- * (angle = PI), swings out to directly in front at the midpoint of its
- * window (angle = 2*PI, i.e. 0 mod 2*PI), then continues the revolution
- * back behind (angle = 3*PI) where it started -- one full loop per window,
- * dipping out of view on the far side each time, before the next card begins.
+ * Eases progress so the card spends less relative time at the very start/end
+ * of its path (where it's fading in/out anyway) and more time mid-path where
+ * it's fully visible -- a standard ease-in-out, applied on top of the
+ * explicit start/end angles rather than a fixed dwell point, since the path
+ * here is a directed arc (start -> end), not a closed loop.
  */
-function windowToAngle(t: number): number {
-  return Math.PI + easeDwellAtFront(t) * Math.PI * 2;
+function easeInOut(t: number): number {
+  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 }
 
 function FeatureOrbitCard({
@@ -56,64 +48,43 @@ function FeatureOrbitCard({
   const start = index * windowSize;
   const end = start + windowSize;
 
+  // 0 at the very start of this card's window (still off-screen at
+  // THETA_START, 0 opacity), 1 at the very end (faded out at THETA_END).
   const localT = useTransform(progress, [start, end], [0, 1], { clamp: true });
-  // `angle` drives depth (scale/z-index/rotateY) and stays phase-locked to the
-  // dwell easing above (front-facing exactly at its slowest point, t=0.5).
-  const angle = useTransform(localT, windowToAngle);
-  // Screen X sweeps fully left-right with the orbit angle, offset so the
-  // card enters from the bottom-right. Screen Y is deliberately NOT a full
-  // circle: a circular Y sweep necessarily puts the entry point and the
-  // front-facing "peak" moment on opposite sides (a full orbit's diameter
-  // apart), which put the most visible moment at the top-left -- the exact
-  // opposite of "enters from the bottom-right". Instead Y stays anchored in
-  // the lower half of frame throughout, with only a gentle bob, so the whole
-  // visible pass-by reads as coming from bottom-right and sweeping across.
-  const screenAngle = useTransform(angle, (a) => a - Math.PI / 4);
+  const easedT = useTransform(localT, easeInOut);
 
-  const rawX = useTransform(screenAngle, (a) => Math.sin(a) * RADIUS_X);
-  const rawY = useTransform(angle, (a) => RADIUS_Y - Math.cos(a) * (RADIUS_Y * 0.35));
-  const rawScale = useTransform(angle, (a) => 0.65 + 0.45 * ((Math.cos(a) + 1) / 2));
-  // Full rotateY tied to the same orbit angle: the card turns to face along
-  // its path like a satellite's solar panel, curving around the jellyfish.
-  // Combined with backface-visibility: hidden below, it naturally disappears
-  // -- rather than showing mirrored text -- the moment it swings past the
-  // 90-degree mark into the "behind" half of the orbit.
-  const rawRotateY = useTransform(angle, (a) => (a * 180) / Math.PI);
-  const zIndex = useTransform(angle, (a) => (Math.cos(a) >= 0 ? 5 : -20));
+  // theta sweeps from THETA_START (bottom-right) to THETA_END (center-left)
+  // over this card's whole window -- an explicit directed arc, not a loop.
+  const theta = useTransform(easedT, [0, 1], [THETA_START, THETA_END]);
 
-  // Springs give the "on a spring" bounce/overshoot feel while remaining scroll-driven.
-  // Softer stiffness/higher damping = more lag behind the raw scroll input, so
-  // the orbit reads as smoothly following the user's scroll speed rather than
-  // snapping to position on every wheel tick. rotateY gets a snappier spring
-  // so it doesn't lag position enough to cause a stray mirrored-text flash.
-  const xSpring = useSpring(rawX, { stiffness: 90, damping: 24 });
-  const ySpring = useSpring(rawY, { stiffness: 90, damping: 24 });
-  const scale = useSpring(rawScale, { stiffness: 90, damping: 24 });
-  const rotateY = useSpring(rawRotateY, { stiffness: 160, damping: 28 });
+  const rawX = useTransform(theta, (a) => Math.cos(a) * ELLIPSE_A);
+  const rawY = useTransform(theta, (a) => Math.sin(a) * ELLIPSE_B);
+  // Biggest and most "in front" at the very end of its path (center-left,
+  // where it's about to hand off to the next card), smallest/furthest back
+  // where it spawns (bottom-right, still fading in).
+  const rawScale = useTransform(easedT, [0, 1], [0.55, 1.05]);
+  const zIndex = useTransform(easedT, (t) => (t > 0.15 ? 5 : -20));
 
-  // Bake the card's own -50%/-50% self-centering directly into the same `x`/`y`
-  // motion values that drive the orbit offset, instead of a separate Tailwind
-  // translate utility class -- one less moving part to reason about (the
-  // centering and the animated offset are the same calc() string).
-  const x = useTransform(xSpring, (v) => `calc(-50% + ${v}px)`);
-  const y = useTransform(ySpring, (v) => `calc(-50% + ${v}px)`);
+  // Springs give a touch of "settle" bounce while remaining scroll-driven.
+  const xSpring = useSpring(rawX, { stiffness: 110, damping: 26 });
+  const ySpring = useSpring(rawY, { stiffness: 110, damping: 26 });
+  const scale = useSpring(rawScale, { stiffness: 110, damping: 26 });
 
-  // Visible only within this card's own window; fades in/out at its edges so
-  // it "vanishes" before the next card's orbit begins.
-  const opacity = useTransform(localT, [0, 0.08, 0.92, 1], [0, 1, 1, 0]);
+  // Bake the card's own -50%/-50% self-centering directly into the same x/y
+  // motion values, and clamp the final screen position so the card can never
+  // sit further than 44% of the viewport width/height from center -- it
+  // always stays fully on-screen once visible, regardless of ellipse size.
+  const x = useTransform(xSpring, (v) => `calc(-50% + clamp(-44vw, ${v}px, 44vw))`);
+  const y = useTransform(ySpring, (v) => `calc(-50% + clamp(-40vh, ${v}px, 40vh))`);
+
+  // 0 (invisible, off-screen at bottom-right) until the card starts entering,
+  // full opacity through the middle of its path, fading out again before the
+  // next card's window begins.
+  const opacity = useTransform(localT, [0, 0.15, 0.85, 1], [0, 1, 1, 0]);
 
   return (
     <motion.div
-      style={{
-        x,
-        y,
-        scale,
-        opacity,
-        zIndex,
-        rotateY,
-        transformPerspective: 900,
-        backfaceVisibility: "hidden",
-      }}
+      style={{ x, y, scale, opacity, zIndex }}
       className="absolute left-1/2 top-1/2 w-80 rounded-[3.5rem] border bg-card p-8 text-left shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_20px_40px_rgba(0,0,0,0.35)] [background-image:radial-gradient(circle_at_28%_22%,color-mix(in_oklch,var(--card),white_14%),var(--card)_60%,color-mix(in_oklch,var(--card),black_10%)_100%)]"
     >
       <BorderBeam />
@@ -132,7 +103,7 @@ export function FeatureGrid() {
 
   return (
     <div ref={wrapperRef} className="relative mt-24 w-full" style={{ height: `${FEATURES.length * 180}vh` }}>
-      <div className="sticky top-0 flex h-screen items-center justify-center">
+      <div className="sticky top-0 flex h-screen items-center justify-center overflow-hidden">
         {FEATURES.map((feature, index) => (
           <FeatureOrbitCard
             key={feature.title}

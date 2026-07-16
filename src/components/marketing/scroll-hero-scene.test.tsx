@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   resolveAccentColors,
   scrollProgressToBurstScale,
+  scrollProgressToRecedeScale,
   scrollProgressToRotation,
 } from "./scroll-hero-scene";
 
@@ -56,5 +57,23 @@ describe("scrollProgressToBurstScale", () => {
 
   it("spikes again near the second burst point (progress 0.66)", () => {
     expect(scrollProgressToBurstScale(0.66)).toBeGreaterThan(1.03);
+  });
+});
+
+describe("scrollProgressToRecedeScale", () => {
+  it("returns the resting scale (1) at progress 0", () => {
+    expect(scrollProgressToRecedeScale(0)).toBeCloseTo(1);
+  });
+
+  it("dips below the resting scale near a recede point (progress 0.35)", () => {
+    expect(scrollProgressToRecedeScale(0.35)).toBeLessThan(0.9);
+  });
+
+  it("returns to the resting scale between recede points (progress 0.45)", () => {
+    expect(scrollProgressToRecedeScale(0.45)).toBeCloseTo(1, 1);
+  });
+
+  it("dips again near the last recede point (progress 0.95)", () => {
+    expect(scrollProgressToRecedeScale(0.95)).toBeLessThan(0.9);
   });
 });

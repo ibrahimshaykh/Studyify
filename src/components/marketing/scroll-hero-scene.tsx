@@ -29,6 +29,31 @@ export function scrollProgressToBurstScale(progress: number): number {
   return scale;
 }
 
+// Roughly where each feature-card handoff falls across the whole page's
+// scroll range (the marketing page is dominated by the tall FeatureGrid
+// section, so its four card-to-card boundaries land at these approximate
+// fractions of total document scroll).
+const RECEDE_POINTS = [0.35, 0.55, 0.75, 0.95];
+const RECEDE_WIDTH = 0.05;
+const RECEDE_DIP = 0.82;
+
+/**
+ * The jellyfish recedes (scales down slightly) right as one feature card
+ * finishes fading out and the next begins, giving a brief "stepping back"
+ * beat between cards rather than staying a constant size throughout.
+ */
+export function scrollProgressToRecedeScale(progress: number): number {
+  let scale = 1;
+  for (const point of RECEDE_POINTS) {
+    const distance = Math.abs(progress - point);
+    if (distance < RECEDE_WIDTH) {
+      const falloff = 1 - distance / RECEDE_WIDTH;
+      scale = Math.min(scale, 1 - (1 - RECEDE_DIP) * falloff);
+    }
+  }
+  return scale;
+}
+
 /** Accent gradient hexes mirroring `--accent-from`/`--accent-to` in globals.css for each theme. */
 const ACCENT_COLORS = {
   light: { from: "#ec4899", to: "#f97316" },
@@ -69,6 +94,7 @@ function RotatingBlob({
   const tentacleRefs = useRef<(Mesh | null)[]>([]);
   const rotation = useTransform(scrollYProgress, [0, 1], [0, scrollProgressToRotation(1)]);
   const burstScale = useTransform(scrollYProgress, (v) => scrollProgressToBurstScale(v));
+  const recedeScale = useTransform(scrollYProgress, (v) => scrollProgressToRecedeScale(v));
 
   useFrame((state, delta) => {
     if (!groupRef.current) return;
@@ -79,7 +105,7 @@ function RotatingBlob({
     const targetTiltZ = -pointer.x * 0.25;
     groupRef.current.rotation.x += (targetTiltX - groupRef.current.rotation.x) * Math.min(delta * 4, 1);
     groupRef.current.rotation.z += (targetTiltZ - groupRef.current.rotation.z) * Math.min(delta * 4, 1);
-    const scale = burstScale.get();
+    const scale = burstScale.get() * recedeScale.get();
     groupRef.current.scale.setScalar(scale);
 
     const t = state.clock.elapsedTime;
