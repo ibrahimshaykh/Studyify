@@ -1,9 +1,19 @@
 "use client";
 
 import { useFrame } from "@react-three/fiber";
-import { useMemo, useRef } from "react";
-import type { InstancedMesh, PointLight } from "three";
-import { DoubleSide, Object3D, Plane, Raycaster, Vector3 } from "three";
+import { useEffect, useMemo, useRef } from "react";
+import type { BufferGeometry, InstancedMesh, PointLight, WebGLProgramParametersWithUniforms } from "three";
+import {
+  Color,
+  CylinderGeometry,
+  DoubleSide,
+  Object3D,
+  Plane,
+  Raycaster,
+  SphereGeometry,
+  Vector3,
+} from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 export type Vector3Like = { x: number; y: number; z: number };
 
@@ -234,8 +244,13 @@ const DRIFT_RADIUS_MIN = 0.3;
 const DRIFT_RADIUS_MAX = 0.9;
 const DRIFT_SPEED_MIN = 0.15;
 const DRIFT_SPEED_MAX = 0.4;
-const SWARM_SCALE_MIN = 0.05;
-const SWARM_SCALE_MAX = 0.16;
+const SWARM_SCALE_MIN = 0.07;
+const SWARM_SCALE_MAX = 0.21;
+// The tiny tentacles ("feet") merged into each bell: count, where they hang
+// from the rim, and their proportions relative to the unit bell.
+const SWARM_TENTACLE_COUNT = 5;
+const SWARM_TENTACLE_RING_RADIUS = 0.55;
+const SWARM_TENTACLE_LENGTH = 0.9;
 // Hover repulsion, measured from the cursor's ray (see computeRayRepulsion):
 // the base radius applies right at the camera and grows with depth so the
 // repulsion zone stays roughly constant in screen size.
@@ -260,6 +275,16 @@ type SwarmShard = {
   scaleRatio: number;
   rotation: Vector3Like;
   tumbleSpeed: Vector3Like;
+};
+
+// Per-pod color identity: where this pod sits on the accentFrom->accentTo
+// blend, plus small hue/lightness jitter. Stored as factors (not resolved
+// colors) so each pod keeps the same personality when the theme flips and
+// the actual colors are re-derived from the new accent pair.
+type PodColorMix = {
+  mix: number;
+  hueJitter: number;
+  lightnessJitter: number;
 };
 
 type SwarmPod = {
@@ -319,6 +344,29 @@ function randomUnitDirection(): Vector3Like {
   return { x: x / length, y: y / length, z: z / length };
 }
 
+/**
+ * One shared geometry for every instance: the open hemisphere bell plus a
+ * ring of thin tapered tentacles hanging from its rim, merged into a single
+ * BufferGeometry so the whole swarm stays one draw call. The per-instance Y
+ * squash applied at matrix time shortens the tentacles proportionally,
+ * which reads naturally at this size; individual tentacle sway isn't
+ * feasible with instancing and isn't missed under the tumble + drift.
+ */
+function createSwarmJellyGeometry(): BufferGeometry {
+  const parts: BufferGeometry[] = [new SphereGeometry(1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2)];
+  for (let i = 0; i < SWARM_TENTACLE_COUNT; i++) {
+    const angle = (i / SWARM_TENTACLE_COUNT) * Math.PI * 2;
+    const tentacle = new CylinderGeometry(0.05, 0.02, SWARM_TENTACLE_LENGTH, 5);
+    tentacle.translate(
+      Math.cos(angle) * SWARM_TENTACLE_RING_RADIUS,
+      -SWARM_TENTACLE_LENGTH / 2,
+      Math.sin(angle) * SWARM_TENTACLE_RING_RADIUS,
+    );
+    parts.push(tentacle);
+  }
+  return mergeGeometries(parts);
+}
+
 function createSwarmPods(): SwarmPod[] {
   return Array.from({ length: POD_COUNT }, (_, podIndex) => ({
     u0: clusterParameter(Math.random(), WAVE_CLUMPS, WAVE_CLUMP_STRENGTH),
@@ -356,10 +404,72 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
   const meshRef = useRef<InstancedMesh>(null);
   const lightRef = useRef<PointLight>(null);
   const pods = useMemo(createSwarmPods, []);
+  const jellyGeometry = useMemo(createSwarmJellyGeometry, []);
   const dummy = useMemo(() => new Object3D(), []);
   const raycaster = useMemo(() => new Raycaster(), []);
   const cursorPlane = useMemo(() => new Plane(new Vector3(0, 0, 1), -CURSOR_PLANE_Z), []);
   const cursorPoint = useMemo(() => new Vector3(0, 0, CURSOR_PLANE_Z), []);
+  const podColorMixes = useMemo<PodColorMix[]>(
+    () =>
+      pods.map(() => ({
+        mix: Math.random(),
+        hueJitter: (Math.random() * 2 - 1) * 0.035,
+        lightnessJitter: (Math.random() * 2 - 1) * 0.1,
+      })),
+    [pods],
+  );
+  const wiggleShaderRef = useRef<WebGLProgramParametersWithUniforms | null>(null);
+
+  // Tentacle wiggle: a minimal vertex-stage injection into the stock
+  // physical material (user-requested; supersedes the earlier "no custom
+  // GLSL" plan constraint). Tentacle vertices are exactly the ones below
+  // y=0 in object space (the bell dome sits at y >= 0), so they sway with
+  // amplitude growing toward the tips, desynced per instance via
+  // gl_InstanceID. Still one draw call, full PBR lighting kept.
+  const handleBeforeCompile = useMemo(
+    () => (shader: WebGLProgramParametersWithUniforms) => {
+      shader.uniforms.uTime = { value: 0 };
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nuniform float uTime;")
+        .replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+          if (transformed.y < 0.0) {
+            float podPhase = float(gl_InstanceID) * 1.7;
+            float amp = -transformed.y * 0.22;
+            transformed.x += sin(uTime * 2.6 + transformed.y * 4.0 + podPhase) * amp;
+            transformed.z += cos(uTime * 2.1 + transformed.y * 3.0 + podPhase) * amp * 0.7;
+          }`,
+        );
+      wiggleShaderRef.current = shader;
+    },
+    [],
+  );
+
+  // Per-instance colors: each pod picks its own spot on the accent blend
+  // (with slight hue/lightness jitter), shards a touch lighter than their
+  // leader. Re-runs only when the theme's accent pair changes, so every
+  // color always stays inside the active theme's family.
+  useEffect(() => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    const from = new Color(accentFrom);
+    const to = new Color(accentTo);
+    const podColor = new Color();
+    const shardColor = new Color();
+    for (let p = 0; p < pods.length; p++) {
+      const identity = podColorMixes[p];
+      podColor.copy(from).lerp(to, identity.mix).offsetHSL(identity.hueJitter, 0, identity.lightnessJitter);
+      mesh.setColorAt(p * POD_SIZE, podColor);
+      shardColor.copy(podColor).offsetHSL(0, 0, 0.08);
+      for (let s = 1; s < POD_SIZE; s++) {
+        mesh.setColorAt(p * POD_SIZE + s, shardColor);
+      }
+    }
+    if (mesh.instanceColor) {
+      mesh.instanceColor.needsUpdate = true;
+    }
+  }, [accentFrom, accentTo, pods, podColorMixes]);
 
   useFrame((state) => {
     if (!meshRef.current) return;
@@ -451,6 +561,10 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
     }
     meshRef.current.instanceMatrix.needsUpdate = true;
 
+    if (wiggleShaderRef.current) {
+      wiggleShaderRef.current.uniforms.uTime.value = t;
+    }
+
     if (lightRef.current) {
       lightRef.current.position.copy(cursorPoint);
     }
@@ -459,9 +573,9 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
   return (
     <>
       <instancedMesh ref={meshRef} args={[undefined, undefined, SWARM_COUNT]}>
-        {/* Hemisphere (thetaLength PI/2): an open bell dome rather than a
-            closed ball, so each instance reads as a tiny jellyfish. */}
-        <sphereGeometry args={[1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
+        {/* Open bell dome + merged tentacle ring (see
+            createSwarmJellyGeometry), one geometry for the whole swarm. */}
+        <primitive object={jellyGeometry} attach="geometry" />
         {/* Glossy translucent gel: clearcoat + low roughness make the bells
             catch the cursor's point light with wet highlights, DoubleSide
             renders the hollow inside of the dome while tumbling. Still no
@@ -471,7 +585,7 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
             that's visually invisible at this size and dimness.
             transparent+opacity keeps the translucency single-pass. */}
         <meshPhysicalMaterial
-          color={accentTo}
+          color="#ffffff"
           roughness={0.15}
           clearcoat={1}
           clearcoatRoughness={0.2}
@@ -480,6 +594,7 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
           emissive={accentFrom}
           emissiveIntensity={0.25}
           side={DoubleSide}
+          onBeforeCompile={handleBeforeCompile}
         />
       </instancedMesh>
       <pointLight

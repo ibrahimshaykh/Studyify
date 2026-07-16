@@ -5,7 +5,6 @@ import { FeatureGrid } from "@/components/marketing/feature-grid";
 import { FinalCta } from "@/components/marketing/final-cta";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
 import { ScrollHeroScene } from "@/components/marketing/scroll-hero-scene";
-import { SignUpButton } from "@/components/marketing/sign-up-button";
 
 export default function MarketingPage() {
   return (
@@ -34,9 +33,6 @@ export default function MarketingPage() {
               so you spend your time studying, not organizing.
             </p>
           </ArchitectureReveal>
-          <div className="mt-10">
-            <SignUpButton />
-          </div>
         </div>
         <FeatureGrid />
         <FinalCta />
