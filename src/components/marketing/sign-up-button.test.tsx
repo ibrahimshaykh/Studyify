@@ -1,27 +1,16 @@
-/// <reference types="vitest" />
-import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { describe, expect, it, vi } from "vitest";
 import { SignUpButton } from "./sign-up-button";
+
+const mockPush = vi.fn();
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mockPush }),
+}));
 
 describe("SignUpButton", () => {
   it("calls router.push with '/sign-up' when clicked", () => {
-    const mockPush = vi.fn();
-    const mockRouter = {
-      push: mockPush,
-      back: vi.fn(),
-      forward: vi.fn(),
-      prefetch: vi.fn(),
-      replace: vi.fn(),
-      refresh: vi.fn(),
-      prefetchScroll: vi.fn(),
-    };
-
-    const { container } = render(
-      <AppRouterContext.Provider value={mockRouter as any}>
-        <SignUpButton />
-      </AppRouterContext.Provider>
-    );
+    render(<SignUpButton />);
 
     const button = screen.getByRole("button", { name: /get started for free/i });
     fireEvent.click(button);
