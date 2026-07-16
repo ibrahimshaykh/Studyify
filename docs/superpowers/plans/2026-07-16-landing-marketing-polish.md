@@ -524,7 +524,9 @@ EOF
 
 ---
 
-### Task 2: Auth screen polish (sign-in / sign-up)
+### Task 2: Auth screen polish — glassmorphism Clerk widgets matching the landing page
+
+**Goal:** `/sign-in` and `/sign-up` currently render Clerk's stock widget in a plain centered `div` — generic, not on-brand. Make them match the landing page's premium dark glassmorphism look: a tinted/colored spotlight, a `BorderBeam`-ringed glass card, Clerk's own internals restyled via its `appearance` prop (transparent/blurred card, light text, translucent borders), and the exact same accent gradient on primary buttons as the landing page's `ShimmerButton`.
 
 **Files:**
 - Create: `src/app/(auth)/layout.tsx`
@@ -532,9 +534,11 @@ EOF
 - Modify: `src/app/(auth)/sign-up/[[...sign-up]]/page.tsx`
 
 **Interfaces:**
-- Consumes: `Spotlight` (`src/components/aceternity/spotlight.tsx`, already exists).
+- Consumes: `Spotlight` (`src/components/aceternity/spotlight.tsx`, already exists — its glow color already comes from the `--color-accent-from`/`--color-accent-to` CSS variables in `src/app/globals.css`, the same tokens the landing page's hero/cards use, so "matching the bioluminescence of the landing page" is a matter of *not washing that color out* via opacity/size, not picking a new color), `BorderBeam` (`src/components/magicui/border-beam.tsx`, already exists — used by the feature-card carousel in `scroll-hero-scene.tsx`, requires a `relative` parent with a border radius).
 
-- [ ] **Step 1: Implement the shared auth layout**
+- [ ] **Step 1: Implement the shared auth layout with a stronger, on-brand spotlight**
+
+`Spotlight`'s default classes are `opacity-20 dark:opacity-30` — visible but subtle, tuned for sitting *behind* a lot of hero content. On an auth screen with much less on top of it, that same opacity reads closer to a dim white haze than a deliberate peach/pink glow. `cn()` (tailwind-merge) lets a later `className` override an earlier conflicting utility, so bump the opacity (and size, since there's no hero copy to fill the space) at the call site rather than changing the shared component:
 
 ```tsx
 // src/app/(auth)/layout.tsx
@@ -544,7 +548,7 @@ import Link from "next/link";
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4">
-      <Spotlight className="left-1/2 top-[-15rem] -translate-x-1/2" />
+      <Spotlight className="left-1/2 top-[-15rem] h-280 w-280 -translate-x-1/2 opacity-40 dark:opacity-50" />
       <Link href="/" className="absolute left-6 top-6 text-lg font-semibold">
         Studify
       </Link>
@@ -554,31 +558,91 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 }
 ```
 
-- [ ] **Step 2: Update sign-in and sign-up pages to rely on the shared layout**
+- [ ] **Step 2: Wrap each Clerk widget in a `BorderBeam`-ringed glass card and apply the glassmorphism `appearance` prop**
+
+Both pages get the same treatment: a `relative` rounded container (for `BorderBeam` to ring) with a translucent/blurred background, and Clerk's `appearance.elements` overridden so the widget's own internals — not just the container around it — read as part of the same glass card instead of a plain white/default Clerk box floating inside it.
 
 ```tsx
 // src/app/(auth)/sign-in/[[...sign-in]]/page.tsx
 import { SignIn } from "@clerk/nextjs";
+import { BorderBeam } from "@/components/magicui/border-beam";
+
+const clerkAppearance = {
+  elements: {
+    rootBox: "w-full",
+    cardBox: "bg-transparent shadow-none",
+    card: "bg-transparent shadow-none",
+    headerTitle: "text-white",
+    headerSubtitle: "text-gray-300",
+    socialButtonsBlockButton: "border border-white/10 text-white hover:bg-white/5",
+    socialButtonsBlockButtonText: "text-white",
+    dividerLine: "bg-white/10",
+    dividerText: "text-gray-400",
+    formFieldLabel: "text-gray-200",
+    formFieldInput: "border border-white/10 bg-white/5 text-white placeholder:text-gray-500 focus:border-white/30",
+    formButtonPrimary:
+      "bg-[linear-gradient(90deg,var(--color-accent-from),var(--color-accent-to))] text-white shadow-none hover:opacity-90",
+    footerActionText: "text-gray-400",
+    footerActionLink: "text-white hover:underline",
+    identityPreviewText: "text-white",
+    identityPreviewEditButton: "text-white",
+  },
+};
 
 export default function SignInPage() {
-  return <SignIn />;
+  return (
+    <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-white/10 bg-black/20 p-8 backdrop-blur-md">
+      <SignIn appearance={clerkAppearance} />
+      <BorderBeam />
+    </div>
+  );
 }
 ```
 
 ```tsx
 // src/app/(auth)/sign-up/[[...sign-up]]/page.tsx
 import { SignUp } from "@clerk/nextjs";
+import { BorderBeam } from "@/components/magicui/border-beam";
+
+const clerkAppearance = {
+  elements: {
+    rootBox: "w-full",
+    cardBox: "bg-transparent shadow-none",
+    card: "bg-transparent shadow-none",
+    headerTitle: "text-white",
+    headerSubtitle: "text-gray-300",
+    socialButtonsBlockButton: "border border-white/10 text-white hover:bg-white/5",
+    socialButtonsBlockButtonText: "text-white",
+    dividerLine: "bg-white/10",
+    dividerText: "text-gray-400",
+    formFieldLabel: "text-gray-200",
+    formFieldInput: "border border-white/10 bg-white/5 text-white placeholder:text-gray-500 focus:border-white/30",
+    formButtonPrimary:
+      "bg-[linear-gradient(90deg,var(--color-accent-from),var(--color-accent-to))] text-white shadow-none hover:opacity-90",
+    footerActionText: "text-gray-400",
+    footerActionLink: "text-white hover:underline",
+    identityPreviewText: "text-white",
+    identityPreviewEditButton: "text-white",
+  },
+};
 
 export default function SignUpPage() {
-  return <SignUp />;
+  return (
+    <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-white/10 bg-black/20 p-8 backdrop-blur-md">
+      <SignUp appearance={clerkAppearance} />
+      <BorderBeam />
+    </div>
+  );
 }
 ```
 
-(Read each existing page file first — if it currently wraps the Clerk widget in its own centering `div`/flex classes, remove those now-duplicate wrapper classes since centering moves to the shared `(auth)/layout.tsx`.)
+Note on the `formButtonPrimary` gradient: this is the exact same class string as `ShimmerButton`'s background (`src/components/magicui/shimmer-button.tsx`) — copy it verbatim so the two stay in sync if the accent tokens ever change, rather than re-deriving the gradient by hand.
+
+Note on `bg-black/20`: this is a fixed dark tint that does not adapt to light mode (matching the exact value the user asked for). Confirm in Step 3's manual check whether this reads correctly in light mode too — if the auth card looks wrong against a light background, that's a real finding for Step 3, not something to silently work around here (e.g. don't unilaterally swap in `dark:` variants — surface it and get a decision, the same as any other dark/light mismatch this plan's Global Constraints call out).
 
 - [ ] **Step 3: Manual verification**
 
-Run: `npm run dev`, visit `/sign-in` and `/sign-up` — confirm the spotlight glow renders behind Clerk's widget, the "Studify" wordmark links back to `/`, and both dark/light mode look correct.
+Run: `npm run dev`, visit `/sign-in` and `/sign-up`. Confirm: the spotlight glow is clearly peach/pink, not a white haze; a `BorderBeam` visibly traces the card's rounded corners; the card background is transparent/blurred glass, not Clerk's default white card; all Clerk-rendered text (title, subtitle, field labels, input text, footer links) is white/light-gray and legible against the dark background; input borders are subtle and translucent, not Clerk's default harsh borders; the primary "Continue"/"Sign in" button uses the same orange/peach gradient as the landing page's "Get started" button. Then explicitly check light mode — per the note in Step 2, this card's background does not adapt to light mode by design; confirm whether that's acceptable or needs a follow-up.
 
 - [ ] **Step 4: Run the full suite and build**
 
@@ -589,7 +653,7 @@ Expected: all tests pass, build succeeds.
 
 ```bash
 git add src/app/\(auth\)
-git commit -m "feat: add spotlight treatment to sign-in and sign-up screens"
+git commit -m "feat: restyle auth screens with glassmorphism Clerk appearance and BorderBeam"
 ```
 
 ---
