@@ -155,15 +155,17 @@
   }
 }
 
-@property --border-beam-angle {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
-}
-
-@keyframes border-beam-spin {
+/* Compositor-only spin for BorderBeam's pre-painted gradient layer: the
+   translate keeps the oversized square centered while it rotates. Animating
+   transform never repaints -- the old approach (animating a registered
+   @property inside the gradient) rasterized the whole host element every
+   frame and janked scrolling. */
+@keyframes border-beam-rotate {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
   to {
-    --border-beam-angle: 360deg;
+    transform: translate(-50%, -50%) rotate(360deg);
   }
 }
 

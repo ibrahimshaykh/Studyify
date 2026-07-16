@@ -29,10 +29,17 @@ export function ThemeToggle() {
     document.documentElement.style.setProperty("--theme-wave-radius", `${maxRadius}px`);
 
     setIsTransitioning(true);
+    // Let heavy always-animating surfaces (the WebGL hero scene) freeze
+    // their render loops for the duration of the wave, so the view
+    // transition isn't competing with them for GPU/main-thread time.
+    window.dispatchEvent(new Event("studify:theme-wave-start"));
     const transition = document.startViewTransition(() => {
       setTheme(nextTheme);
     });
-    transition.finished.finally(() => setIsTransitioning(false));
+    transition.finished.finally(() => {
+      window.dispatchEvent(new Event("studify:theme-wave-end"));
+      setIsTransitioning(false);
+    });
   }
 
   return (

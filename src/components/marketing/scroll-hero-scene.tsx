@@ -4,7 +4,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Cylinder, Environment, Float, Html, MeshTransmissionMaterial, Sphere } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import type { MotionValue } from "framer-motion";
-import { useReducedMotion, useScroll, useTransform } from "framer-motion";
+import { useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
 import { useTheme } from "next-themes";
 import { Suspense, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
@@ -136,10 +136,17 @@ function Jellyfish({
       {/* Float adds a gentle independent bob/rotate on top of the scroll-driven
           transform above, so the jellyfish never sits perfectly still. */}
       <Float speed={1.2} rotationIntensity={0.15} floatIntensity={0.6}>
-        {/* Bell: a squashed dome rendered as premium translucent gel/glass */}
+        {/* Bell: a squashed dome rendered as premium translucent gel/glass.
+            resolution/samples are cut far below their defaults (1024/10):
+            the material re-renders the whole scene into a private buffer
+            every frame to fake refraction, and with roughness+distortion
+            already blurring that buffer, 256px/4 samples is visually
+            indistinguishable at a fraction of the GPU cost. */}
         <Sphere args={[1.4, 64, 64]} scale={[1, 0.62, 1]} position={[0, 0.3, 0]}>
           <MeshTransmissionMaterial
             transmission={1}
+            resolution={256}
+            samples={4}
             thickness={0.4}
             roughness={0.25}
             ior={1.2}
@@ -364,6 +371,18 @@ function ReducedMotionFallback() {
 
 export function ScrollHeroScene() {
   const { scrollYProgress } = useScroll();
+  // The single biggest smoothness fix: mouse wheels (and trackpad flicks at
+  // the end of their momentum) deliver scroll position in discrete jumps,
+  // so anything bound 1:1 to raw scrollYProgress visibly "steps" no matter
+  // how fast the GPU is. This spring re-times those jumps into a continuous
+  // curve -- every scroll-driven animation (card revolution, jellyfish
+  // rotation/burst) reads the sprung value and glides between wheel ticks
+  // instead of teleporting.
+  const smoothScrollProgress = useSpring(scrollYProgress, {
+    stiffness: 100,
+    damping: 30,
+    restDelta: 0.0001,
+  });
   // A ref instead of state: mousemove fires far faster than React should
   // re-render for, and setState here was re-rendering the whole Canvas tree
   // on every pointer move -- a real source of the reported stutter. useFrame
@@ -375,17 +394,33 @@ export function ScrollHeroScene() {
   const { from, to } = resolveAccentColors(resolvedTheme);
   // This scene is a fixed, full-viewport background behind the entire page,
   // not a section that scrolls out of view -- there's no "off-screen" state
-  // from scrolling alone to pause for. The real equivalent here is pausing
-  // all rendering when the browser tab itself isn't visible: frameloop
-  // "never" stops useFrame from firing entirely until the tab is focused again.
+  // from scrolling alone to pause for. Instead the frameloop fully stops
+  // ("never") in the two cases where rendering is pure waste or actively
+  // harmful: the browser tab is hidden, or the theme-toggle wave view
+  // transition is running (see ThemeToggle -- the wave visibly stutters if
+  // WebGL keeps competing with it for GPU/main-thread time, and a frozen
+  // last frame is imperceptible for the 0.6s wipe).
   const [isTabVisible, setIsTabVisible] = useState(true);
+  const [isThemeWaving, setIsThemeWaving] = useState(false);
 
   useEffect(() => {
     function handleVisibilityChange() {
       setIsTabVisible(!document.hidden);
     }
+    function handleWaveStart() {
+      setIsThemeWaving(true);
+    }
+    function handleWaveEnd() {
+      setIsThemeWaving(false);
+    }
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("studify:theme-wave-start", handleWaveStart);
+    window.addEventListener("studify:theme-wave-end", handleWaveEnd);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("studify:theme-wave-start", handleWaveStart);
+      window.removeEventListener("studify:theme-wave-end", handleWaveEnd);
+    };
   }, []);
 
   if (prefersReducedMotion) {
@@ -405,8 +440,16 @@ export function ScrollHeroScene() {
           3 on many Retina/high-DPI screens) -- rendering at full native
           resolution on those screens is a major driver of scroll lag, since
           every pixel is a WebGL fragment-shader cost with little visible
-          benefit past ~1.5x. */}
-      <Canvas camera={{ position: [0, 8, 11] }} dpr={[1, 1.5]} frameloop={isTabVisible ? "always" : "never"}>
+          benefit past ~1.5x. antialias is off because EffectComposer below
+          renders through its own offscreen buffers, making the canvas's
+          built-in MSAA pure waste; high-performance requests the discrete
+          GPU on dual-GPU laptops. */}
+      <Canvas
+        camera={{ position: [0, 8, 11] }}
+        dpr={[1, 1.5]}
+        frameloop={isTabVisible && !isThemeWaving ? "always" : "never"}
+        gl={{ antialias: false, powerPreference: "high-performance" }}
+      >
         <IntroCameraDescent />
         {/* Kept dim on purpose: the jellyfish swarm below should mostly read
             as dark silhouettes, lighting up only near the cursor's point
@@ -416,15 +459,18 @@ export function ScrollHeroScene() {
         <pointLight position={[5, 5, 5]} intensity={0.35} color={to} />
         <pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
         <Suspense fallback={<LoadingPlaceholder />}>
-          <Jellyfish scrollYProgress={scrollYProgress} pointer={pointer} />
+          <Jellyfish scrollYProgress={smoothScrollProgress} pointer={pointer} />
           <JellyfishSwarm accentFrom={from} accentTo={to} />
-          <FeatureOrbitCards scrollYProgress={scrollYProgress} />
+          <FeatureOrbitCards scrollYProgress={smoothScrollProgress} />
           <Environment preset="city" />
         </Suspense>
         {/* Soft bioluminescent glow: only bright emissive/highlight areas
             (the jellyfish's emissive bell/tentacles) bloom, giving a
-            deep-sea aesthetic without washing out the feature cards. */}
-        <EffectComposer>
+            deep-sea aesthetic without washing out the feature cards.
+            multisampling=0 disables the composer's default 8x MSAA offscreen
+            buffers -- with a soft-glass hero, tiny swarm dots, and mipmap-
+            blurred bloom, 8x MSAA is nearly invisible but far from free. */}
+        <EffectComposer multisampling={0}>
           <Bloom intensity={0.6} luminanceThreshold={0.25} luminanceSmoothing={0.3} mipmapBlur />
         </EffectComposer>
       </Canvas>

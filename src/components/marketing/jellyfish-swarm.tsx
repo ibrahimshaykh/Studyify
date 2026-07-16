@@ -155,11 +155,15 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
     <>
       <instancedMesh ref={meshRef} args={[undefined, undefined, SWARM_COUNT]}>
         <sphereGeometry args={[1, 12, 12]} />
+        {/* No `transmission` here on purpose: any transmission > 0 on a
+            MeshPhysicalMaterial makes three.js render the ENTIRE scene an
+            extra time per frame (the transmission pass) just to feed these
+            instances -- a huge cost that's visually invisible on tiny, dim,
+            0.05-0.16-scale silhouettes. transparent+opacity+emissive alone
+            reads identically at this size and keeps the frame single-pass. */}
         <meshPhysicalMaterial
           color={accentTo}
-          transmission={0.9}
           roughness={0.3}
-          thickness={0.3}
           transparent
           opacity={0.5}
           emissive={accentFrom}
