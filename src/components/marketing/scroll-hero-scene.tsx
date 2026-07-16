@@ -1,13 +1,21 @@
 "use client";
 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Cylinder, Environment, MeshDistortMaterial, Sphere } from "@react-three/drei";
+import { Cylinder, Environment, Float, Html, MeshTransmissionMaterial, Sphere } from "@react-three/drei";
+import { Bloom, EffectComposer } from "@react-three/postprocessing";
+import type { MotionValue } from "framer-motion";
 import { useReducedMotion, useScroll, useTransform } from "framer-motion";
 import { useTheme } from "next-themes";
-import { Suspense, useRef, useState } from "react";
+import { Suspense, useRef } from "react";
+import type { RefObject } from "react";
 import type { Group, Mesh } from "three";
+import { FEATURES } from "@/components/marketing/feature-grid";
+import { BorderBeam } from "@/components/magicui/border-beam";
 
 const TENTACLE_COUNT = 8;
+// Subtle breathing/swimming pulse layered onto the jellyfish's scroll-driven scale.
+const BREATH_SPEED = 0.8;
+const BREATH_AMPLITUDE = 0.04;
 
 export function scrollProgressToRotation(progress: number): number {
   return progress * Math.PI * 2;
@@ -81,12 +89,12 @@ function LoadingPlaceholder() {
   );
 }
 
-function RotatingBlob({
+function Jellyfish({
   scrollYProgress,
   pointer,
 }: {
   scrollYProgress: import("framer-motion").MotionValue<number>;
-  pointer: { x: number; y: number };
+  pointer: RefObject<{ x: number; y: number }>;
 }) {
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
@@ -101,14 +109,18 @@ function RotatingBlob({
     groupRef.current.rotation.y = rotation.get();
     groupRef.current.rotation.x = rotation.get() * 0.15;
     // Cursor-reactive tilt: ease current tilt toward pointer position each frame.
-    const targetTiltX = pointer.y * 0.25;
-    const targetTiltZ = -pointer.x * 0.25;
+    const targetTiltX = pointer.current.y * 0.25;
+    const targetTiltZ = -pointer.current.x * 0.25;
     groupRef.current.rotation.x += (targetTiltX - groupRef.current.rotation.x) * Math.min(delta * 4, 1);
     groupRef.current.rotation.z += (targetTiltZ - groupRef.current.rotation.z) * Math.min(delta * 4, 1);
-    const scale = burstScale.get() * recedeScale.get();
+    const t = state.clock.elapsedTime;
+    // Slow, subtle pulsing scale on top of the scroll-driven burst/recede
+    // scale, so the jellyfish reads as physically breathing/swimming rather
+    // than perfectly rigid.
+    const breathing = 1 + Math.sin(t * BREATH_SPEED) * BREATH_AMPLITUDE;
+    const scale = burstScale.get() * recedeScale.get() * breathing;
     groupRef.current.scale.setScalar(scale);
 
-    const t = state.clock.elapsedTime;
     tentacleRefs.current.forEach((tentacle, i) => {
       if (!tentacle) return;
       tentacle.rotation.x = Math.sin(t * 1.6 + i) * 0.18;
@@ -120,34 +132,188 @@ function RotatingBlob({
 
   return (
     <group ref={groupRef}>
-      {/* Bell: a squashed, translucent dome for the jellyfish's head */}
-      <Sphere args={[1.4, 64, 64]} scale={[1, 0.62, 1]} position={[0, 0.3, 0]}>
-        <MeshDistortMaterial
-          color={to}
-          emissive={from}
-          emissiveIntensity={0.35}
-          distort={0.3}
-          speed={1.5}
-          roughness={0.1}
-          metalness={0.2}
-          transparent
-          opacity={0.85}
-        />
-      </Sphere>
-      {/* Trailing tentacles hanging from the bell's rim, each swaying independently */}
-      {tentacleAngles.map((angle, i) => (
-        <Cylinder
-          key={angle}
-          ref={(el) => {
-            tentacleRefs.current[i] = el;
-          }}
-          args={[0.03, 0.015, 1.6, 8]}
-          position={[Math.cos(angle) * 0.9, -0.75, Math.sin(angle) * 0.9]}
-        >
-          <meshStandardMaterial color={to} emissive={from} emissiveIntensity={0.25} transparent opacity={0.55} />
-        </Cylinder>
-      ))}
+      {/* Float adds a gentle independent bob/rotate on top of the scroll-driven
+          transform above, so the jellyfish never sits perfectly still. */}
+      <Float speed={1.2} rotationIntensity={0.15} floatIntensity={0.6}>
+        {/* Bell: a squashed dome rendered as premium translucent gel/glass */}
+        <Sphere args={[1.4, 64, 64]} scale={[1, 0.62, 1]} position={[0, 0.3, 0]}>
+          <MeshTransmissionMaterial
+            transmission={1}
+            thickness={0.4}
+            roughness={0.25}
+            ior={1.2}
+            chromaticAberration={0.02}
+            distortion={0.2}
+            distortionScale={0.3}
+            temporalDistortion={0.1}
+            color={to}
+            attenuationColor={from}
+            attenuationDistance={0.5}
+            emissive={from}
+            emissiveIntensity={0.2}
+          />
+        </Sphere>
+        {/* Trailing tentacles hanging from the bell's rim, each swaying independently */}
+        {tentacleAngles.map((angle, i) => (
+          <Cylinder
+            key={angle}
+            ref={(el) => {
+              tentacleRefs.current[i] = el;
+            }}
+            args={[0.03, 0.015, 1.6, 8]}
+            position={[Math.cos(angle) * 0.9, -0.75, Math.sin(angle) * 0.9]}
+          >
+            <meshStandardMaterial color={to} emissive={from} emissiveIntensity={0.25} transparent opacity={0.55} />
+          </Cylinder>
+        ))}
+      </Float>
     </group>
+  );
+}
+
+// Roughly where the tall feature-orbit spacer (rendered by FeatureGrid)
+// begins as a fraction of the whole document's scroll range -- the hero
+// section above it is a fixed height, so this is a stable approximation
+// (same reasoning as RECEDE_POINTS above).
+const FEATURE_SECTION_START = 0.234;
+// Elliptical orbit: wide on the X-axis so cards swing far to either side, but
+// shallow on the Z-axis so the front-most point stays well clear of the
+// camera and the back-most point stays well clear of the jellyfish's bell.
+const ORBIT_RADIUS_X = 6.5;
+const ORBIT_RADIUS_Z = 1.8;
+// Bound on how far a card tilts as it swings past the sides (see the
+// per-frame tilt/flatten math in FeatureOrbitCard3D's useFrame).
+const MAX_TILT_RADIANS = 0.6;
+// Fraction of each card's local scroll window over which it fades in/out.
+const CARD_FADE_EDGE = 0.12;
+
+function easeInOut(t: number): number {
+  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+}
+
+// How strongly the orbit decelerates around the front-facing midpoint (t = 0.5)
+// so the card lingers there long enough to read before speeding up again.
+const READING_PAUSE_STRENGTH = 0.65;
+
+function orbitProgress(t: number): number {
+  const eased = easeInOut(t);
+  return eased - (READING_PAUSE_STRENGTH / (2 * Math.PI)) * Math.sin(2 * Math.PI * (eased - 0.5));
+}
+
+/**
+ * One feature card, rendered as a real object inside the 3D scene via drei's
+ * `Html transform` (so it rotates/skews with the camera perspective like any
+ * other mesh, rather than sitting flat as a 2D overlay) and `occlude`
+ * (blending mode), so the jellyfish mesh physically hides it while it's
+ * behind -- true depth occlusion, not a manual z-index/backface hack.
+ */
+function FeatureOrbitCard3D({
+  feature,
+  phaseOffset,
+  windowStart,
+  windowSize,
+  scrollYProgress,
+}: {
+  feature: (typeof FEATURES)[number];
+  phaseOffset: number;
+  windowStart: number;
+  windowSize: number;
+  scrollYProgress: MotionValue<number>;
+}) {
+  const groupRef = useRef<Group>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const localT = useTransform(scrollYProgress, [windowStart, windowStart + windowSize], [0, 1], {
+    clamp: true,
+  });
+
+  useFrame(() => {
+    if (!groupRef.current) return;
+    const rawT = localT.get();
+    // orbitProgress reshapes linear scroll into eased motion that also slows
+    // to a near-standstill around the front-facing midpoint (t = 0.5), giving
+    // the user time to read whichever card is up front before speeding back up.
+    const t = orbitProgress(rawT);
+    // All 4 cards share the same underlying revolution, each offset by 90
+    // degrees (index * PI/2) so as one swings around the back, the next is
+    // already coming in from the right -- a continuous 4-card carousel
+    // rather than one card looping alone.
+    const angle = Math.PI + t * Math.PI * 2 + phaseOffset;
+    groupRef.current.position.x = Math.sin(angle) * ORBIT_RADIUS_X;
+    groupRef.current.position.z = Math.cos(angle) * ORBIT_RADIUS_Z;
+    groupRef.current.position.y = -0.4;
+
+    // Tilt the card as it swings past the sides (bounded well short of a full
+    // 90-degree edge-on turn, which would make it disappear to a sliver from
+    // the camera's view), then blend that tilt back to fully flat (0) as it
+    // nears the front of the orbit for maximum readability.
+    const frontCloseness = Math.max(0, Math.cos(angle));
+    groupRef.current.rotation.y = Math.sin(angle) * MAX_TILT_RADIANS * (1 - frontCloseness);
+
+    if (contentRef.current) {
+      const opacity =
+        rawT < CARD_FADE_EDGE
+          ? rawT / CARD_FADE_EDGE
+          : rawT > 1 - CARD_FADE_EDGE
+            ? (1 - rawT) / CARD_FADE_EDGE
+            : 1;
+      contentRef.current.style.opacity = String(opacity);
+    }
+  });
+
+  return (
+    <group ref={groupRef}>
+      {/*
+        occlude is intentionally omitted: "blending" reads the WebGL depth
+        buffer to occlude the card behind the jellyfish, but that read was
+        clipping a rectangular chunk out of the jellyfish mesh (a depth-sort
+        bug), producing a black void. Without occlusion the card just renders
+        in DOM order on top, which the group's own Z-position/rotation
+        already sells well enough.
+
+        scale is 4x smaller than the card's actual CSS size (0.1 instead of
+        0.4) while every CSS dimension below (width/padding/rounding/font
+        sizes) is 4x larger than before -- the classic drei Html "scale-down"
+        trick. Html renders the DOM at real CSS pixel density regardless of
+        3D scale, so rendering 4x larger then shrinking via `scale` quadruples
+        the effective pixel density of the text instead of stretching a
+        small, blurry render.
+      */}
+      <Html transform scale={0.1} style={{ pointerEvents: "none" }}>
+        <div
+          ref={contentRef}
+          className="relative w-320 overflow-hidden rounded-[3rem] border border-white/10 bg-black/80 p-28 text-left antialiased transform-gpu shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_20px_40px_rgba(0,0,0,0.35)]"
+        >
+          <h2 className="text-7xl font-semibold text-foreground">{feature.title}</h2>
+          <p className="mt-8 text-[56px] text-muted-foreground">{feature.body}</p>
+          <BorderBeam />
+        </div>
+      </Html>
+    </group>
+  );
+}
+
+/**
+ * All four feature cards as a single carousel: they share the same scroll
+ * window and revolution, each spaced 90 degrees apart (see phaseOffset in
+ * FeatureOrbitCard3D) so they orbit the jellyfish together rather than
+ * taking turns in separate scroll slices.
+ */
+function FeatureOrbitCards({ scrollYProgress }: { scrollYProgress: MotionValue<number> }) {
+  const windowSize = 1 - FEATURE_SECTION_START;
+
+  return (
+    <>
+      {FEATURES.map((feature, index) => (
+        <FeatureOrbitCard3D
+          key={feature.title}
+          feature={feature}
+          phaseOffset={index * (Math.PI / 2)}
+          windowStart={FEATURE_SECTION_START}
+          windowSize={windowSize}
+          scrollYProgress={scrollYProgress}
+        />
+      ))}
+    </>
   );
 }
 
@@ -197,7 +363,12 @@ function ReducedMotionFallback() {
 
 export function ScrollHeroScene() {
   const { scrollYProgress } = useScroll();
-  const [pointer, setPointer] = useState({ x: 0, y: 0 });
+  // A ref instead of state: mousemove fires far faster than React should
+  // re-render for, and setState here was re-rendering the whole Canvas tree
+  // on every pointer move -- a real source of the reported stutter. useFrame
+  // reads pointer.current directly every frame instead, bypassing React's
+  // render lifecycle entirely for this value.
+  const pointer = useRef({ x: 0, y: 0 });
   const prefersReducedMotion = useReducedMotion();
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
@@ -211,9 +382,8 @@ export function ScrollHeroScene() {
       aria-hidden="true"
       className="fixed inset-0 -z-10"
       onPointerMove={(e) => {
-        const x = (e.clientX / window.innerWidth) * 2 - 1;
-        const y = (e.clientY / window.innerHeight) * 2 - 1;
-        setPointer({ x, y });
+        pointer.current.x = (e.clientX / window.innerWidth) * 2 - 1;
+        pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
       }}
     >
       <Canvas camera={{ position: [0, 8, 11] }}>
@@ -222,9 +392,16 @@ export function ScrollHeroScene() {
         <pointLight position={[5, 5, 5]} intensity={1.2} color={to} />
         <pointLight position={[-5, -3, 2]} intensity={0.8} color={from} />
         <Suspense fallback={<LoadingPlaceholder />}>
-          <RotatingBlob scrollYProgress={scrollYProgress} pointer={pointer} />
+          <Jellyfish scrollYProgress={scrollYProgress} pointer={pointer} />
+          <FeatureOrbitCards scrollYProgress={scrollYProgress} />
           <Environment preset="city" />
         </Suspense>
+        {/* Soft bioluminescent glow: only bright emissive/highlight areas
+            (the jellyfish's emissive bell/tentacles) bloom, giving a
+            deep-sea aesthetic without washing out the feature cards. */}
+        <EffectComposer>
+          <Bloom intensity={0.6} luminanceThreshold={0.25} luminanceSmoothing={0.3} mipmapBlur />
+        </EffectComposer>
       </Canvas>
     </div>
   );

@@ -1,17 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { FeatureGrid } from "./feature-grid";
 
 describe("FeatureGrid", () => {
-  it("renders all four feature titles and bodies", () => {
-    render(<FeatureGrid />);
-
-    expect(screen.getByText("AI-grounded chat")).toBeInTheDocument();
-    expect(screen.getByText("Instant summaries")).toBeInTheDocument();
-    expect(screen.getByText("Adaptive quizzes")).toBeInTheDocument();
-    expect(screen.getByText("Study analytics")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Ask questions over your own notes/i),
-    ).toBeInTheDocument();
+  it("renders a spacer providing scroll distance for the 3D orbit", () => {
+    const { container } = render(<FeatureGrid />);
+    const spacer = container.firstElementChild as HTMLElement;
+    expect(spacer).not.toBeNull();
+    expect(spacer.style.height).toBe("720vh");
   });
 });
