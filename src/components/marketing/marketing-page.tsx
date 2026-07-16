@@ -2,6 +2,7 @@ import { Spotlight } from "@/components/aceternity/spotlight";
 import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
 import { ArchitectureReveal } from "@/components/marketing/architecture-reveal";
 import { FeatureGrid } from "@/components/marketing/feature-grid";
+import { FinalCta } from "@/components/marketing/final-cta";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
 import { ScrollHeroScene } from "@/components/marketing/scroll-hero-scene";
 import { SignUpButton } from "@/components/marketing/sign-up-button";
@@ -29,6 +30,7 @@ export default function MarketingPage() {
           <SignUpButton />
         </div>
         <FeatureGrid />
+        <FinalCta />
       </main>
     </div>
   );

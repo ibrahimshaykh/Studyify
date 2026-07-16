@@ -10,6 +10,24 @@ afterEach(() => {
   cleanup();
 });
 
+// jsdom does not implement IntersectionObserver; framer-motion's
+// whileInView throws without it. Stub with no-ops -- elements simply never
+// report "in view" in tests, which is fine since component tests assert on
+// content presence, not on scroll-triggered animation state.
+if (typeof window !== "undefined" && !window.IntersectionObserver) {
+  window.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+    root = null;
+    rootMargin = "";
+    thresholds = [];
+  } as unknown as typeof IntersectionObserver;
+}
+
 // jsdom does not implement matchMedia; next-themes calls it on mount to
 // resolve the "system" theme preference. Polyfill with a minimal stub.
 if (typeof window !== "undefined" && !window.matchMedia) {

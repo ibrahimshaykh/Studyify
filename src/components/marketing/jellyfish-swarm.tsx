@@ -28,10 +28,11 @@ export function computeDrift(
 }
 
 /**
- * Displacement to add to `position` so it's pushed directly away from
- * `cursor`, strongest at zero distance and fading linearly to zero at
- * `radius`. Returns a zero vector outside the radius (or exactly at the
- * cursor, to avoid a divide-by-zero direction).
+ * Displacement to add to `position` so it's pushed directly away from a
+ * point `cursor`, strongest at zero distance and fading linearly to zero at
+ * `radius`. The component itself uses computeRayRepulsion below (hover
+ * should work at every depth, and a single point only covers one depth
+ * plane); this point-based variant is kept as the simpler primitive.
  */
 export function computeRepulsion(
   position: Vector3Like,
@@ -52,6 +53,47 @@ export function computeRepulsion(
     x: (dx / distance) * push,
     y: (dy / distance) * push,
     z: (dz / distance) * push,
+  };
+}
+
+/**
+ * Displacement pushing `position` directly away from the cursor's RAY
+ * (origin + unit direction), not from a single projected point — so
+ * hovering "over" an instance on screen repels it no matter how near or far
+ * it sits in Z. The effective radius grows with depth along the ray
+ * (`baseRadius + along * radiusGrowthPerUnit`), which keeps the repulsion
+ * zone roughly constant in *screen* size instead of shrinking to nothing
+ * for faraway instances. Zero for positions behind the ray origin, exactly
+ * on the ray (no defined push direction), or outside the radius.
+ */
+export function computeRayRepulsion(
+  position: Vector3Like,
+  rayOrigin: Vector3Like,
+  rayDirection: Vector3Like,
+  baseRadius: number,
+  radiusGrowthPerUnit: number,
+  strength: number,
+): Vector3Like {
+  const rx = position.x - rayOrigin.x;
+  const ry = position.y - rayOrigin.y;
+  const rz = position.z - rayOrigin.z;
+  const along = rx * rayDirection.x + ry * rayDirection.y + rz * rayDirection.z;
+  if (along <= 0) {
+    return { x: 0, y: 0, z: 0 };
+  }
+  const ox = rx - rayDirection.x * along;
+  const oy = ry - rayDirection.y * along;
+  const oz = rz - rayDirection.z * along;
+  const distance = Math.hypot(ox, oy, oz);
+  const radius = baseRadius + along * radiusGrowthPerUnit;
+  if (distance === 0 || distance >= radius) {
+    return { x: 0, y: 0, z: 0 };
+  }
+  const push = (1 - distance / radius) * strength;
+  return {
+    x: (ox / distance) * push,
+    y: (oy / distance) * push,
+    z: (oz / distance) * push,
   };
 }
 
@@ -96,8 +138,62 @@ export function waveHomePosition(u: number, lateral: number, vertical: number): 
   };
 }
 
-const SWARM_COUNT = 280;
-// How clumpy the wave is: 4 dense knots along the band, with strength 0.85
+/**
+ * Where along the river a pod is right now: its starting offset u0 advanced
+ * by elapsed time, wrapping back to the far origin after each full
+ * traversal. Pure so the whole flow is a deterministic function of the
+ * clock — no per-frame position state to accumulate or drift.
+ */
+export function flowParameter(t: number, u0: number, duration: number): number {
+  return (u0 + t / duration) % 1;
+}
+
+// Fraction of the journey where the burst begins, how fast the shards pop
+// (as a fraction of the burst window), and over what tail fraction they
+// shrink away before the pod wraps back to the far origin — so nothing
+// visibly teleports on respawn.
+const BURST_START_U = 0.86;
+const BURST_POP_PORTION = 0.22;
+const BURST_END_FADE_PORTION = 0.18;
+
+/**
+ * The end-of-river burst, as a pure function of the pod's progress u:
+ * before BURST_START_U the leader swims alone (children collapsed to zero
+ * scale inside it). Entering the burst window, the leader rapidly shrinks
+ * away while the smaller shards pop outward (eased), then keep separating
+ * (childTravel keeps growing) and finally fade out via scale in the last
+ * portion of the window — after which the pod wraps to u=0 and regroups.
+ */
+export function burstState(
+  u: number,
+  burstStartU: number,
+): { leaderScale: number; childScale: number; childTravel: number } {
+  if (u < burstStartU) {
+    return { leaderScale: 1, childScale: 0, childTravel: 0 };
+  }
+  const w = (u - burstStartU) / (1 - burstStartU);
+  const pop = Math.min(w / BURST_POP_PORTION, 1);
+  const easedPop = 1 - Math.pow(1 - pop, 3);
+  const endFade = w > 1 - BURST_END_FADE_PORTION ? (1 - w) / BURST_END_FADE_PORTION : 1;
+  return {
+    leaderScale: 1 - easedPop,
+    childScale: easedPop * endFade,
+    childTravel: easedPop + w,
+  };
+}
+
+// Fixed instance budget: every pod is 1 leader + 3 burst shards, all living
+// in the same InstancedMesh. Shards spend most of the journey at zero scale
+// (invisible, free) and only exist visually during the burst window.
+const POD_SIZE = 4;
+const POD_COUNT = 70;
+const SWARM_COUNT = POD_SIZE * POD_COUNT;
+// Three shared traversal speeds ("lanes") instead of fully random ones:
+// pods within a lane keep their relative spacing forever, so the dense
+// knots created by clusterParameter stay coherent while flowing instead of
+// smearing out over time.
+const FLOW_LANES = [58, 74, 92];
+// How clumpy the river is: 4 dense knots along the band, with strength 0.85
 // leaving genuinely empty dark stretches between them (see clusterParameter).
 const WAVE_CLUMPS = 4;
 const WAVE_CLUMP_STRENGTH = 0.85;
@@ -108,20 +204,28 @@ const WAVE_VERTICAL_SPREAD = 1.7;
 // Intrinsic scale multiplier at the near end of the wave (on top of natural
 // perspective): near-camera instances read huge, far ones become specks.
 const NEAR_SCALE_BOOST = 2.4;
-// Max radians/second of slow per-axis tumble, so instances roll naturally
-// in the water instead of all holding one fixed orientation.
+// Max radians/second of slow per-axis tumble; shards get their own (faster)
+// values so they spin more frantically after the burst.
 const TUMBLE_SPEED_MAX = 0.35;
+const SHARD_TUMBLE_SPEED_MAX = 1.1;
+// How far shards fly apart, in world units, scaled by the pod's size.
+const BURST_TRAVEL_RADIUS = 1.5;
+const SHARD_SCALE_MIN = 0.35;
+const SHARD_SCALE_MAX = 0.6;
 const DRIFT_RADIUS_MIN = 0.3;
 const DRIFT_RADIUS_MAX = 0.9;
 const DRIFT_SPEED_MIN = 0.15;
 const DRIFT_SPEED_MAX = 0.4;
 const SWARM_SCALE_MIN = 0.05;
 const SWARM_SCALE_MAX = 0.16;
-// How far (world units) a cursor push reaches, and how strong it is at zero
-// distance -- see computeRepulsion above.
-const REPULSION_RADIUS = 2.2;
-const REPULSION_STRENGTH = 2.5;
-// The depth (world Z) the cursor is projected onto each frame.
+// Hover repulsion, measured from the cursor's ray (see computeRayRepulsion):
+// the base radius applies right at the camera and grows with depth so the
+// repulsion zone stays roughly constant in screen size.
+const RAY_REPULSION_BASE_RADIUS = 0.9;
+const RAY_REPULSION_RADIUS_GROWTH = 0.16;
+const RAY_REPULSION_STRENGTH = 2.4;
+// The depth (world Z) the cursor is projected onto each frame — used only
+// to position the cursor's point light; repulsion uses the full ray.
 const CURSOR_PLANE_Z = 0.5;
 const CURSOR_LIGHT_INTENSITY = 8;
 const CURSOR_LIGHT_DISTANCE = 4;
@@ -129,15 +233,29 @@ const CURSOR_LIGHT_DECAY = 2;
 // Matches the main jellyfish's bell squash ratio (see Jellyfish in
 // scroll-hero-scene.tsx) so the tiny swarm reads as the same species.
 const BELL_SQUASH_Y = 0.62;
+// Below this final scale an instance is effectively invisible; skip its
+// repulsion math and just park it collapsed.
+const MIN_VISIBLE_SCALE = 0.001;
 
-type SwarmInstance = {
-  home: Vector3Like;
+type SwarmShard = {
+  direction: Vector3Like;
+  scaleRatio: number;
+  rotation: Vector3Like;
+  tumbleSpeed: Vector3Like;
+};
+
+type SwarmPod = {
+  u0: number;
+  flowDuration: number;
+  lateral: number;
+  vertical: number;
+  baseScale: number;
   phase: number;
   speed: number;
   driftRadius: number;
-  scale: number;
   rotation: Vector3Like;
   tumbleSpeed: Vector3Like;
+  shards: SwarmShard[];
 };
 
 function randomInRange(min: number, max: number): number {
@@ -153,49 +271,73 @@ function triangularOffset(spread: number): number {
   return (Math.random() + Math.random() - 1) * spread;
 }
 
-function createSwarmInstances(): SwarmInstance[] {
-  return Array.from({ length: SWARM_COUNT }, () => {
-    const u = clusterParameter(Math.random(), WAVE_CLUMPS, WAVE_CLUMP_STRENGTH);
-    return {
-      home: waveHomePosition(
-        u,
-        triangularOffset(WAVE_LATERAL_SPREAD),
-        triangularOffset(WAVE_VERTICAL_SPREAD),
-      ),
-      phase: randomInRange(0, Math.PI * 2),
-      speed: randomInRange(DRIFT_SPEED_MIN, DRIFT_SPEED_MAX),
-      driftRadius: randomInRange(DRIFT_RADIUS_MIN, DRIFT_RADIUS_MAX),
-      // u doubles as "closeness to camera" along the wave, so intrinsic
-      // scale grows toward the near end on top of perspective itself.
-      scale: randomInRange(SWARM_SCALE_MIN, SWARM_SCALE_MAX) * (1 + u * NEAR_SCALE_BOOST),
-      rotation: {
-        x: randomInRange(0, Math.PI * 2),
-        y: randomInRange(0, Math.PI * 2),
-        z: randomInRange(0, Math.PI * 2),
-      },
-      tumbleSpeed: {
-        x: randomInRange(-TUMBLE_SPEED_MAX, TUMBLE_SPEED_MAX),
-        y: randomInRange(-TUMBLE_SPEED_MAX, TUMBLE_SPEED_MAX),
-        z: randomInRange(-TUMBLE_SPEED_MAX, TUMBLE_SPEED_MAX),
-      },
-    };
-  });
+function randomAngles(): Vector3Like {
+  return {
+    x: randomInRange(0, Math.PI * 2),
+    y: randomInRange(0, Math.PI * 2),
+    z: randomInRange(0, Math.PI * 2),
+  };
+}
+
+function randomTumble(max: number): Vector3Like {
+  return {
+    x: randomInRange(-max, max),
+    y: randomInRange(-max, max),
+    z: randomInRange(-max, max),
+  };
+}
+
+function randomUnitDirection(): Vector3Like {
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  let length = 0;
+  do {
+    x = Math.random() * 2 - 1;
+    y = Math.random() * 2 - 1;
+    z = Math.random() * 2 - 1;
+    length = Math.hypot(x, y, z);
+  } while (length < 0.1);
+  return { x: x / length, y: y / length, z: z / length };
+}
+
+function createSwarmPods(): SwarmPod[] {
+  return Array.from({ length: POD_COUNT }, (_, podIndex) => ({
+    u0: clusterParameter(Math.random(), WAVE_CLUMPS, WAVE_CLUMP_STRENGTH),
+    flowDuration: FLOW_LANES[podIndex % FLOW_LANES.length],
+    lateral: triangularOffset(WAVE_LATERAL_SPREAD),
+    vertical: triangularOffset(WAVE_VERTICAL_SPREAD),
+    baseScale: randomInRange(SWARM_SCALE_MIN, SWARM_SCALE_MAX),
+    phase: randomInRange(0, Math.PI * 2),
+    speed: randomInRange(DRIFT_SPEED_MIN, DRIFT_SPEED_MAX),
+    driftRadius: randomInRange(DRIFT_RADIUS_MIN, DRIFT_RADIUS_MAX),
+    rotation: randomAngles(),
+    tumbleSpeed: randomTumble(TUMBLE_SPEED_MAX),
+    shards: Array.from({ length: POD_SIZE - 1 }, () => ({
+      direction: randomUnitDirection(),
+      scaleRatio: randomInRange(SHARD_SCALE_MIN, SHARD_SCALE_MAX),
+      rotation: randomAngles(),
+      tumbleSpeed: randomTumble(SHARD_TUMBLE_SPEED_MAX),
+    })),
+  }));
 }
 
 /**
- * A dense, flowing wave of tiny gel jellyfish sweeping diagonally through
+ * A dense, flowing river of tiny gel jellyfish sweeping diagonally through
  * the scene behind the hero — clustered into knots with dark gaps between
- * them, spanning extreme depth (huge near the camera, specks far away),
- * each one tumbling slowly. Every instance drifts continuously and is
- * pushed away from the cursor's projected position; a point light bound to
- * the same cursor position is the main thing that makes nearby instances
- * visible, since the surrounding scene lighting is intentionally very dim
- * (see ScrollHeroScene's ambientLight/pointLight intensities).
+ * them, spanning extreme depth, each one tumbling slowly as it swims the
+ * whole length of the band. When a jellyfish reaches the near end of the
+ * river it bursts into smaller shards that scatter, tumble faster, fade
+ * out, and regroup back at the far origin. Hovering the cursor anywhere
+ * over the swarm pushes nearby instances away (measured against the
+ * cursor's ray, so it works at every depth), and a point light rides the
+ * cursor so instances glint as it passes — the surrounding scene lighting
+ * is intentionally very dim (see ScrollHeroScene's light intensities).
  */
 export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; accentTo: string }) {
   const meshRef = useRef<InstancedMesh>(null);
   const lightRef = useRef<PointLight>(null);
-  const instances = useMemo(createSwarmInstances, []);
+  const pods = useMemo(createSwarmPods, []);
   const dummy = useMemo(() => new Object3D(), []);
   const raycaster = useMemo(() => new Raycaster(), []);
   const cursorPlane = useMemo(() => new Plane(new Vector3(0, 0, 1), -CURSOR_PLANE_Z), []);
@@ -204,29 +346,88 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
   useFrame((state) => {
     if (!meshRef.current) return;
 
-    // One projection per frame (not per-instance): if the ray is parallel to
-    // the plane (no intersection), intersectPlane leaves cursorPoint
-    // untouched, so it just holds its last valid position for that frame.
+    // One ray per frame, shared by every instance. The plane projection is
+    // only for the light's 3D position; repulsion uses the ray itself so it
+    // reaches instances at any depth. If the ray misses the plane,
+    // intersectPlane leaves cursorPoint at its last valid position.
     raycaster.setFromCamera(state.pointer, state.camera);
     raycaster.ray.intersectPlane(cursorPlane, cursorPoint);
+    const rayOrigin = raycaster.ray.origin;
+    const rayDirection = raycaster.ray.direction;
 
     const t = state.clock.elapsedTime;
-    for (let i = 0; i < instances.length; i++) {
-      const instance = instances[i];
-      const drifted = computeDrift(instance.home, t, instance.phase, instance.speed, instance.driftRadius);
-      const repulsion = computeRepulsion(drifted, cursorPoint, REPULSION_RADIUS, REPULSION_STRENGTH);
-      dummy.position.set(drifted.x + repulsion.x, drifted.y + repulsion.y, drifted.z + repulsion.z);
+    for (let p = 0; p < pods.length; p++) {
+      const pod = pods[p];
+      const u = flowParameter(t, pod.u0, pod.flowDuration);
+      const center = waveHomePosition(u, pod.lateral, pod.vertical);
+      const drifted = computeDrift(center, t, pod.phase, pod.speed, pod.driftRadius);
+      const { leaderScale, childScale, childTravel } = burstState(u, BURST_START_U);
+      // u doubles as "closeness to camera" along the river, so intrinsic
+      // scale grows toward the near end on top of perspective itself.
+      const podScale = pod.baseScale * (1 + u * NEAR_SCALE_BOOST);
+      const leaderIndex = p * POD_SIZE;
+
+      const finalLeaderScale = podScale * leaderScale;
+      if (finalLeaderScale > MIN_VISIBLE_SCALE) {
+        const repulsion = computeRayRepulsion(
+          drifted,
+          rayOrigin,
+          rayDirection,
+          RAY_REPULSION_BASE_RADIUS,
+          RAY_REPULSION_RADIUS_GROWTH,
+          RAY_REPULSION_STRENGTH,
+        );
+        dummy.position.set(drifted.x + repulsion.x, drifted.y + repulsion.y, drifted.z + repulsion.z);
+      } else {
+        dummy.position.set(drifted.x, drifted.y, drifted.z);
+      }
       // dummy is shared across all instances, so rotation must be written
-      // every iteration (not just position/scale): random initial pose plus
-      // a slow constant-rate tumble per axis.
+      // every iteration: random initial pose plus a slow constant-rate
+      // tumble per axis.
       dummy.rotation.set(
-        instance.rotation.x + t * instance.tumbleSpeed.x,
-        instance.rotation.y + t * instance.tumbleSpeed.y,
-        instance.rotation.z + t * instance.tumbleSpeed.z,
+        pod.rotation.x + t * pod.tumbleSpeed.x,
+        pod.rotation.y + t * pod.tumbleSpeed.y,
+        pod.rotation.z + t * pod.tumbleSpeed.z,
       );
-      dummy.scale.set(instance.scale, instance.scale * BELL_SQUASH_Y, instance.scale);
+      dummy.scale.set(finalLeaderScale, finalLeaderScale * BELL_SQUASH_Y, finalLeaderScale);
       dummy.updateMatrix();
-      meshRef.current.setMatrixAt(i, dummy.matrix);
+      meshRef.current.setMatrixAt(leaderIndex, dummy.matrix);
+
+      for (let s = 0; s < pod.shards.length; s++) {
+        const shard = pod.shards[s];
+        const shardIndex = leaderIndex + 1 + s;
+        const finalShardScale = podScale * shard.scaleRatio * childScale;
+        if (finalShardScale <= MIN_VISIBLE_SCALE) {
+          dummy.position.set(drifted.x, drifted.y, drifted.z);
+          dummy.scale.set(0, 0, 0);
+          dummy.updateMatrix();
+          meshRef.current.setMatrixAt(shardIndex, dummy.matrix);
+          continue;
+        }
+        // Shards fly outward from where the leader burst, farther for
+        // bigger pods, continuing to separate for the rest of the window.
+        const travel = childTravel * BURST_TRAVEL_RADIUS * (0.6 + podScale);
+        const sx = drifted.x + shard.direction.x * travel;
+        const sy = drifted.y + shard.direction.y * travel;
+        const sz = drifted.z + shard.direction.z * travel;
+        const repulsion = computeRayRepulsion(
+          { x: sx, y: sy, z: sz },
+          rayOrigin,
+          rayDirection,
+          RAY_REPULSION_BASE_RADIUS,
+          RAY_REPULSION_RADIUS_GROWTH,
+          RAY_REPULSION_STRENGTH,
+        );
+        dummy.position.set(sx + repulsion.x, sy + repulsion.y, sz + repulsion.z);
+        dummy.rotation.set(
+          shard.rotation.x + t * shard.tumbleSpeed.x,
+          shard.rotation.y + t * shard.tumbleSpeed.y,
+          shard.rotation.z + t * shard.tumbleSpeed.z,
+        );
+        dummy.scale.set(finalShardScale, finalShardScale * BELL_SQUASH_Y, finalShardScale);
+        dummy.updateMatrix();
+        meshRef.current.setMatrixAt(shardIndex, dummy.matrix);
+      }
     }
     meshRef.current.instanceMatrix.needsUpdate = true;
 

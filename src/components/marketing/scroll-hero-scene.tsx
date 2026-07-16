@@ -17,6 +17,16 @@ const TENTACLE_COUNT = 8;
 // Subtle breathing/swimming pulse layered onto the jellyfish's scroll-driven scale.
 const BREATH_SPEED = 0.8;
 const BREATH_AMPLITUDE = 0.04;
+// Propulsion stroke: real jellyfish swim by contracting the bell, so the
+// bell rhythmically squashes (wider + flatter) and recovers (taller +
+// narrower), deliberately off-phase from BREATH_SPEED so the two cycles
+// never lock into one mechanical loop. The tentacles stretch in the same
+// rhythm, trailing the stroke like they're being pulled through water.
+const BELL_PULSE_SPEED = 1.4;
+const BELL_PULSE_SQUASH = 0.06;
+const BELL_PULSE_WIDEN = 0.05;
+const BELL_BASE_SQUASH = 0.62;
+const TENTACLE_STRETCH = 0.1;
 
 export function scrollProgressToRotation(progress: number): number {
   return progress * Math.PI * 2;
@@ -100,6 +110,7 @@ function Jellyfish({
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
   const groupRef = useRef<Group>(null);
+  const bellRef = useRef<Mesh>(null);
   const tentacleRefs = useRef<(Mesh | null)[]>([]);
   const rotation = useTransform(scrollYProgress, [0, 1], [0, scrollProgressToRotation(1)]);
   const burstScale = useTransform(scrollYProgress, (v) => scrollProgressToBurstScale(v));
@@ -122,10 +133,24 @@ function Jellyfish({
     const scale = burstScale.get() * recedeScale.get() * breathing;
     groupRef.current.scale.setScalar(scale);
 
+    // Propulsion stroke: alternate wider+flatter / narrower+taller on the
+    // bell so it reads as physically pushing water, not just floating.
+    const stroke = Math.sin(t * BELL_PULSE_SPEED);
+    if (bellRef.current) {
+      bellRef.current.scale.set(
+        1 + stroke * BELL_PULSE_WIDEN,
+        BELL_BASE_SQUASH - stroke * BELL_PULSE_SQUASH,
+        1 + stroke * BELL_PULSE_WIDEN,
+      );
+    }
+
     tentacleRefs.current.forEach((tentacle, i) => {
       if (!tentacle) return;
       tentacle.rotation.x = Math.sin(t * 1.6 + i) * 0.18;
       tentacle.rotation.z = Math.cos(t * 1.3 + i * 0.7) * 0.12;
+      // Stretch in the stroke's rhythm (staggered per tentacle) so they
+      // trail the bell's contraction like they're dragged through water.
+      tentacle.scale.y = 1 + Math.sin(t * BELL_PULSE_SPEED + i * 0.4) * TENTACLE_STRETCH;
     });
   });
 
@@ -141,8 +166,10 @@ function Jellyfish({
             the material re-renders the whole scene into a private buffer
             every frame to fake refraction, and with roughness+distortion
             already blurring that buffer, 256px/4 samples is visually
-            indistinguishable at a fraction of the GPU cost. */}
-        <Sphere args={[1.4, 64, 64]} scale={[1, 0.62, 1]} position={[0, 0.3, 0]}>
+            indistinguishable at a fraction of the GPU cost. The scale prop
+            is only the first-paint pose -- useFrame overwrites it every
+            frame with the propulsion stroke. */}
+        <Sphere ref={bellRef} args={[1.4, 64, 64]} scale={[1, BELL_BASE_SQUASH, 1]} position={[0, 0.3, 0]}>
           <MeshTransmissionMaterial
             transmission={1}
             resolution={256}

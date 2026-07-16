@@ -1,5 +1,111 @@
 import { describe, expect, it } from "vitest";
-import { clusterParameter, computeDrift, computeRepulsion, waveHomePosition } from "./jellyfish-swarm";
+import {
+  burstState,
+  clusterParameter,
+  computeDrift,
+  computeRayRepulsion,
+  computeRepulsion,
+  flowParameter,
+  waveHomePosition,
+} from "./jellyfish-swarm";
+
+describe("flowParameter", () => {
+  it("starts at the pod's initial offset at t=0", () => {
+    expect(flowParameter(0, 0.3, 60)).toBeCloseTo(0.3);
+  });
+
+  it("advances proportionally to elapsed time over the duration", () => {
+    expect(flowParameter(15, 0.3, 60)).toBeCloseTo(0.55);
+  });
+
+  it("wraps back below 1 after a full traversal", () => {
+    const u = flowParameter(60, 0.3, 60);
+    expect(u).toBeGreaterThanOrEqual(0);
+    expect(u).toBeLessThan(1);
+    expect(u).toBeCloseTo(0.3);
+  });
+});
+
+describe("burstState", () => {
+  const BURST_AT = 0.86;
+
+  it("keeps the leader whole and shards hidden before the burst point", () => {
+    expect(burstState(0, BURST_AT)).toEqual({ leaderScale: 1, childScale: 0, childTravel: 0 });
+    expect(burstState(0.85, BURST_AT)).toEqual({ leaderScale: 1, childScale: 0, childTravel: 0 });
+  });
+
+  it("shrinks the leader and pops the shards once the burst starts", () => {
+    const mid = burstState(0.9, BURST_AT);
+    expect(mid.leaderScale).toBeLessThan(1);
+    expect(mid.childScale).toBeGreaterThan(0);
+    expect(mid.childTravel).toBeGreaterThan(0);
+  });
+
+  it("fully replaces the leader with shards deep into the burst window", () => {
+    const deep = burstState(0.93, BURST_AT);
+    expect(deep.leaderScale).toBeCloseTo(0);
+    expect(deep.childScale).toBeCloseTo(1);
+  });
+
+  it("keeps shards separating for the whole window", () => {
+    const earlier = burstState(0.9, BURST_AT);
+    const later = burstState(0.96, BURST_AT);
+    expect(later.childTravel).toBeGreaterThan(earlier.childTravel);
+  });
+
+  it("fades the shards back out before the pod wraps to the far origin", () => {
+    const nearEnd = burstState(0.999, BURST_AT);
+    expect(nearEnd.childScale).toBeLessThan(0.1);
+  });
+});
+
+describe("computeRayRepulsion", () => {
+  // A ray looking straight down -Z from z=5 (like the camera).
+  const origin = { x: 0, y: 0, z: 5 };
+  const direction = { x: 0, y: 0, z: -1 };
+
+  it("returns zero for positions behind the ray origin", () => {
+    expect(computeRayRepulsion({ x: 0.5, y: 0, z: 9 }, origin, direction, 1, 0.2, 3)).toEqual({
+      x: 0,
+      y: 0,
+      z: 0,
+    });
+  });
+
+  it("returns zero for a position exactly on the ray", () => {
+    expect(computeRayRepulsion({ x: 0, y: 0, z: -3 }, origin, direction, 1, 0.2, 3)).toEqual({
+      x: 0,
+      y: 0,
+      z: 0,
+    });
+  });
+
+  it("pushes a nearby position perpendicular away from the ray", () => {
+    // 5 units along the ray, offset 0.5 in +x; radius there = 1 + 5*0.2 = 2.
+    const push = computeRayRepulsion({ x: 0.5, y: 0, z: 0 }, origin, direction, 1, 0.2, 3);
+    expect(push.x).toBeGreaterThan(0);
+    expect(push.y).toBeCloseTo(0);
+    expect(push.z).toBeCloseTo(0);
+  });
+
+  it("returns zero outside the effective radius", () => {
+    // Radius at 5 units along is 2; an offset of 3 is outside it.
+    expect(computeRayRepulsion({ x: 3, y: 0, z: 0 }, origin, direction, 1, 0.2, 3)).toEqual({
+      x: 0,
+      y: 0,
+      z: 0,
+    });
+  });
+
+  it("grows the repulsion zone with depth so far instances still react", () => {
+    // Offset 1.5: outside the radius near the origin (1 + 1*0.2 = 1.2)...
+    const near = computeRayRepulsion({ x: 1.5, y: 0, z: 4 }, origin, direction, 1, 0.2, 3);
+    expect(near).toEqual({ x: 0, y: 0, z: 0 });
+    // ...but inside it far along the ray (1 + 15*0.2 = 4).
+    const far = computeRayRepulsion({ x: 1.5, y: 0, z: -10 }, origin, direction, 1, 0.2, 3);
+    expect(far.x).toBeGreaterThan(0);
+  });
+});
 
 describe("clusterParameter", () => {
   it("maps the endpoints 0 and 1 to themselves", () => {
