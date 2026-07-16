@@ -129,8 +129,8 @@ function RotatingBlob({
 function IntroCameraDescent() {
   const { camera } = useThree();
   const startTime = useRef<number | null>(null);
-  const START_POSITION: [number, number, number] = [0, 8, 13];
-  const REST_POSITION: [number, number, number] = [0, 0, 7];
+  const START_POSITION: [number, number, number] = [0, 8, 11];
+  const REST_POSITION: [number, number, number] = [0, 0, 5.5];
   const DURATION_MS = 4800;
 
   useFrame((state) => {
@@ -190,7 +190,7 @@ export function ScrollHeroScene() {
         setPointer({ x, y });
       }}
     >
-      <Canvas camera={{ position: [0, 8, 13] }}>
+      <Canvas camera={{ position: [0, 8, 11] }}>
         <IntroCameraDescent />
         <ambientLight intensity={0.6} />
         <pointLight position={[5, 5, 5]} intensity={1.2} color={to} />
