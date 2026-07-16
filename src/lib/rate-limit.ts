@@ -36,3 +36,7 @@ export const summariesRatelimit = createLazyRatelimit("ratelimit:summaries", 15,
 // 10 quiz generate/add-more requests per 15 minutes per user — batched question
 // generation can make several AI calls per request (one per 10-question batch).
 export const quizzesRatelimit = createLazyRatelimit("ratelimit:quizzes", 10, "15 m");
+
+// 20 insights requests per 15 minutes per user — one AI call per request, generous
+// since it's a lightweight, infrequently-refreshed summary blurb.
+export const insightsRatelimit = createLazyRatelimit("ratelimit:insights", 20, "15 m");

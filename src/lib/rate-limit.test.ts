@@ -147,3 +147,41 @@ describe("quizzesRatelimit", () => {
     expect(secondCallArgs.prefix).toBe("ratelimit:quizzes");
   });
 });
+
+describe("insightsRatelimit", () => {
+  it("does not construct the Ratelimit client until first use", async () => {
+    vi.clearAllMocks();
+    vi.resetModules();
+    await import("./rate-limit");
+    expect(RatelimitConstructorMock).not.toHaveBeenCalled();
+  });
+
+  it("constructs lazily on first .limit() call and returns the result", async () => {
+    vi.clearAllMocks();
+    vi.resetModules();
+    const { insightsRatelimit } = await import("./rate-limit");
+    const result = await insightsRatelimit.limit("user_654");
+    expect(RatelimitConstructorMock).toHaveBeenCalledTimes(1);
+    expect(limitMock).toHaveBeenCalledWith("user_654");
+    expect(result).toEqual({ success: true });
+  });
+
+  it("insightsRatelimit and quizzesRatelimit are independent instances with separate state", async () => {
+    vi.clearAllMocks();
+    vi.resetModules();
+    const { quizzesRatelimit, insightsRatelimit } = await import("./rate-limit");
+
+    await quizzesRatelimit.limit("user_321");
+    expect(RatelimitConstructorMock).toHaveBeenCalledTimes(1);
+    const firstCallArgs = RatelimitConstructorMock.mock.calls[0][0];
+
+    RatelimitConstructorMock.mockClear();
+
+    await insightsRatelimit.limit("user_654");
+    expect(RatelimitConstructorMock).toHaveBeenCalledTimes(1);
+    const secondCallArgs = RatelimitConstructorMock.mock.calls[0][0];
+
+    expect(firstCallArgs.prefix).toBe("ratelimit:quizzes");
+    expect(secondCallArgs.prefix).toBe("ratelimit:insights");
+  });
+});
