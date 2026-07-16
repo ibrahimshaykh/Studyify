@@ -40,9 +40,20 @@ export function FinalCta() {
   const subhead =
     "Everything you just saw — grounded chat, summaries, quizzes, analytics — working on your own notes in minutes.";
 
+  // Same trick as the hero copy: a soft page-background radial scrim keeps
+  // the closing text readable over passing swarm bursts, in both themes,
+  // without drawing a visible box.
+  const scrim = (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute -inset-x-20 -inset-y-12 -z-10 rounded-full bg-[radial-gradient(closest-side,color-mix(in_oklch,var(--color-background)_85%,transparent),transparent_75%)] blur-2xl"
+    />
+  );
+
   if (prefersReducedMotion) {
     return (
       <section className="relative flex flex-col items-center gap-6 pb-24 text-center">
+        {scrim}
         <Spotlight className="left-1/2 top-1/2 h-160 w-160 -translate-x-1/2 -translate-y-1/2 opacity-30" />
         <h2 className="text-4xl font-bold tracking-tight sm:text-5xl">{headline}</h2>
         <p className="max-w-xl text-lg text-muted-foreground">{subhead}</p>
@@ -59,6 +70,7 @@ export function FinalCta() {
       viewport={{ once: true, amount: 0.4 }}
       variants={container}
     >
+      {scrim}
       <Spotlight className="left-1/2 top-1/2 h-160 w-160 -translate-x-1/2 -translate-y-1/2 opacity-30" />
       <motion.h2 variants={item} className="text-4xl font-bold tracking-tight sm:text-5xl">
         {headline}

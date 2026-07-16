@@ -2,9 +2,32 @@ import { describe, expect, it } from "vitest";
 import {
   resolveAccentColors,
   scrollProgressToBurstScale,
+  scrollProgressToExitOffset,
   scrollProgressToRecedeScale,
   scrollProgressToRotation,
 } from "./scroll-hero-scene";
+
+describe("scrollProgressToExitOffset", () => {
+  it("keeps the jellyfish in place through the main scroll journey", () => {
+    expect(scrollProgressToExitOffset(0)).toBe(0);
+    expect(scrollProgressToExitOffset(0.5)).toBe(0);
+    expect(scrollProgressToExitOffset(0.88)).toBe(0);
+  });
+
+  it("starts lifting once the closing stretch begins", () => {
+    expect(scrollProgressToExitOffset(0.92)).toBeGreaterThan(0);
+  });
+
+  it("accelerates (ease-in) rather than rising linearly", () => {
+    const early = scrollProgressToExitOffset(0.91);
+    const late = scrollProgressToExitOffset(0.97) - scrollProgressToExitOffset(0.94);
+    expect(late).toBeGreaterThan(early);
+  });
+
+  it("reaches its full off-screen distance at the end of the scroll", () => {
+    expect(scrollProgressToExitOffset(1)).toBeCloseTo(11);
+  });
+});
 
 describe("scrollProgressToRotation", () => {
   it("maps scroll progress 0 to 0 radians", () => {

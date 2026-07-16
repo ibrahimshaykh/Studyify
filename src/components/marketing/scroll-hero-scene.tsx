@@ -1,10 +1,10 @@
 "use client";
 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Cylinder, Environment, Float, Html, MeshTransmissionMaterial, Sphere } from "@react-three/drei";
+import { Cylinder, Environment, Float, Html, MeshTransmissionMaterial, Preload, Sphere } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import type { MotionValue } from "framer-motion";
-import { useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
+import { motion, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
 import { useTheme } from "next-themes";
 import { Suspense, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
@@ -73,6 +73,21 @@ export function scrollProgressToRecedeScale(progress: number): number {
   return scale;
 }
 
+// Where the jellyfish rests: nudged down, right, and back from the origin
+// so the hero headline/subhead/CTA keep clear air instead of overlapping it.
+const JELLY_POSITION = { x: 0.2, y: -0.55, z: -1.5 } as const;
+// The finale beat: past this fraction of total scroll the jellyfish darts
+// up and off screen with an ease-in cubic (slow start, fast exit), leaving
+// the closing CTA alone on a clean stage.
+const EXIT_START_PROGRESS = 0.88;
+const EXIT_DISTANCE = 11;
+
+export function scrollProgressToExitOffset(progress: number): number {
+  if (progress <= EXIT_START_PROGRESS) return 0;
+  const t = Math.min((progress - EXIT_START_PROGRESS) / (1 - EXIT_START_PROGRESS), 1);
+  return t * t * t * EXIT_DISTANCE;
+}
+
 /** Accent gradient hexes mirroring `--accent-from`/`--accent-to` in globals.css for each theme. */
 const ACCENT_COLORS = {
   light: { from: "#ec4899", to: "#f97316" },
@@ -87,13 +102,21 @@ export function resolveAccentColors(resolvedTheme: string | undefined): {
   return resolvedTheme === "light" ? ACCENT_COLORS.light : ACCENT_COLORS.dark;
 }
 
-/** Wireframe placeholder shown while the lit scene (materials/HDRI) is still loading. */
+/** Wireframe placeholder shown while the lit scene (materials/HDRI) is
+    still loading — slowly turning so the load-in reads as the scene
+    assembling, never a frozen frame. */
 function LoadingPlaceholder() {
   const { resolvedTheme } = useTheme();
   const { to } = resolveAccentColors(resolvedTheme);
+  const meshRef = useRef<Mesh>(null);
+
+  useFrame((_state, delta) => {
+    if (!meshRef.current) return;
+    meshRef.current.rotation.y += delta * 0.7;
+  });
 
   return (
-    <mesh rotation={[0.4, 0.6, 0]}>
+    <mesh ref={meshRef} rotation={[0.4, 0.6, 0]}>
       <icosahedronGeometry args={[1.4, 1]} />
       <meshBasicMaterial color={to} wireframe />
     </mesh>
@@ -118,6 +141,13 @@ function Jellyfish({
 
   useFrame((state, delta) => {
     if (!groupRef.current) return;
+    // Rest pose plus the finale exit: darts upward off-screen as the scroll
+    // reaches the closing CTA (see scrollProgressToExitOffset).
+    groupRef.current.position.set(
+      JELLY_POSITION.x,
+      JELLY_POSITION.y + scrollProgressToExitOffset(scrollYProgress.get()),
+      JELLY_POSITION.z,
+    );
     groupRef.current.rotation.y = rotation.get();
     groupRef.current.rotation.x = rotation.get() * 0.15;
     // Cursor-reactive tilt: ease current tilt toward pointer position each frame.
@@ -314,12 +344,22 @@ function FeatureOrbitCard3D({
         small, blurry render.
       */}
       <Html transform scale={0.1} style={{ pointerEvents: "none" }}>
+        {/* Theme-aware premium card: semantic tokens (bg-card/border-border/
+            text-card-foreground) flip with light/dark automatically, an
+            accent-gradient bar + soft corner glow tie it to the brand, and
+            the background stays a SOLID tint -- no backdrop-blur, which
+            breaks the WebGL depth buffer inside Html transform. */}
         <div
           ref={contentRef}
-          className="relative w-320 overflow-hidden rounded-[3rem] border border-white/10 bg-black/80 p-28 text-left antialiased transform-gpu will-change-transform shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_20px_40px_rgba(0,0,0,0.35)]"
+          className="relative w-320 overflow-hidden rounded-[3rem] border border-border bg-card/95 p-28 text-left antialiased transform-gpu will-change-transform shadow-[0_20px_40px_rgba(0,0,0,0.35)]"
         >
-          <h2 className="text-7xl font-semibold text-foreground">{feature.title}</h2>
-          <p className="mt-8 text-[56px] text-muted-foreground">{feature.body}</p>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_18%_0%,var(--color-accent-glow),transparent_55%)]"
+          />
+          <div className="relative mb-8 h-2 w-28 rounded-full bg-accent-gradient" />
+          <h2 className="relative text-7xl font-semibold text-card-foreground">{feature.title}</h2>
+          <p className="relative mt-8 text-[56px] text-muted-foreground">{feature.body}</p>
           <BorderBeam />
         </div>
       </Html>
@@ -455,9 +495,14 @@ export function ScrollHeroScene() {
   }
 
   return (
-    <div
+    // The whole canvas fades in on mount so nothing in the scene "pops"
+    // into existence -- any late asset swap happens behind the fade.
+    <motion.div
       aria-hidden="true"
       className="fixed inset-0 -z-10"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 1.6, ease: "easeOut" }}
       onPointerMove={(e) => {
         pointer.current.x = (e.clientX / window.innerWidth) * 2 - 1;
         pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
@@ -490,6 +535,11 @@ export function ScrollHeroScene() {
           <JellyfishSwarm accentFrom={from} accentTo={to} />
           <FeatureOrbitCards scrollYProgress={smoothScrollProgress} />
           <Environment preset="city" />
+          {/* Compile every shader and upload every texture DURING the
+              suspense phase instead of on the first visible frame -- the
+              synchronous first-frame compile was the visible "stops for a
+              moment then resumes" hitch right after the scene swapped in. */}
+          <Preload all />
         </Suspense>
         {/* Soft bioluminescent glow: only bright emissive/highlight areas
             (the jellyfish's emissive bell/tentacles) bloom, giving a
@@ -501,6 +551,6 @@ export function ScrollHeroScene() {
           <Bloom intensity={0.6} luminanceThreshold={0.25} luminanceSmoothing={0.3} mipmapBlur />
         </EffectComposer>
       </Canvas>
-    </div>
+    </motion.div>
   );
 }

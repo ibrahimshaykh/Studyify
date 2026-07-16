@@ -6,8 +6,28 @@ import {
   computeRayRepulsion,
   computeRepulsion,
   flowParameter,
+  introScale,
   waveHomePosition,
 } from "./jellyfish-swarm";
+
+describe("introScale", () => {
+  it("is 0 before this instance's staggered start", () => {
+    expect(introScale(0.5, 1, 2)).toBe(0);
+  });
+
+  it("is 1 once the ramp completes", () => {
+    expect(introScale(3.5, 1, 2)).toBe(1);
+    expect(introScale(100, 1, 2)).toBe(1);
+  });
+
+  it("grows monotonically through the ramp", () => {
+    const early = introScale(1.4, 1, 2);
+    const late = introScale(2.6, 1, 2);
+    expect(early).toBeGreaterThan(0);
+    expect(late).toBeGreaterThan(early);
+    expect(late).toBeLessThan(1);
+  });
+});
 
 describe("flowParameter", () => {
   it("starts at the pod's initial offset at t=0", () => {

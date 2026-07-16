@@ -148,6 +148,19 @@ export function flowParameter(t: number, u0: number, duration: number): number {
   return (u0 + t / duration) % 1;
 }
 
+/**
+ * Birth ramp for the scene's load-in: 0 before this instance's staggered
+ * start, easing out to 1 over `duration` — so the swarm grows into
+ * existence one wave of bells after another instead of popping in fully
+ * formed the moment the canvas mounts.
+ */
+export function introScale(t: number, stagger: number, duration: number): number {
+  const local = (t - stagger) / duration;
+  if (local <= 0) return 0;
+  if (local >= 1) return 1;
+  return 1 - Math.pow(1 - local, 3);
+}
+
 // Fraction of the journey where the burst begins, how fast the shards pop
 // (as a fraction of the burst window), and over what tail fraction they
 // shrink away before the pod wraps back to the far origin — so nothing
@@ -204,6 +217,11 @@ const WAVE_VERTICAL_SPREAD = 1.7;
 // Intrinsic scale multiplier at the near end of the wave (on top of natural
 // perspective): near-camera instances read huge, far ones become specks.
 const NEAR_SCALE_BOOST = 2.4;
+// Staggered load-in: each pod starts growing INTRO_STAGGER_S after the
+// previous one and takes INTRO_DURATION_S to reach full size, echoing the
+// main jellyfish's wireframe-to-lit entrance instead of popping in.
+const INTRO_STAGGER_S = 0.025;
+const INTRO_DURATION_S = 1.8;
 // Max radians/second of slow per-axis tumble; shards get their own (faster)
 // values so they spin more frantically after the burst.
 const TUMBLE_SPEED_MAX = 0.35;
@@ -363,8 +381,10 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
       const drifted = computeDrift(center, t, pod.phase, pod.speed, pod.driftRadius);
       const { leaderScale, childScale, childTravel } = burstState(u, BURST_START_U);
       // u doubles as "closeness to camera" along the river, so intrinsic
-      // scale grows toward the near end on top of perspective itself.
-      const podScale = pod.baseScale * (1 + u * NEAR_SCALE_BOOST);
+      // scale grows toward the near end on top of perspective itself. The
+      // introScale factor is the mount-time birth ramp (1 forever after).
+      const podScale =
+        pod.baseScale * (1 + u * NEAR_SCALE_BOOST) * introScale(t, p * INTRO_STAGGER_S, INTRO_DURATION_S);
       const leaderIndex = p * POD_SIZE;
 
       const finalLeaderScale = podScale * leaderScale;
