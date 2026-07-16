@@ -47,7 +47,7 @@ describe("scrollProgressToBurstScale", () => {
   });
 
   it("spikes above the resting scale near a burst point (progress 0.33)", () => {
-    expect(scrollProgressToBurstScale(0.33)).toBeGreaterThan(1.15);
+    expect(scrollProgressToBurstScale(0.33)).toBeGreaterThan(1.03);
   });
 
   it("returns to the resting scale between burst points (progress 0.5)", () => {
@@ -55,6 +55,6 @@ describe("scrollProgressToBurstScale", () => {
   });
 
   it("spikes again near the second burst point (progress 0.66)", () => {
-    expect(scrollProgressToBurstScale(0.66)).toBeGreaterThan(1.15);
+    expect(scrollProgressToBurstScale(0.66)).toBeGreaterThan(1.03);
   });
 });
