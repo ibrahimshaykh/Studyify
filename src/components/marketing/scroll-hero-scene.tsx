@@ -13,8 +13,8 @@ export function scrollProgressToRotation(progress: number): number {
 
 /** Accent gradient hexes mirroring `--accent-from`/`--accent-to` in globals.css for each theme. */
 const ACCENT_COLORS = {
-  light: { from: "#f472b6", to: "#fb923c" },
-  dark: { from: "#ec4899", to: "#f97316" },
+  light: { from: "#ec4899", to: "#f97316" },
+  dark: { from: "#f472b6", to: "#fb923c" },
 } as const;
 
 /** Resolves the accent gradient colors for a given resolved theme, defaulting to dark. */

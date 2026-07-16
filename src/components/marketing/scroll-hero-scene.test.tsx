@@ -17,16 +17,16 @@ describe("scrollProgressToRotation", () => {
 
 describe("resolveAccentColors", () => {
   it("returns light-theme accent hexes for 'light'", () => {
-    expect(resolveAccentColors("light")).toEqual({ from: "#f472b6", to: "#fb923c" });
+    expect(resolveAccentColors("light")).toEqual({ from: "#ec4899", to: "#f97316" });
   });
 
   it("returns dark-theme accent hexes for 'dark'", () => {
-    expect(resolveAccentColors("dark")).toEqual({ from: "#ec4899", to: "#f97316" });
+    expect(resolveAccentColors("dark")).toEqual({ from: "#f472b6", to: "#fb923c" });
   });
 
   it("defaults to dark-theme hexes for undefined/unknown theme", () => {
-    expect(resolveAccentColors(undefined)).toEqual({ from: "#ec4899", to: "#f97316" });
-    expect(resolveAccentColors("system")).toEqual({ from: "#ec4899", to: "#f97316" });
+    expect(resolveAccentColors(undefined)).toEqual({ from: "#f472b6", to: "#fb923c" });
+    expect(resolveAccentColors("system")).toEqual({ from: "#f472b6", to: "#fb923c" });
   });
 
   it("returns colors that differ between light and dark", () => {
