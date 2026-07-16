@@ -23,13 +23,21 @@ type Analytics = {
 
 export default function AnalyticsPage() {
   const [data, setData] = useState<Analytics | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [insights, setInsights] = useState<string | null>(null);
   const [loadingInsights, setLoadingInsights] = useState(false);
 
   useEffect(() => {
     fetch("/api/analytics")
-      .then((res) => res.json())
-      .then(setData);
+      .then(async (res) => {
+        const body = await res.json();
+        if (!res.ok) {
+          setError(body.message ?? "Could not load analytics.");
+          return;
+        }
+        setData(body);
+      })
+      .catch(() => setError("Could not load analytics."));
   }, []);
 
   async function loadInsights() {
@@ -43,6 +51,7 @@ export default function AnalyticsPage() {
     }
   }
 
+  if (error) return <p className="text-sm text-destructive">{error}</p>;
   if (!data) return <p className="text-sm text-muted-foreground">Loading…</p>;
 
   return (

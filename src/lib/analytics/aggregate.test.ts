@@ -111,6 +111,11 @@ describe("getQuizStats", () => {
     expect(result.count).toBe(2);
     expect(result.totalMcq).toBe(15);
     expect(result.totalSaq).toBe(8);
+
+    const pipeline = quizAggregateMock.mock.calls[0][0];
+    const totalsFacet = pipeline[1].$facet.totals;
+    expect(JSON.stringify(totalsFacet)).toContain("mcqs");
+    expect(JSON.stringify(totalsFacet)).toContain("saqs");
   });
 });
 
@@ -124,6 +129,14 @@ describe("getSummaryStats", () => {
     const { getSummaryStats } = await import("./aggregate");
     const result = await getSummaryStats("user_123");
     expect(result).toEqual({ count: 4, daily: [{ _id: "2026-03-10", count: 1 }], activeDays: ["2026-03-10"] });
+
+    const pipeline = summaryAggregateMock.mock.calls[0][0];
+    const facet = pipeline[1].$facet;
+    // Both daily and activeDays facets group by createdAt for summaries.
+    const dailyStage = facet.daily.find((s: Record<string, unknown>) => "$group" in s);
+    expect(JSON.stringify(dailyStage)).toContain("createdAt");
+    const activeDaysStage = facet.activeDays.find((s: Record<string, unknown>) => "$group" in s);
+    expect(JSON.stringify(activeDaysStage)).toContain("createdAt");
   });
 });
 
@@ -139,6 +152,9 @@ describe("getChunkStats", () => {
 
     expect(result).toEqual({ count: 500, indexedNotes: 12 });
     expect(chunkAggregateMock).toHaveBeenCalledTimes(1);
+
+    const pipeline = chunkAggregateMock.mock.calls[0][0];
+    expect(JSON.stringify(pipeline)).toContain("noteId");
   });
 
   it("defaults indexedNotes to 0 when the user has no chunks", async () => {
