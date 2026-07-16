@@ -85,7 +85,6 @@ function RotatingBlob({
     const t = state.clock.elapsedTime;
     tentacleRefs.current.forEach((tentacle, i) => {
       if (!tentacle) return;
-      tentacle.rotation.z += 0;
       tentacle.rotation.x = Math.sin(t * 1.6 + i) * 0.18;
       tentacle.rotation.z = Math.cos(t * 1.3 + i * 0.7) * 0.12;
     });
@@ -132,7 +131,7 @@ function IntroCameraDescent() {
   const startTime = useRef<number | null>(null);
   const START_POSITION: [number, number, number] = [0, 8, 13];
   const REST_POSITION: [number, number, number] = [0, 0, 7];
-  const DURATION_MS = 3200;
+  const DURATION_MS = 4800;
 
   useFrame((state) => {
     if (startTime.current === null) {
@@ -163,7 +162,7 @@ function ReducedMotionFallback() {
       loop
       muted
       playsInline
-      className="absolute inset-0 -z-10 h-full w-full object-cover opacity-60"
+      className="fixed inset-0 -z-10 h-full w-full object-cover opacity-60"
     >
       <source src="/hero-blob-fallback.mp4" type="video/mp4" />
     </video>

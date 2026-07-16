@@ -2,6 +2,7 @@
 
 import { motion, useScroll, useSpring, useTransform } from "framer-motion";
 import { useRef } from "react";
+import { BorderBeam } from "@/components/magicui/border-beam";
 
 const FEATURES = [
   { title: "AI-grounded chat", body: "Ask questions over your own notes and get cited, sourced answers." },
@@ -61,6 +62,7 @@ function FeatureOrbitCard({
       style={{ x, y, scale, opacity, zIndex }}
       className="absolute left-1/2 top-1/2 w-64 -translate-x-1/2 -translate-y-1/2 rounded-[2.5rem] border bg-card p-7 text-left shadow-lg [background-image:radial-gradient(circle_at_30%_25%,color-mix(in_oklch,var(--card),white_8%),var(--card)_65%)]"
     >
+      <BorderBeam />
       <h2 className="font-semibold">{feature.title}</h2>
       <p className="mt-2 text-sm text-muted-foreground">{feature.body}</p>
     </motion.div>
