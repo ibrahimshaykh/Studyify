@@ -59,17 +59,6 @@ This section describes what's actually in the codebase right now — not a histo
 
 **Dashboard experience** (Tasks 3–4 below, completed at upgraded scope): ambient corner `Spotlight` aurora + sticky glass header in the shell; a client `Sidebar` with gradient wordmark, `aria-current` active states, and a spring-loaded framer-motion `layoutId` pill that slides between nav items; `PageEnter` giving every page a fast fade/lift/blur entrance per navigation; a dashboard home of quick-access section cards with hover lift + accent hairline + glow; and `NumberTicker`-animated stats on Analytics via the upgraded `StatTile`. The home cards and stat tiles also carry `BorderBeam` (its colors are the `--color-accent-from`/`-to` theme tokens — never hardcoded RGB). Full detail in the Task 3/4 sections below.
 
-**Working-tree note:** the jellyfish/orbit-carousel/Bloom/perf-fix work described above is implemented but not yet committed (`git status` currently shows `scroll-hero-scene.tsx`, `feature-grid.tsx`, `feature-grid.test.tsx`, and the `@react-three/postprocessing` dependency in `package.json`/`package-lock.json` as modified/uncommitted). Commit it as its own checkpoint — it's unrelated to Task 1 below and shouldn't be bundled into that diff:
-
-```bash
-git add src/components/marketing/scroll-hero-scene.tsx src/components/marketing/feature-grid.tsx src/components/marketing/feature-grid.test.tsx package.json package-lock.json
-git commit -m "$(cat <<'EOF'
-feat: upgrade hero jellyfish to glass material with bloom, orbiting 4-card carousel, and pointer-state perf fix
-
-EOF
-)"
-```
-
 ---
 
 ### Task 1: Cursor-reactive jellyfish swarm (replaces the robot mascot)
@@ -744,17 +733,14 @@ git commit -m "feat: add SEO/OG metadata and social preview image"
 
 ---
 
-### Task 6: Inner-page premium pass — NEXT UP (not started)
+### Task 6: Inner-page premium pass — COMPLETED (2026-07-17)
 
-The shell, sidebar, page transitions, dashboard home, auth screens, and analytics stat tiles all carry the premium treatment now — but the inner content of the four working pages is still the plain first-pass version. Bring each up to the same design language (theme tokens only, fast/functional motion per the amended Global Constraints):
+All five inner pages now carry the same design language (theme tokens only, fast/functional motion, styling-only — no data-flow changes). What shipped:
 
-- **Notes** (`src/app/(dashboard)/notes/`): the "Upload a note" block becomes a proper drag-and-drop-styled accent card (dashed accent border, icon, hover glow); the notes list gets card styling with hover lift + staggered entrance; a styled empty state (icon + copy) instead of bare text.
-- **Chat** (`src/app/(dashboard)/chat/`): conversation list items as hoverable cards with active state; message bubbles with theme-token glass styling (user vs. assistant differentiated via accent tint); the composer as a rounded glass bar with an accent-gradient send button.
-- **Summaries** (`src/app/(dashboard)/summaries/`): the generate section as an accent card with a gradient action button; summary list items with hover lift; styled empty state.
-- **Quizzes** (`src/app/(dashboard)/quizzes/`): same treatment as Summaries for generate/list/empty states; quiz-taking view gets clear option hover/selected states using accent tokens.
-- **Analytics** (`src/app/(dashboard)/analytics/`): the activity chart card and "Study coach" card get the StatTile treatment (hover lift, accent hairline, BorderBeam); chart series colors moved to theme-aware tokens if they aren't already.
-
-Constraints: reuse `Card`/`BorderBeam`/`NumberTicker`/`AnimatedGradientText`/accent tokens — no new colors, no new dependencies; every content list keeps its existing data flow untouched (styling-only pass); `prefers-reduced-motion` honored anywhere motion is added; existing tests must keep passing, with new content-presence tests only where new interactive/logic components appear.
+- **Notes**: the upload block is a full-width drag-and-drop `<label>` zone (dashed border that turns accent on hover/drag, `UploadCloud` icon, radial accent glow, drop + click both upload); list rows are `Card`s with an icon chip, hover lift + accent hairline, and a staggered framer-motion entrance (skipped under `prefers-reduced-motion`); empty state is an icon + copy glow card.
+- **Chat**: conversation items are hover cards (border/bg on hover, delete button revealed on hover/focus) with an accent-gradient left tick + `aria-current` on the active one; user bubbles keep the accent gradient (now with a soft accent-glow shadow, `rounded-br-md` corner tuck), assistant bubbles are glass (`bg-card/70` + border + blur); the composer is a rounded glass bar (`focus-within` accent border) with an accent-gradient send button + `SendHorizontal` icon.
+- **Summaries / Quizzes**: the generate section is a glow `Card` with `BorderBeam`, an icon-labeled header, and gradient pill buttons per ready note (inline "all caught up" copy when none remain); list cards get hover lift + hairline; empty states are icon + copy glow cards. The quiz taker's options get accent hover/selected states (`border-accent-from` + `bg-accent`), and the score card shows the percentage as `AnimatedGradientText` with a `BorderBeam`.
+- **Analytics**: the activity chart and "Study coach" cards get the StatTile treatment (hover lift, accent hairline, `BorderBeam`); chart series colors moved from hardcoded green/yellow hex to the `--chart-1..4` theme tokens, now defined per theme in `globals.css` as the two brand accents plus teal (`#0d9488`/`#2dd4bf`) and indigo (`#6366f1`/`#818cf8`) — the old orange↔yellow pair failed colorblind-separation and contrast validation, the new set passes in both modes; recharts tooltip/axes/grid restyled with popover/border/muted tokens and stacked segments separated by a background-colored hairline stroke.
 
 ---
 
