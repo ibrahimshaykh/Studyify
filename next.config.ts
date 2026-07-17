@@ -1,7 +1,12 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // These packages load worker/data files from their own node_modules paths
+  // at runtime (pdfjs' pdf.worker.mjs, tesseract's language workers).
+  // Bundling them breaks those lookups -- PDF extraction died with "Setting
+  // up fake worker failed: Cannot find module '...pdf.worker.mjs'" -- so
+  // they run as plain Node dependencies instead.
+  serverExternalPackages: ["pdf-parse", "pdfjs-dist", "pdf-to-img", "tesseract.js"],
 
   async headers() {
     return [
