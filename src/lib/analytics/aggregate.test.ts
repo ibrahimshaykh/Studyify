@@ -165,3 +165,27 @@ describe("getChunkStats", () => {
     expect(result.indexedNotes).toBe(0);
   });
 });
+
+describe("getQuizPerformance", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("computes average and best score percentage across all attempts", async () => {
+    quizAggregateMock.mockResolvedValue([
+      { _id: null, attemptsCount: 3, averageScorePct: 66.66666, bestScorePct: 90 },
+    ]);
+    const { getQuizPerformance } = await import("./aggregate");
+    const result = await getQuizPerformance("user_123");
+    expect(result).toEqual({ attemptsCount: 3, averageScorePct: 67, bestScorePct: 90 });
+
+    const pipeline = quizAggregateMock.mock.calls[0][0];
+    expect(pipeline[0]).toEqual({ $match: { userId: "user_123" } });
+    expect(JSON.stringify(pipeline)).toContain("attempts");
+  });
+
+  it("defaults to zeros when the user has no quiz attempts", async () => {
+    quizAggregateMock.mockResolvedValue([]);
+    const { getQuizPerformance } = await import("./aggregate");
+    const result = await getQuizPerformance("user_123");
+    expect(result).toEqual({ attemptsCount: 0, averageScorePct: 0, bestScorePct: 0 });
+  });
+});

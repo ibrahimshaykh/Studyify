@@ -118,6 +118,38 @@ export async function getQuizStats(userId: string) {
   };
 }
 
+export async function getQuizPerformance(userId: string) {
+  const [result] = await Quiz.aggregate([
+    { $match: { userId } },
+    { $unwind: "$attempts" },
+    {
+      $project: {
+        pct: {
+          $cond: [
+            { $gt: ["$attempts.total", 0] },
+            { $multiply: [{ $divide: ["$attempts.score", "$attempts.total"] }, 100] },
+            0,
+          ],
+        },
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        attemptsCount: { $sum: 1 },
+        averageScorePct: { $avg: "$pct" },
+        bestScorePct: { $max: "$pct" },
+      },
+    },
+  ]);
+
+  return {
+    attemptsCount: result?.attemptsCount ?? 0,
+    averageScorePct: result ? Math.round(result.averageScorePct) : 0,
+    bestScorePct: result ? Math.round(result.bestScorePct) : 0,
+  };
+}
+
 export async function getChunkStats(userId: string) {
   const [count, indexedResult] = await Promise.all([
     Chunk.countDocuments({ userId }),
