@@ -1,4 +1,4 @@
-import { UserButton } from "@clerk/nextjs";
+import { AccountMenu } from "@/components/layout/account-menu";
 import { Spotlight } from "@/components/aceternity/spotlight";
 import { AbyssBackdrop } from "@/components/layout/abyss-backdrop";
 import { PageEnter } from "@/components/layout/page-enter";
@@ -37,19 +37,7 @@ export default function DashboardLayout({
       <div className="flex flex-1 flex-col">
         <header className="sticky top-0 z-10 flex items-center justify-end gap-3 border-b border-border/60 bg-background/80 p-4 backdrop-blur-sm">
           <ThemeToggle />
-          {/* Phone sign-in isn't part of this app, so the profile's phone
-              section is hidden. To remove it fully (not just visually),
-              disable "Phone number" under Clerk Dashboard -> User &
-              Authentication -> Contact information. */}
-          <UserButton
-            userProfileProps={{
-              appearance: {
-                elements: {
-                  profileSection__phoneNumbers: "hidden",
-                },
-              },
-            }}
-          />
+          <AccountMenu />
         </header>
         <main className="flex-1 p-6">
           <div className="mx-auto w-full max-w-6xl">
