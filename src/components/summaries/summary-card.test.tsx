@@ -66,4 +66,41 @@ describe("SummaryCard", () => {
     const button = screen.getByRole("button", { name: /regenerating/i });
     expect(button).toBeDisabled();
   });
+
+  it("shows a Show more toggle for long content and expands/collapses the full text", () => {
+    const longContent = "Sentence number here. ".repeat(20); // > 200 chars
+    render(
+      <SummaryCard
+        summary={{ ...summary, content: longContent }}
+        onDownloadPdf={vi.fn()}
+        onDownloadCsv={vi.fn()}
+        onDelete={vi.fn()}
+        onRegenerate={vi.fn()}
+      />
+    );
+
+    const toggle = screen.getByRole("button", { name: /show more/i });
+    const paragraph = screen.getByText((content) => content.includes(longContent.trim()));
+    expect(paragraph.className).toContain("line-clamp-3");
+
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: /show less/i })).toBeInTheDocument();
+    expect(paragraph.className).not.toContain("line-clamp-3");
+
+    fireEvent.click(screen.getByRole("button", { name: /show less/i }));
+    expect(screen.getByRole("button", { name: /show more/i })).toBeInTheDocument();
+  });
+
+  it("does not render a Show more toggle for short content", () => {
+    render(
+      <SummaryCard
+        summary={summary}
+        onDownloadPdf={vi.fn()}
+        onDownloadCsv={vi.fn()}
+        onDelete={vi.fn()}
+        onRegenerate={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole("button", { name: /show more/i })).not.toBeInTheDocument();
+  });
 });

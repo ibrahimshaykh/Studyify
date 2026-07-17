@@ -1,5 +1,9 @@
+"use client";
+
+import { useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 type Summary = {
   _id: string;
@@ -9,6 +13,10 @@ type Summary = {
   updatedAt: string;
   truncated?: boolean;
 };
+
+// Roughly the point past which 3 clamped lines start hiding real content —
+// used to decide whether the expand toggle is worth showing at all.
+const CLAMP_THRESHOLD_CHARS = 200;
 
 export function SummaryCard({
   summary,
@@ -25,6 +33,9 @@ export function SummaryCard({
   onRegenerate: (noteId: string) => void;
   isRegenerating?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const isLong = summary.content.length > CLAMP_THRESHOLD_CHARS;
+
   return (
     <Card className="group relative flex flex-col gap-2 overflow-hidden p-4 transition-transform duration-200 hover:-translate-y-0.5">
       <span
@@ -42,7 +53,23 @@ export function SummaryCard({
           Note: source was long; this summary covers the first part.
         </p>
       )}
-      <p className="line-clamp-3 text-sm text-muted-foreground whitespace-pre-wrap">{summary.content}</p>
+      <p
+        className={cn(
+          "text-sm text-muted-foreground whitespace-pre-wrap",
+          !expanded && "line-clamp-3"
+        )}
+      >
+        {summary.content}
+      </p>
+      {isLong && (
+        <button
+          type="button"
+          onClick={() => setExpanded((current) => !current)}
+          className="self-start text-xs font-medium text-accent-from hover:underline"
+        >
+          {expanded ? "Show less" : "Show more"}
+        </button>
+      )}
       <div className="flex gap-2">
         <Button size="sm" onClick={() => onDownloadPdf(summary)}>
           Download PDF
