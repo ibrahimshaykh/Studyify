@@ -35,7 +35,7 @@ export default function DashboardLayout({
       <AbyssBackdrop />
       <Sidebar />
       <div className="flex flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex items-center justify-end gap-3 border-b border-border/60 bg-background/80 p-4 backdrop-blur-sm">
+        <header className="sticky top-0 z-10 flex items-center justify-end gap-3 border-b border-border/60 bg-background p-4">
           <ThemeToggle />
           <AccountMenu />
         </header>
