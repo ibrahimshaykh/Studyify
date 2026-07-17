@@ -13,6 +13,15 @@ const DEFAULT_MCQ = 50;
 const DEFAULT_SAQ = 20;
 const MAX_MCQ_GEN = 100;
 const MAX_SAQ_GEN = 60;
+// Short notes shouldn't get the full default question count -- a 3-paragraph
+// note asked for 50 MCQs ends up repeating the same handful of facts in
+// different phrasing. One question per this many source characters (with a
+// small floor so tiny notes still get a usable quiz) keeps volume in line
+// with how much material is actually there.
+const MIN_MCQ = 3;
+const MIN_SAQ = 2;
+const CHARS_PER_MCQ = 150;
+const CHARS_PER_SAQ = 300;
 
 function toInt(v: unknown, dflt: number): number {
   const n = parseInt(String(v), 10);
@@ -76,8 +85,11 @@ export async function POST(request: Request, { params }: RouteContext) {
   const truncated = text.length > MAX_CHARS;
   const source = truncated ? text.slice(0, MAX_CHARS) : text;
 
-  const nMcq = wantMcq ? clamp(toInt(mcqCount, DEFAULT_MCQ), 1, MAX_MCQ_GEN) : 0;
-  const nSaq = wantSaq ? clamp(toInt(saqCount, DEFAULT_SAQ), 1, MAX_SAQ_GEN) : 0;
+  const lengthCapMcq = Math.max(MIN_MCQ, Math.floor(source.length / CHARS_PER_MCQ));
+  const lengthCapSaq = Math.max(MIN_SAQ, Math.floor(source.length / CHARS_PER_SAQ));
+
+  const nMcq = wantMcq ? Math.min(clamp(toInt(mcqCount, DEFAULT_MCQ), 1, MAX_MCQ_GEN), lengthCapMcq) : 0;
+  const nSaq = wantSaq ? Math.min(clamp(toInt(saqCount, DEFAULT_SAQ), 1, MAX_SAQ_GEN), lengthCapSaq) : 0;
 
   let mcqs: Awaited<ReturnType<typeof generateQuestions>> = [];
   let saqs: Awaited<ReturnType<typeof generateQuestions>> = [];

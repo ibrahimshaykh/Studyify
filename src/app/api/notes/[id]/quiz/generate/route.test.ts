@@ -75,12 +75,15 @@ describe("POST /api/notes/[id]/quiz/generate", () => {
   });
 
   it("generates and upserts a quiz on success, with a shortfall notice if under target", async () => {
+    // Long enough that the length-based question cap (1 MCQ per ~150 chars)
+    // doesn't itself reduce the requested count below 5, so this test is
+    // isolated to the shortfall-notice behavior it's meant to check.
     findByIdMock.mockResolvedValue({
       _id: "507f1f77bcf86cd799439011",
       userId: "user_123",
       title: "Lecture 1",
       status: "ready",
-      extractedText: "Real content.",
+      extractedText: "Real content. ".repeat(60),
     });
     vi.mocked(generateQuestions).mockResolvedValue([
       { question: "Q1?", options: ["A", "B"], correctIndex: 0, explanation: "" },
