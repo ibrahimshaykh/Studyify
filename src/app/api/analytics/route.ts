@@ -7,6 +7,7 @@ import {
   getSummaryStats,
   getQuizStats,
   getChunkStats,
+  getQuizPerformance,
 } from "@/lib/analytics/aggregate";
 import { lastNDays, computeStreak } from "@/lib/analytics/streak";
 
@@ -20,12 +21,13 @@ export async function GET() {
 
   await connectDB();
 
-  const [notes, conversations, summaries, quizzes, chunks] = await Promise.all([
+  const [notes, conversations, summaries, quizzes, chunks, quizPerformance] = await Promise.all([
     getNoteStats(userId),
     getConversationStats(userId),
     getSummaryStats(userId),
     getQuizStats(userId),
     getChunkStats(userId),
+    getQuizPerformance(userId),
   ]);
 
   const keys = lastNDays(DAYS);
@@ -80,5 +82,6 @@ export async function GET() {
     ],
     knowledge: { chunks: chunks.count, indexedNotes: chunks.indexedNotes },
     streak,
+    quizPerformance,
   });
 }

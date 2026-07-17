@@ -21,6 +21,7 @@ type Analytics = {
   };
   activity: { date: string; notes: number; conversations: number; summaries: number; quizzes: number }[];
   streak: { current: number; longest: number; activeDays: number };
+  quizPerformance: { attemptsCount: number; averageScorePct: number; bestScorePct: number };
 };
 
 export default function AnalyticsPage() {
@@ -79,6 +80,33 @@ export default function AnalyticsPage() {
         <h2 className="mb-2 text-sm font-medium text-muted-foreground">Last 14 days</h2>
         <ActivityChart data={data.activity} />
         {/* Beam colors come from --color-accent-from/-to (theme tokens). */}
+        <BorderBeam />
+      </GlowCard>
+
+      <GlowCard className="group p-4">
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-0 top-0 h-0.5 bg-accent-gradient opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+        />
+        <h2 className="mb-2 text-sm font-medium text-muted-foreground">Quiz performance</h2>
+        {data.quizPerformance.attemptsCount === 0 ? (
+          <p className="text-sm text-muted-foreground">Take a quiz to see your performance here.</p>
+        ) : (
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <p className="text-xs text-muted-foreground">Average score</p>
+              <p className="text-xl font-semibold">{data.quizPerformance.averageScorePct}%</p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">Best score</p>
+              <p className="text-xl font-semibold">{data.quizPerformance.bestScorePct}%</p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">Attempts</p>
+              <p className="text-xl font-semibold">{data.quizPerformance.attemptsCount}</p>
+            </div>
+          </div>
+        )}
         <BorderBeam />
       </GlowCard>
 

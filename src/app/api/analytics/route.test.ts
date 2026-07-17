@@ -9,6 +9,7 @@ vi.mock("@/lib/analytics/aggregate", () => ({
   getSummaryStats: vi.fn(),
   getQuizStats: vi.fn(),
   getChunkStats: vi.fn(),
+  getQuizPerformance: vi.fn(),
 }));
 
 import { auth } from "@clerk/nextjs/server";
@@ -18,6 +19,7 @@ import {
   getSummaryStats,
   getQuizStats,
   getChunkStats,
+  getQuizPerformance,
 } from "@/lib/analytics/aggregate";
 import { GET } from "./route";
 
@@ -51,6 +53,7 @@ describe("GET /api/analytics", () => {
       activeDays: ["2026-03-07"],
     });
     vi.mocked(getChunkStats).mockResolvedValue({ count: 200, indexedNotes: 4 });
+    vi.mocked(getQuizPerformance).mockResolvedValue({ attemptsCount: 4, averageScorePct: 72, bestScorePct: 95 });
   });
 
   afterEach(() => {
@@ -103,5 +106,12 @@ describe("GET /api/analytics", () => {
     expect(getSummaryStats).toHaveBeenCalledWith("user_123");
     expect(getQuizStats).toHaveBeenCalledWith("user_123");
     expect(getChunkStats).toHaveBeenCalledWith("user_123");
+  });
+
+  it("includes quizPerformance from getQuizPerformance", async () => {
+    const res = await GET();
+    const body = await res.json();
+    expect(body.quizPerformance).toEqual({ attemptsCount: 4, averageScorePct: 72, bestScorePct: 95 });
+    expect(getQuizPerformance).toHaveBeenCalledWith("user_123");
   });
 });
