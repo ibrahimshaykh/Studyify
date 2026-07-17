@@ -1,7 +1,16 @@
 "use client";
 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Cylinder, Environment, Float, Html, MeshTransmissionMaterial, Preload, Sphere } from "@react-three/drei";
+import {
+  Cylinder,
+  Environment,
+  Float,
+  Html,
+  Lightformer,
+  MeshTransmissionMaterial,
+  Preload,
+  Sphere,
+} from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import type { MotionValue } from "framer-motion";
 import { motion, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
@@ -526,7 +535,17 @@ export function ScrollHeroScene() {
           <Jellyfish scrollYProgress={smoothScrollProgress} pointer={pointer} />
           <JellyfishSwarm accentFrom={from} accentTo={to} />
           <FeatureOrbitCards scrollYProgress={smoothScrollProgress} />
-          <Environment preset="city" />
+          {/* Environment generated LOCALLY from light panels instead of
+              preset="city": the preset downloads an HDRI from a CDN at load
+              time, and a slow or cold fetch left the whole scene stuck on
+              the wireframe placeholder after a refresh. Lightformers cost
+              one tiny offscreen render at startup, need zero network, and
+              tint the glass reflections in the theme's own accents. */}
+          <Environment resolution={256}>
+            <Lightformer intensity={2} position={[5, 6, 4]} scale={[6, 4, 1]} color={to} />
+            <Lightformer intensity={1.2} position={[-6, -2, 3]} scale={[5, 3, 1]} color={from} />
+            <Lightformer intensity={0.6} position={[0, 4, -6]} scale={[8, 5, 1]} color="#ffffff" />
+          </Environment>
           {/* Compile every shader and upload every texture DURING the
               suspense phase instead of on the first visible frame -- the
               synchronous first-frame compile was the visible "stops for a

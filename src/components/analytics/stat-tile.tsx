@@ -1,4 +1,5 @@
 import { Card } from "@/components/ui/card";
+import { BorderBeam } from "@/components/magicui/border-beam";
 import { NumberTicker } from "@/components/magicui/number-ticker";
 
 function formatBytes(bytes: number): string {
@@ -35,6 +36,8 @@ export function StatTile({
         {/* Byte values are formatted strings, so only plain counts tick. */}
         {unit === "bytes" ? formatBytes(value) : <NumberTicker value={value} />}
       </p>
+      {/* Beam colors come from --color-accent-from/-to (theme tokens). */}
+      <BorderBeam />
     </Card>
   );
 }

@@ -7,6 +7,7 @@ import {
   BarChart3,
 } from "lucide-react";
 import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
+import { BorderBeam } from "@/components/magicui/border-beam";
 import { Card } from "@/components/ui/card";
 
 const SECTIONS = [
@@ -66,6 +67,9 @@ export default function DashboardPage() {
               <Icon className="relative h-6 w-6 text-muted-foreground transition-all duration-200 group-hover:scale-110 group-hover:text-foreground" />
               <h2 className="relative mt-3 font-semibold">{label}</h2>
               <p className="relative mt-1 text-sm text-muted-foreground">{blurb}</p>
+              {/* Beam colors come from --color-accent-from/-to, which flip
+                  with the theme -- never hardcoded RGB. */}
+              <BorderBeam />
             </Card>
           </Link>
         ))}
