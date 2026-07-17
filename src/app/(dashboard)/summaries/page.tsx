@@ -82,7 +82,11 @@ export default function SummariesPage() {
         <div className="relative flex flex-wrap gap-2">
           {readyNotes.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              Every ready note already has a summary — upload another note to keep going.
+              {notes.length === 0
+                ? "Upload a note first, then come back here to generate a summary from it."
+                : notes.every((n) => n.status !== "ready")
+                  ? "Your notes are still processing — summaries will be available once they're ready."
+                  : "Every ready note already has a summary — upload another note to keep going."}
             </p>
           ) : (
             readyNotes.map((note) => (

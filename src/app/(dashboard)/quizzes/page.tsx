@@ -82,7 +82,14 @@ export default function QuizzesPage() {
   }
 
   if (activeQuiz) {
-    return <QuizTaker mcqs={activeQuiz.mcqs} saqs={activeQuiz.saqs} onExit={() => setActiveQuiz(null)} />;
+    return (
+      <QuizTaker
+        quizId={activeQuiz._id}
+        mcqs={activeQuiz.mcqs}
+        saqs={activeQuiz.saqs}
+        onExit={() => setActiveQuiz(null)}
+      />
+    );
   }
 
   const quizzedNoteIds = new Set(quizzes.map((q) => q.noteId));
@@ -105,7 +112,11 @@ export default function QuizzesPage() {
         <div className="relative flex flex-wrap gap-2">
           {readyNotes.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              Every ready note already has a quiz — upload another note to keep going.
+              {notes.length === 0
+                ? "Upload a note first, then come back here to generate a quiz from it."
+                : notes.every((n) => n.status !== "ready")
+                  ? "Your notes are still processing — quizzes will be available once they're ready."
+                  : "Every ready note already has a quiz — upload another note to keep going."}
             </p>
           ) : (
             readyNotes.map((note) => (
