@@ -11,10 +11,10 @@ A full functional/perf/security audit of the `nextjs-rewrite` branch (2026-07-17
 **Approach:** Don't duplicate Analytics' lifetime totals (that would be redundant). Instead, make the dashboard answer "what should I do right now":
 
 - **Continue card** — the single most recently touched item across notes/chats/summaries/quizzes (by `updatedAt`/`createdAt`), shown prominently with a direct link to resume it (e.g., "Continue chatting about *Week_12.pdf*" → `/chat`). If the user has no data at all, this card is omitted and the empty state (existing hero + nav cards) is unchanged.
-- **Today strip** — a slim row showing current streak (flame + number) and today's study-goal progress (minutes logged today / the daily goal from Settings), reusing the same underlying data Analytics already computes.
+- **Streak strip** — a slim row showing current streak (flame + number) and longest streak, reusing `computeStreak` from `@/lib/analytics/streak`. (Note: there is no Settings page or daily-study-goal feature anywhere in this codebase — that was only ever part of the old deployed version, not this branch — so the "today's goal progress" idea from the original proposal is dropped. Streak alone is real, existing data.)
 - **Nav grid** — the existing five `GlowCard` shortcuts stay, unchanged, below the above.
 
-**Data:** A new `GET /api/dashboard/summary` route (auth + own-user only) returns `{ mostRecent: { kind, id, noteTitle, href } | null, streak: number, todayMinutes: number, goalMinutes: number }`. It queries the four collections for each user's single most recent document (small, indexed, cheap) rather than reusing the heavier Analytics aggregation.
+**Data:** A new `GET /api/dashboard/summary` route (auth + own-user only) returns `{ mostRecent: { kind: "note" | "chat" | "summary" | "quiz", title: string, href: string } | null, streak: { current: number; longest: number } }`. `mostRecent` queries each of the four collections for the user's single latest document by `updatedAt` (Note/Summary/Quiz) or `updatedAt` (Conversation, which already bumps on new messages) and picks the overall latest — four cheap indexed `findOne().sort({ updatedAt: -1 })` calls, not a heavy aggregation. `streak` reuses the same `activeDays` computation Analytics already does (note/conversation/summary/quiz active days -> `computeStreak`).
 
 ## 2. Chat: model picker
 
