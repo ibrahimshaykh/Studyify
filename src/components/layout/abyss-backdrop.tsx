@@ -171,10 +171,14 @@ function PlanktonField() {
     let frame = 0;
     let paused = false;
     let last = performance.now();
+    // Marine snow doesn't need 60fps: drawing every other frame halves the
+    // backdrop's steady-state cost and is imperceptible at these speeds.
+    const MIN_FRAME_MS = 32;
 
     function tick(now: number) {
       frame = requestAnimationFrame(tick);
       if (!ctx) return;
+      if (now - last < MIN_FRAME_MS) return;
       const dt = Math.min((now - last) / 1000, 0.1);
       last = now;
       const t = now / 1000;
@@ -260,7 +264,7 @@ const PULSE_DURATION_S = 7;
 function JellyfishSilhouette() {
   return (
     <motion.div
-      className="absolute left-[-10%] top-[55%] h-[60vmin] w-[60vmin]"
+      className="absolute left-[-10%] top-[55%] h-[52vmin] w-[52vmin] will-change-transform"
       animate={{
         x: ["0vw", "55vw", "110vw"],
         y: ["0vh", "-38vh", "-10vh"],
@@ -270,7 +274,7 @@ function JellyfishSilhouette() {
     >
       <motion.svg
         viewBox="0 0 100 130"
-        className="h-full w-full opacity-[0.05] blur-3xl dark:opacity-[0.07]"
+        className="h-full w-full opacity-[0.05] blur-2xl will-change-transform dark:opacity-[0.07]"
         style={{ transformOrigin: "50% 30%" }}
         animate={{ scaleX: [1, 1.09, 0.95, 1], scaleY: [1, 0.88, 1.06, 1] }}
         transition={{ duration: PULSE_DURATION_S, repeat: Infinity, ease: "easeInOut" }}

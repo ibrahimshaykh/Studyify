@@ -10,8 +10,12 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
+  // No backdrop-filter on the shell: a full-viewport backdrop-blur gets
+  // recomputed whenever anything beneath it changes, and with a live canvas
+  // backdrop that meant constant full-screen blur passes. The translucent
+  // tint alone keeps the light-mode glassy look.
   return (
-    <div className="relative flex min-h-screen bg-background/70 backdrop-blur-xl dark:bg-background">
+    <div className="relative flex min-h-screen bg-background/70 dark:bg-background">
       {/* Ambient aurora: two low-opacity accent glows anchoring opposite
           corners, sharing the landing page's color DNA with zero motion
           cost -- pure CSS, fixed, behind everything. */}
@@ -24,9 +28,21 @@ export default function DashboardLayout({
       <AbyssBackdrop />
       <Sidebar />
       <div className="flex flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex items-center justify-end gap-3 border-b border-border/60 bg-background/60 p-4 backdrop-blur-md">
+        <header className="sticky top-0 z-10 flex items-center justify-end gap-3 border-b border-border/60 bg-background/80 p-4 backdrop-blur-sm">
           <ThemeToggle />
-          <UserButton />
+          {/* Phone sign-in isn't part of this app, so the profile's phone
+              section is hidden. To remove it fully (not just visually),
+              disable "Phone number" under Clerk Dashboard -> User &
+              Authentication -> Contact information. */}
+          <UserButton
+            userProfileProps={{
+              appearance: {
+                elements: {
+                  profileSection__phoneNumbers: "hidden",
+                },
+              },
+            }}
+          />
         </header>
         <main className="flex-1 p-6">
           <div className="mx-auto w-full max-w-6xl">

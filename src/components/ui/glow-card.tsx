@@ -125,10 +125,12 @@ export function GlowCard({
                     height: 12,
                     x: "-50%",
                     y: "-50%",
+                    // A thin expanding ring, not a filled disc -- content
+                    // under the ripple must stay readable while it passes.
                     background:
-                      "radial-gradient(circle, transparent 30%, var(--color-accent-glow) 50%, transparent 72%)",
+                      "radial-gradient(circle, transparent 62%, var(--color-accent-glow) 74%, transparent 86%)",
                   }}
-                  initial={{ scale: 0, opacity: 0.9 }}
+                  initial={{ scale: 0, opacity: 0.5 }}
                   animate={{ scale: 22, opacity: 0 }}
                   transition={{ duration: RIPPLE_DURATION_S, ease: [0.2, 0.6, 0.3, 1] }}
                   onAnimationComplete={() =>
@@ -141,12 +143,20 @@ export function GlowCard({
         )}
       </Card>
       {/* Cursor-tracking bioluminescent border: a radial glow that only
-          exists as a 1px ring (mask-composite), gliding along the card edge
-          under the pointer. */}
+          exists as a 1.5px ring, gliding along the card edge under the
+          pointer. The ring shape uses the exact inline webkit mask-composite
+          pattern proven by BorderBeam -- Tailwind's bare `mask`/
+          `mask-composite` arbitrary classes silently fail to compose in
+          Chrome, which painted the full gradient across the card face and
+          made text unreadable. Never reintroduce the class-based mask here. */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 rounded-xl p-px opacity-0 transition-opacity duration-300 group-hover/glow:opacity-100 [mask-composite:exclude] [mask:linear-gradient(#000_0_0)_content-box,linear-gradient(#000_0_0)]"
+        className="pointer-events-none absolute inset-0 rounded-xl opacity-0 transition-opacity duration-300 group-hover/glow:opacity-100"
         style={{
+          padding: "1.5px",
+          WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+          WebkitMaskComposite: "xor",
+          maskComposite: "exclude",
           background: `radial-gradient(${GLOW_RADIUS_PX}px circle at var(--glow-x, 50%) var(--glow-y, 50%), var(--color-accent-from), var(--color-accent-to) 45%, transparent 75%)`,
         }}
       />

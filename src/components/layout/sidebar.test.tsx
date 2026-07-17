@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { magneticOffset, Sidebar } from "./sidebar";
 
 vi.mock("next/navigation", () => ({
@@ -25,6 +26,32 @@ describe("Sidebar", () => {
   it("renders the Studify wordmark linking to the dashboard", () => {
     render(<Sidebar />);
     expect(screen.getByRole("link", { name: "Studify" })).toHaveAttribute("href", "/dashboard");
+  });
+
+  it("collapses to an icon rail via the toggle and expands back", async () => {
+    const user = userEvent.setup();
+    render(<Sidebar />);
+
+    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    // Label text is gone, but every link keeps its accessible name.
+    expect(screen.queryByText("Notes")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Notes" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toHaveAttribute(
+      "aria-expanded",
+      "false"
+    );
+
+    await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    expect(screen.getByText("Notes")).toBeInTheDocument();
+  });
+
+  it("remembers the collapsed state in localStorage", async () => {
+    const user = userEvent.setup();
+    localStorage.removeItem("studify:sidebar-collapsed");
+    render(<Sidebar />);
+    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    expect(localStorage.getItem("studify:sidebar-collapsed")).toBe("true");
+    localStorage.removeItem("studify:sidebar-collapsed");
   });
 });
 

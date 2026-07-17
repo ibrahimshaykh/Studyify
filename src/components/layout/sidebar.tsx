@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion, useReducedMotion, useSpring } from "framer-motion";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   LayoutDashboard,
   FileText,
@@ -11,6 +11,8 @@ import {
   Sparkles,
   BrainCircuit,
   BarChart3,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
 import { cn } from "@/lib/utils";
@@ -97,16 +99,53 @@ const links = [
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
 ];
 
+const EXPANDED_WIDTH = 256;
+const COLLAPSED_WIDTH = 84;
+const COLLAPSE_STORAGE_KEY = "studify:sidebar-collapsed";
+const WIDTH_SPRING = { type: "spring", stiffness: 300, damping: 30 } as const;
+
 export function Sidebar() {
   const pathname = usePathname();
   const prefersReducedMotion = useReducedMotion();
+  const [collapsed, setCollapsed] = useState(false);
+
+  // localStorage is read after mount (not in the initializer) so the
+  // server-rendered expanded sidebar never mismatches on hydration.
+  useEffect(() => {
+    setCollapsed(localStorage.getItem(COLLAPSE_STORAGE_KEY) === "true");
+  }, []);
+
+  function toggleCollapsed() {
+    setCollapsed((current) => {
+      localStorage.setItem(COLLAPSE_STORAGE_KEY, String(!current));
+      return !current;
+    });
+  }
 
   return (
-    <nav className="flex h-full w-60 flex-col border-r border-sidebar-border bg-sidebar/70 p-4">
-      <Link href="/dashboard" className="mb-6 px-3 text-xl font-semibold">
-        <AnimatedGradientText>Studify</AnimatedGradientText>
-      </Link>
-      <div className="flex flex-col gap-1">
+    <motion.nav
+      className="flex h-full shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar/70 p-4"
+      initial={false}
+      animate={{ width: collapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH }}
+      transition={prefersReducedMotion ? { duration: 0 } : WIDTH_SPRING}
+    >
+      <div className={cn("mb-6 flex items-center gap-2", collapsed ? "justify-center" : "justify-between px-2")}>
+        {!collapsed && (
+          <Link href="/dashboard" aria-label="Studify" className="text-xl font-semibold">
+            <AnimatedGradientText>Studify</AnimatedGradientText>
+          </Link>
+        )}
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-border/60 bg-card/50 text-muted-foreground transition-colors hover:border-accent-from/50 hover:text-foreground"
+        >
+          {collapsed ? <PanelLeftOpen className="h-4.5 w-4.5" /> : <PanelLeftClose className="h-4.5 w-4.5" />}
+        </button>
+      </div>
+      <div className="flex flex-col gap-1.5">
         {links.map(({ href, label, icon: Icon }) => {
           const isActive = pathname === href;
           return (
@@ -114,8 +153,11 @@ export function Sidebar() {
             <Link
               href={href}
               aria-current={isActive ? "page" : undefined}
+              aria-label={label}
+              title={collapsed ? label : undefined}
               className={cn(
-                "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium",
+                "group relative flex items-center gap-3 rounded-xl text-sm font-medium",
+                collapsed ? "justify-center p-2" : "px-2.5 py-2",
                 isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -124,31 +166,42 @@ export function Sidebar() {
                   springs to the newly active link instead of blinking. */}
               {isActive &&
                 (prefersReducedMotion ? (
-                  <span className="absolute inset-0 rounded-lg border border-border bg-accent" />
+                  <span className="absolute inset-0 rounded-xl border border-border bg-accent" />
                 ) : (
                   <motion.span
                     layoutId="sidebar-active-pill"
-                    className="absolute inset-0 rounded-lg border border-border bg-accent"
+                    className="absolute inset-0 rounded-xl border border-border bg-accent"
                     transition={{ type: "spring", stiffness: 380, damping: 32 }}
                   />
                 ))}
-              <Icon
+              {/* Icon chip: the active section's icon sits on the brand
+                  gradient with a bioluminescent halo; inactive chips are
+                  quiet glass squares. */}
+              <span
                 className={cn(
-                  "relative h-4 w-4 transition-transform duration-200 group-hover:scale-110",
-                  isActive && "text-foreground",
+                  "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-all duration-200",
+                  isActive
+                    ? "bg-accent-gradient text-white shadow-[0_0_14px_var(--color-accent-glow)]"
+                    : "border border-border/60 bg-card/50 text-muted-foreground group-hover:border-accent-from/40 group-hover:text-foreground",
                 )}
-              />
-              <span className="relative">{label}</span>
-              {/* Accent tick that marks the active section, echoing the
-                  landing page's gradient identity. */}
-              {isActive && (
-                <span className="relative ml-auto h-5 w-1 rounded-full bg-accent-gradient" />
+              >
+                <Icon className="h-4.5 w-4.5 transition-transform duration-200 group-hover:scale-110" />
+              </span>
+              {!collapsed && (
+                <>
+                  <span className="relative">{label}</span>
+                  {/* Accent tick that marks the active section, echoing the
+                      landing page's gradient identity. */}
+                  {isActive && (
+                    <span className="relative ml-auto h-5 w-1 rounded-full bg-accent-gradient" />
+                  )}
+                </>
               )}
             </Link>
             </MagneticItem>
           );
         })}
       </div>
-    </nav>
+    </motion.nav>
   );
 }

@@ -23,14 +23,17 @@ export function PageEnter({ children }: { children: ReactNode }) {
   return (
     <motion.div
       key={pathname}
-      initial={{ opacity: 0, y: 14, scale: 0.97, filter: "blur(5px)" }}
-      animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+      // Opacity + transform ONLY -- both compositor-animated. An earlier
+      // version also animated filter: blur, which forced a repaint of the
+      // entire page tree every frame of every navigation and made route
+      // changes feel slow.
+      initial={{ opacity: 0, y: 14, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{
         // Underdamped on purpose: the slight scale overshoot then settle IS
         // the propulsion contraction.
         default: { type: "spring", stiffness: 320, damping: 21, mass: 0.8 },
-        opacity: { duration: 0.3, ease: "easeOut" },
-        filter: { duration: 0.35, ease: "easeOut" },
+        opacity: { duration: 0.25, ease: "easeOut" },
       }}
     >
       {children}
