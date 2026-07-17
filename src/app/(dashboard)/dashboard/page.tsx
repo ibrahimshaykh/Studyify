@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   FileText,
@@ -5,10 +8,12 @@ import {
   Sparkles,
   BrainCircuit,
   BarChart3,
+  ArrowRight,
 } from "lucide-react";
 import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
 import { BorderBeam } from "@/components/magicui/border-beam";
 import { GlowCard } from "@/components/ui/glow-card";
+import { StatTile } from "@/components/analytics/stat-tile";
 
 const SECTIONS = [
   {
@@ -43,11 +48,41 @@ const SECTIONS = [
   },
 ];
 
+const ICON_BY_KIND = {
+  note: FileText,
+  chat: MessageSquare,
+  summary: Sparkles,
+  quiz: BrainCircuit,
+} as const;
+
+const LABEL_BY_KIND = {
+  note: "Continue with your note",
+  chat: "Continue chatting about",
+  summary: "Continue summarizing",
+  quiz: "Continue your quiz on",
+} as const;
+
+type DashboardSummary = {
+  mostRecent: { kind: "note" | "chat" | "summary" | "quiz"; title: string; href: string } | null;
+  streak: { current: number; longest: number };
+};
+
 // Staggering the idle float keeps the grid from bobbing in lockstep -- each
 // card drifts on its own beat, like a bloom of jellyfish holding position.
 const FLOAT_STAGGER_S = 0.7;
 
 export default function DashboardPage() {
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+
+  useEffect(() => {
+    fetch("/api/dashboard/summary")
+      .then((res) => res.json())
+      .then(setSummary)
+      .catch(() => {});
+  }, []);
+
+  const ContinueIcon = summary?.mostRecent ? ICON_BY_KIND[summary.mostRecent.kind] : null;
+
   return (
     <div>
       <h1 className="text-3xl font-bold tracking-tight">
@@ -56,6 +91,35 @@ export default function DashboardPage() {
       <p className="mt-2 text-muted-foreground">
         Pick up where you left off — everything runs on your own notes.
       </p>
+
+      {summary?.mostRecent && ContinueIcon && (
+        <Link href={summary.mostRecent.href} className="group mt-6 block">
+          <GlowCard className="flex items-center justify-between gap-4 p-5">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent-gradient text-white">
+                <ContinueIcon aria-hidden="true" className="h-5 w-5" />
+              </span>
+              <div>
+                <p className="text-xs text-muted-foreground">{LABEL_BY_KIND[summary.mostRecent.kind]}</p>
+                <p className="font-semibold">{summary.mostRecent.title}</p>
+              </div>
+            </div>
+            <ArrowRight
+              aria-hidden="true"
+              className="h-5 w-5 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-1"
+            />
+            <BorderBeam />
+          </GlowCard>
+        </Link>
+      )}
+
+      {summary && (
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <StatTile label="Current streak" value={summary.streak.current} />
+          <StatTile label="Longest streak" value={summary.streak.longest} />
+        </div>
+      )}
+
       <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {SECTIONS.map(({ href, label, icon: Icon, blurb }, index) => (
           <Link key={href} href={href} className="group">
