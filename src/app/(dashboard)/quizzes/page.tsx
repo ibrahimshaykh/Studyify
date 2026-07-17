@@ -1,9 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { BrainCircuit } from "lucide-react";
 import { QuizList } from "@/components/quizzes/quiz-list";
 import { QuizTaker } from "@/components/quizzes/quiz-taker";
+import { BorderBeam } from "@/components/magicui/border-beam";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 
 type Note = { _id: string; title: string; status: "processing" | "ready" | "failed" };
 type Mcq = { question: string; options: string[]; correctIndex: number; explanation: string };
@@ -83,30 +86,44 @@ export default function QuizzesPage() {
   }
 
   const quizzedNoteIds = new Set(quizzes.map((q) => q.noteId));
+  const readyNotes = notes.filter((n) => n.status === "ready" && !quizzedNoteIds.has(n._id));
 
   return (
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-semibold">Quizzes</h1>
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      <div className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-muted-foreground">Generate a quiz</h2>
-        <div className="flex flex-wrap gap-2">
-          {notes
-            .filter((n) => n.status === "ready" && !quizzedNoteIds.has(n._id))
-            .map((note) => (
+      <Card className="relative flex flex-col gap-3 overflow-hidden p-5">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_0%,var(--color-accent-glow),transparent_55%)] opacity-25"
+        />
+        <div className="relative flex items-center gap-2">
+          <BrainCircuit aria-hidden="true" className="h-4 w-4 text-accent-from" />
+          <h2 className="text-sm font-semibold">Generate a quiz</h2>
+        </div>
+        <div className="relative flex flex-wrap gap-2">
+          {readyNotes.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Every ready note already has a quiz — upload another note to keep going.
+            </p>
+          ) : (
+            readyNotes.map((note) => (
               <Button
                 key={note._id}
-                variant="outline"
                 size="sm"
                 disabled={generatingNoteId === note._id}
                 onClick={() => generateQuiz(note._id)}
+                className="rounded-full bg-accent-gradient text-white hover:opacity-90"
               >
                 {generatingNoteId === note._id ? "Generating…" : note.title}
               </Button>
-            ))}
+            ))
+          )}
         </div>
-      </div>
+        {/* Beam colors come from --color-accent-from/-to (theme tokens). */}
+        <BorderBeam />
+      </Card>
 
       <QuizList
         quizzes={quizzes.map((q) => ({ ...q, noteName: q.noteName ?? notes.find((n) => n._id === q.noteId)?.title }))}

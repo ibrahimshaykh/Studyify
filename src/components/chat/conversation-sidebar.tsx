@@ -17,26 +17,45 @@ export function ConversationSidebar({
   onDelete: (id: string) => void;
 }) {
   return (
-    <div className="flex w-64 flex-col gap-2 border-r p-3">
+    <div className="flex w-64 flex-col gap-1.5 border-r border-border p-3">
       <Button onClick={onNew} className="mb-2">
         New chat
       </Button>
-      {conversations.map((c) => (
-        <div
-          key={c._id}
-          className={cn(
-            "flex items-center justify-between rounded-md px-2 py-1.5 text-sm hover:bg-accent",
-            c._id === activeId && "bg-accent"
-          )}
-        >
-          <button onClick={() => onSelect(c._id)} className="flex-1 truncate text-left">
-            {c.title}
-          </button>
-          <button onClick={() => onDelete(c._id)} className="text-muted-foreground hover:text-destructive">
-            ×
-          </button>
-        </div>
-      ))}
+      {conversations.map((c) => {
+        const isActive = c._id === activeId;
+        return (
+          <div
+            key={c._id}
+            className={cn(
+              "group relative flex items-center justify-between gap-1 rounded-lg border border-transparent px-2.5 py-2 text-sm transition-colors duration-150 hover:border-border hover:bg-accent/50",
+              isActive && "border-border bg-accent",
+            )}
+          >
+            {/* Accent tick marking the active conversation, echoing the
+                sidebar nav's active treatment. */}
+            {isActive && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-accent-gradient"
+              />
+            )}
+            <button
+              onClick={() => onSelect(c._id)}
+              aria-current={isActive || undefined}
+              className="flex-1 truncate text-left"
+            >
+              {c.title}
+            </button>
+            <button
+              onClick={() => onDelete(c._id)}
+              aria-label={`Delete ${c.title}`}
+              className="text-muted-foreground opacity-0 transition-opacity duration-150 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
+            >
+              ×
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }

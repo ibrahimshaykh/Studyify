@@ -26,7 +26,11 @@ export function SummaryCard({
   isRegenerating?: boolean;
 }) {
   return (
-    <Card className="flex flex-col gap-2 p-4">
+    <Card className="group relative flex flex-col gap-2 overflow-hidden p-4 transition-transform duration-200 hover:-translate-y-0.5">
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 top-0 h-0.5 bg-accent-gradient opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+      />
       <div className="flex items-center justify-between">
         <h3 className="font-medium">{summary.noteName ?? "Untitled note"}</h3>
         <Button variant="ghost" size="sm" onClick={() => onDelete(summary._id)}>

@@ -1,8 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { ScrollText, Sparkles } from "lucide-react";
 import { SummaryCard } from "@/components/summaries/summary-card";
+import { BorderBeam } from "@/components/magicui/border-beam";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { downloadSummaryPdf } from "@/lib/summaries/pdf";
 import { downloadSummaryCsv } from "@/lib/summaries/csv";
 
@@ -56,6 +59,7 @@ export default function SummariesPage() {
   }
 
   const summarizedNoteIds = new Set(summaries.map((s) => s.noteId));
+  const readyNotes = notes.filter((n) => n.status === "ready" && !summarizedNoteIds.has(n._id));
   const notesWithNames = summaries.map((s) => ({
     ...s,
     noteName: s.noteName ?? notes.find((n) => n._id === s.noteId)?.title,
@@ -66,38 +70,65 @@ export default function SummariesPage() {
       <h1 className="text-2xl font-semibold">Summaries</h1>
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      <div className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-muted-foreground">Generate a summary</h2>
-        <div className="flex flex-wrap gap-2">
-          {notes
-            .filter((n) => n.status === "ready" && !summarizedNoteIds.has(n._id))
-            .map((note) => (
+      <Card className="relative flex flex-col gap-3 overflow-hidden p-5">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_0%,var(--color-accent-glow),transparent_55%)] opacity-25"
+        />
+        <div className="relative flex items-center gap-2">
+          <Sparkles aria-hidden="true" className="h-4 w-4 text-accent-from" />
+          <h2 className="text-sm font-semibold">Generate a summary</h2>
+        </div>
+        <div className="relative flex flex-wrap gap-2">
+          {readyNotes.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Every ready note already has a summary — upload another note to keep going.
+            </p>
+          ) : (
+            readyNotes.map((note) => (
               <Button
                 key={note._id}
-                variant="outline"
                 size="sm"
                 disabled={generatingNoteId === note._id}
                 onClick={() => generateSummary(note._id)}
+                className="rounded-full bg-accent-gradient text-white hover:opacity-90"
               >
                 {generatingNoteId === note._id ? "Generating…" : note.title}
               </Button>
-            ))}
+            ))
+          )}
         </div>
-      </div>
+        {/* Beam colors come from --color-accent-from/-to (theme tokens). */}
+        <BorderBeam />
+      </Card>
 
-      <div className="flex flex-col gap-3">
-        {notesWithNames.map((summary) => (
-          <SummaryCard
-            key={summary._id}
-            summary={summary}
-            onDownloadPdf={downloadSummaryPdf}
-            onDownloadCsv={downloadSummaryCsv}
-            onDelete={deleteSummary}
-            onRegenerate={generateSummary}
-            isRegenerating={generatingNoteId === summary.noteId}
+      {notesWithNames.length === 0 ? (
+        <Card className="relative flex flex-col items-center gap-2 overflow-hidden p-10 text-center">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,var(--color-accent-glow),transparent_60%)] opacity-30"
           />
-        ))}
-      </div>
+          <ScrollText aria-hidden="true" className="relative h-8 w-8 text-muted-foreground" />
+          <p className="relative font-semibold">No summaries yet</p>
+          <p className="relative max-w-sm text-sm text-muted-foreground">
+            Pick a note above and Studify will distill it into a summary you can export as PDF or CSV.
+          </p>
+        </Card>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {notesWithNames.map((summary) => (
+            <SummaryCard
+              key={summary._id}
+              summary={summary}
+              onDownloadPdf={downloadSummaryPdf}
+              onDownloadCsv={downloadSummaryCsv}
+              onDelete={deleteSummary}
+              onRegenerate={generateSummary}
+              isRegenerating={generatingNoteId === summary.noteId}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

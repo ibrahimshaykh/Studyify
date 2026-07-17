@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
+import { BorderBeam } from "@/components/magicui/border-beam";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -38,13 +40,23 @@ export function QuizTaker({
       </Button>
 
       {submitted && (
-        <Card className="flex items-center justify-between p-4">
+        <Card className="relative flex flex-row items-center justify-between overflow-hidden p-5">
           <div>
-            {correct} / {total} ({total ? Math.round((correct / total) * 100) : 0}%)
+            <p className="text-sm text-muted-foreground">Your score</p>
+            <p className="text-2xl font-semibold">
+              {correct} / {total}
+            </p>
           </div>
-          <Button variant="outline" size="sm" onClick={handleRetake}>
-            Retake
-          </Button>
+          <div className="flex items-center gap-4">
+            <AnimatedGradientText className="text-2xl font-bold">
+              {total ? Math.round((correct / total) * 100) : 0}%
+            </AnimatedGradientText>
+            <Button variant="outline" size="sm" onClick={handleRetake}>
+              Retake
+            </Button>
+          </div>
+          {/* Beam colors come from --color-accent-from/-to (theme tokens). */}
+          <BorderBeam />
         </Card>
       )}
 
@@ -66,8 +78,9 @@ export function QuizTaker({
                         disabled={submitted}
                         onClick={() => setChoice((prev) => ({ ...prev, [i]: oi }))}
                         className={cn(
-                          "rounded-md border px-3 py-2 text-left text-sm",
-                          chosen === oi && "border-primary",
+                          "rounded-lg border border-border px-3 py-2 text-left text-sm transition-colors duration-150",
+                          !submitted && "hover:border-accent-from/60 hover:bg-accent/40",
+                          chosen === oi && "border-accent-from bg-accent/60",
                           isCorrect && "border-green-600 bg-green-600/10",
                           isWrong && "border-destructive bg-destructive/10"
                         )}

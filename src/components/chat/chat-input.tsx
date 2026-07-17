@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { SendHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export function ChatInput({
@@ -20,7 +21,7 @@ export function ChatInput({
   }
 
   return (
-    <div className="flex gap-2">
+    <div className="flex items-end gap-2 rounded-2xl border border-border bg-card/60 p-2 backdrop-blur-md transition-colors duration-200 focus-within:border-accent-from/60">
       <label htmlFor="chat-message" className="sr-only">
         Message
       </label>
@@ -37,10 +38,15 @@ export function ChatInput({
         }}
         disabled={disabled}
         placeholder="Ask about your notes…"
-        className="flex-1 resize-none rounded-md border p-2 text-sm"
+        className="flex-1 resize-none bg-transparent p-2 text-sm placeholder:text-muted-foreground focus:outline-none"
         rows={2}
       />
-      <Button onClick={handleSend} disabled={disabled}>
+      <Button
+        onClick={handleSend}
+        disabled={disabled}
+        className="bg-accent-gradient text-white hover:opacity-90"
+      >
+        <SendHorizontal aria-hidden="true" className="h-4 w-4" />
         Send
       </Button>
     </div>

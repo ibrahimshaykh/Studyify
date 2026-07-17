@@ -1,18 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { Card } from "@/components/ui/card";
+import { UploadCloud } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 type UploadedNote = { _id: string; title: string; status: string };
 
 export function NoteUpload({ onUploaded }: { onUploaded: (note: UploadedNote) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
 
-  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  async function uploadFile(file: File) {
     setError(null);
     setUploading(true);
     try {
@@ -27,25 +26,71 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: UploadedNote) =>
       onUploaded(body.note);
     } finally {
       setUploading(false);
-      e.target.value = "";
     }
   }
 
+  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await uploadFile(file);
+    e.target.value = "";
+  }
+
+  function handleDrop(e: React.DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    if (uploading) return;
+    const file = e.dataTransfer.files?.[0];
+    if (file) void uploadFile(file);
+  }
+
   return (
-    <Card className="p-6">
-      <label htmlFor="note-file" className="block text-sm font-medium">
-        Upload a note
-      </label>
+    // The whole zone is the <label> for the (visually hidden) file input, so
+    // clicking anywhere opens the picker and dropping a file anywhere works.
+    <label
+      htmlFor="note-file"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={handleDrop}
+      className={cn(
+        "group relative flex cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border-2 border-dashed p-10 text-center transition-colors duration-200",
+        dragging
+          ? "border-accent-from bg-accent/50"
+          : "border-border bg-card/60 hover:border-accent-from hover:bg-accent/30",
+        uploading && "pointer-events-none opacity-70",
+      )}
+    >
+      {/* Soft accent glow that breathes in on hover/drag. */}
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,var(--color-accent-glow),transparent_60%)] transition-opacity duration-300",
+          dragging ? "opacity-60" : "opacity-0 group-hover:opacity-40",
+        )}
+      />
+      <UploadCloud
+        className={cn(
+          "relative h-8 w-8 text-muted-foreground transition-all duration-200 group-hover:-translate-y-0.5 group-hover:text-foreground",
+          dragging && "-translate-y-0.5 text-foreground",
+        )}
+      />
+      <span className="relative text-sm font-semibold">Upload a note</span>
+      <span className="relative text-xs text-muted-foreground">
+        Drag &amp; drop or click — PDF, PPTX, DOCX, TXT, or images
+      </span>
       <input
         id="note-file"
         type="file"
         accept=".pdf,.pptx,.docx,.txt,.jpg,.jpeg,.png,.webp"
         onChange={handleFileChange}
         disabled={uploading}
-        className="mt-2 block w-full text-sm"
+        className="sr-only"
       />
-      {uploading && <p className="mt-2 text-sm text-muted-foreground">Uploading…</p>}
-      {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
-    </Card>
+      {uploading && <p className="relative text-sm text-muted-foreground">Uploading…</p>}
+      {error && <p className="relative text-sm text-destructive">{error}</p>}
+    </label>
   );
 }

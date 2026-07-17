@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { StatTile } from "@/components/analytics/stat-tile";
 import { ActivityChart } from "@/components/analytics/activity-chart";
+import { BorderBeam } from "@/components/magicui/border-beam";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
@@ -69,12 +70,22 @@ export default function AnalyticsPage() {
         <StatTile label="Longest streak" value={data.streak.longest} />
       </div>
 
-      <Card className="p-4">
+      <Card className="group relative overflow-hidden p-4 transition-transform duration-200 hover:-translate-y-0.5">
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-0 top-0 h-0.5 bg-accent-gradient opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+        />
         <h2 className="mb-2 text-sm font-medium text-muted-foreground">Last 14 days</h2>
         <ActivityChart data={data.activity} />
+        {/* Beam colors come from --color-accent-from/-to (theme tokens). */}
+        <BorderBeam />
       </Card>
 
-      <Card className="flex flex-col gap-2 p-4">
+      <Card className="group relative flex flex-col gap-2 overflow-hidden p-4 transition-transform duration-200 hover:-translate-y-0.5">
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-0 top-0 h-0.5 bg-accent-gradient opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+        />
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-medium text-muted-foreground">Study coach</h2>
           <Button size="sm" variant="outline" onClick={loadInsights} disabled={loadingInsights}>
@@ -82,6 +93,7 @@ export default function AnalyticsPage() {
           </Button>
         </div>
         {insights && <p className="whitespace-pre-wrap text-sm">{insights}</p>}
+        <BorderBeam />
       </Card>
     </div>
   );
