@@ -88,19 +88,11 @@ export function scrollProgressToExitOffset(progress: number): number {
   return t * t * t * EXIT_DISTANCE;
 }
 
-/** Accent gradient hexes mirroring `--accent-from`/`--accent-to` in globals.css for each theme. */
-const ACCENT_COLORS = {
-  light: { from: "#ec4899", to: "#f97316" },
-  dark: { from: "#f472b6", to: "#fb923c" },
-} as const;
-
-/** Resolves the accent gradient colors for a given resolved theme, defaulting to dark. */
-export function resolveAccentColors(resolvedTheme: string | undefined): {
-  from: string;
-  to: string;
-} {
-  return resolvedTheme === "light" ? ACCENT_COLORS.light : ACCENT_COLORS.dark;
-}
+// Moved to its own module so non-hero consumers (auth backdrop) don't pull
+// this file's heavy import graph; re-exported here so existing imports and
+// tests keep working unchanged.
+export { resolveAccentColors } from "@/components/marketing/accent-colors";
+import { resolveAccentColors } from "@/components/marketing/accent-colors";
 
 /** Wireframe placeholder shown while the lit scene (materials/HDRI) is
     still loading — slowly turning so the load-in reads as the scene

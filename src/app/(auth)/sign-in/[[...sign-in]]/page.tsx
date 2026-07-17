@@ -4,8 +4,8 @@ import { BorderBeam } from "@/components/magicui/border-beam";
 const clerkAppearance = {
   elements: {
     rootBox: "w-full",
-    cardBox: "bg-transparent shadow-none",
-    card: "bg-transparent shadow-none",
+    cardBox: "w-full max-w-none bg-transparent shadow-none",
+    card: "w-full max-w-none bg-transparent shadow-none",
     headerTitle: "text-foreground",
     headerSubtitle: "text-muted-foreground",
     socialButtonsBlockButton: "border border-border text-foreground hover:bg-accent/50",
@@ -25,7 +25,7 @@ const clerkAppearance = {
 
 export default function SignInPage() {
   return (
-    <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-border bg-card/60 p-8 backdrop-blur-md">
+    <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-border bg-card/60 p-10 backdrop-blur-md">
       <SignIn appearance={clerkAppearance} />
       <BorderBeam />
     </div>
