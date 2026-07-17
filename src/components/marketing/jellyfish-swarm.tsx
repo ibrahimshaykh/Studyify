@@ -436,9 +436,14 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
           `#include <begin_vertex>
           if (transformed.y < 0.0) {
             float podPhase = float(gl_InstanceID) * 1.7;
+            // Each tentacle hangs at its own angle around the bell's rim, so
+            // that angle is a stable per-tentacle identity: feeding it into
+            // the two axes with different multipliers gives every foot its
+            // own rhythm and sway direction instead of all moving together.
+            float tentaclePhase = atan(transformed.z, transformed.x);
             float amp = -transformed.y * 0.22;
-            transformed.x += sin(uTime * 2.6 + transformed.y * 4.0 + podPhase) * amp;
-            transformed.z += cos(uTime * 2.1 + transformed.y * 3.0 + podPhase) * amp * 0.7;
+            transformed.x += sin(uTime * 2.6 + transformed.y * 4.0 + podPhase + tentaclePhase * 2.3) * amp;
+            transformed.z += cos(uTime * 2.1 + transformed.y * 3.0 + podPhase + tentaclePhase * 3.1) * amp * 0.7;
           }`,
         );
       wiggleShaderRef.current = shader;
