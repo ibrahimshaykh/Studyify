@@ -12,6 +12,7 @@ type Message = {
   isError?: boolean;
 };
 type ConversationSummary = { _id: string; title: string; updatedAt: string };
+type ModelInfo = { id: string; label: string; provider: string; available: boolean };
 
 const DEFAULT_MODEL = "llama-3.1-8b-instant";
 
@@ -20,6 +21,8 @@ export default function ChatPage() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [sending, setSending] = useState(false);
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL);
 
   const loadConversations = useCallback(async () => {
     const res = await fetch("/api/chat/conversations");
@@ -31,6 +34,19 @@ export default function ChatPage() {
     loadConversations();
   }, [loadConversations]);
 
+  useEffect(() => {
+    fetch("/api/chat/models")
+      .then((res) => res.json())
+      .then((body) => {
+        const list: ModelInfo[] = body.models ?? [];
+        setModels(list);
+        if (list.length > 0 && !list.some((m) => m.id === DEFAULT_MODEL)) {
+          setSelectedModel(list[0].id);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   async function selectConversation(id: string) {
     setActiveId(id);
     const res = await fetch(`/api/chat/conversations/${id}`);
@@ -41,6 +57,7 @@ export default function ChatPage() {
   function startNewConversation() {
     setActiveId(null);
     setMessages([]);
+    setSelectedModel(models.some((m) => m.id === DEFAULT_MODEL) ? DEFAULT_MODEL : (models[0]?.id ?? DEFAULT_MODEL));
   }
 
   async function deleteConversation(id: string) {
@@ -56,7 +73,7 @@ export default function ChatPage() {
     const res = await fetch("/api/chat/send", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversationId: activeId, model: DEFAULT_MODEL, content }),
+      body: JSON.stringify({ conversationId: activeId, model: selectedModel, content }),
     });
 
     if (!res.body) {
@@ -122,7 +139,13 @@ export default function ChatPage() {
             <ChatMessage key={i} message={m} />
           ))}
         </div>
-        <ChatInput onSend={sendMessage} disabled={sending} />
+        <ChatInput
+          onSend={sendMessage}
+          disabled={sending}
+          models={models.map((m) => ({ id: m.id, label: m.label }))}
+          selectedModel={selectedModel}
+          onModelChange={setSelectedModel}
+        />
       </div>
     </div>
   );
