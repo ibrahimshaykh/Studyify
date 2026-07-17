@@ -43,6 +43,10 @@ const SECTIONS = [
   },
 ];
 
+// Staggering the idle float keeps the grid from bobbing in lockstep -- each
+// card drifts on its own beat, like a bloom of jellyfish holding position.
+const FLOAT_STAGGER_S = 0.7;
+
 export default function DashboardPage() {
   return (
     <div>
@@ -53,11 +57,12 @@ export default function DashboardPage() {
         Pick up where you left off — everything runs on your own notes.
       </p>
       <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {SECTIONS.map(({ href, label, icon: Icon, blurb }) => (
+        {SECTIONS.map(({ href, label, icon: Icon, blurb }, index) => (
           <Link key={href} href={href} className="group">
             {/* GlowCard carries the jellyfish physics: cursor-tracked border
-                glow, squishy tilt toward the pointer, ripple on click. */}
-            <GlowCard className="p-5">
+                glow, squishy tilt toward the pointer, ripple on click, and a
+                slow staggered idle float. */}
+            <GlowCard className="p-5" float floatDelay={index * FLOAT_STAGGER_S}>
               <span
                 aria-hidden="true"
                 className="absolute inset-x-0 top-0 h-0.5 bg-accent-gradient opacity-0 transition-opacity duration-200 group-hover:opacity-100"

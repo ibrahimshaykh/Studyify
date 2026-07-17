@@ -58,17 +58,17 @@ export function relaxToward(
   return current + (target - current) * (1 - Math.exp(-rate * dt));
 }
 
-const PLANKTON_COUNT = 80;
+const PLANKTON_COUNT = 110;
 const RISE_SPEED_MIN = 0.006;
 const RISE_SPEED_MAX = 0.028;
 const WOBBLE_AMP_MIN = 0.004;
 const WOBBLE_AMP_MAX = 0.016;
 const WOBBLE_FREQ_MIN = 0.15;
 const WOBBLE_FREQ_MAX = 0.5;
-const RADIUS_MIN_PX = 0.6;
-const RADIUS_MAX_PX = 1.7;
-const ALPHA_MIN = 0.12;
-const ALPHA_MAX = 0.45;
+const RADIUS_MIN_PX = 0.7;
+const RADIUS_MAX_PX = 2.1;
+const ALPHA_MIN = 0.2;
+const ALPHA_MAX = 0.6;
 // Cursor influence: how far (px) the warp reaches and how far a particle at
 // the cursor's exact position would be displaced.
 const CURSOR_RADIUS_PX = 130;
@@ -108,10 +108,10 @@ function createPlankton(): Plankton[] {
     phase: randomInRange(0, Math.PI * 2),
     radius: randomInRange(RADIUS_MIN_PX, RADIUS_MAX_PX),
     alpha: randomInRange(ALPHA_MIN, ALPHA_MAX),
-    // Roughly a third of the field carries the accent color; the rest stays
+    // Just under half the field carries the accent color; the rest stays
     // a neutral foreground haze so the accent reads as bioluminescent
     // sparks, not a pink snowstorm.
-    accent: Math.random() < 0.35,
+    accent: Math.random() < 0.45,
     ox: 0,
     oy: 0,
   }));
@@ -274,7 +274,7 @@ function JellyfishSilhouette() {
     >
       <motion.svg
         viewBox="0 0 100 130"
-        className="h-full w-full opacity-[0.05] blur-2xl will-change-transform dark:opacity-[0.07]"
+        className="h-full w-full opacity-[0.06] blur-2xl will-change-transform dark:opacity-[0.09]"
         style={{ transformOrigin: "50% 30%" }}
         animate={{ scaleX: [1, 1.09, 0.95, 1], scaleY: [1, 0.88, 1.06, 1] }}
         transition={{ duration: PULSE_DURATION_S, repeat: Infinity, ease: "easeInOut" }}

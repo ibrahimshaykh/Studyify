@@ -123,8 +123,11 @@ export function Sidebar() {
   }
 
   return (
+    // No overflow-hidden here: the collapsed rail's hover tooltips extend
+    // past the nav's right edge and must not be clipped. Nothing inside is
+    // wider than the rail while collapsed (labels are unmounted).
     <motion.nav
-      className="flex h-full shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar/70 p-4"
+      className="flex h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar/70 p-4"
       initial={false}
       animate={{ width: collapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH }}
       transition={prefersReducedMotion ? { duration: 0 } : WIDTH_SPRING}
@@ -154,7 +157,6 @@ export function Sidebar() {
               href={href}
               aria-current={isActive ? "page" : undefined}
               aria-label={label}
-              title={collapsed ? label : undefined}
               className={cn(
                 "group relative flex items-center gap-3 rounded-xl text-sm font-medium",
                 collapsed ? "justify-center p-2" : "px-2.5 py-2",
@@ -196,6 +198,16 @@ export function Sidebar() {
                     <span className="relative ml-auto h-5 w-1 rounded-full bg-accent-gradient" />
                   )}
                 </>
+              )}
+              {/* Collapsed rail: a rounded glass tooltip in place of the
+                  browser's sharp-cornered native title box. */}
+              {collapsed && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-full top-1/2 z-20 ml-3 -translate-y-1/2 whitespace-nowrap rounded-xl border border-border bg-popover px-3 py-1.5 text-xs font-medium text-popover-foreground opacity-0 shadow-[0_8px_24px_rgb(0_0_0/0.25),0_0_12px_var(--color-accent-glow)] transition-opacity duration-150 group-hover:opacity-100"
+                >
+                  {label}
+                </span>
               )}
             </Link>
             </MagneticItem>

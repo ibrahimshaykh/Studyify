@@ -15,7 +15,14 @@
  * rotation angle for any parent wider than ~60% of its height (all current
  * usages are wide cards).
  */
-export function BorderBeam({ className }: { className?: string }) {
+export function BorderBeam({
+  className,
+  duration = 7,
+}: {
+  className?: string;
+  /** Seconds per full revolution. Slower reads calmer and more premium. */
+  duration?: number;
+}) {
   return (
     <div
       aria-hidden="true"
@@ -34,9 +41,12 @@ export function BorderBeam({ className }: { className?: string }) {
           top: "50%",
           width: "200%",
           aspectRatio: "1 / 1",
+          // A long comet: gradual accent build-up over ~70deg with a bright
+          // near-white tip just before it fades, instead of the old short
+          // 60deg flick.
           background:
-            "conic-gradient(from 0deg, transparent 0deg, transparent 300deg, var(--color-accent-from) 330deg, var(--color-accent-to) 345deg, transparent 360deg)",
-          animation: "border-beam-rotate 3s linear infinite",
+            "conic-gradient(from 0deg, transparent 0deg, transparent 250deg, color-mix(in srgb, var(--color-accent-from) 45%, transparent) 290deg, var(--color-accent-from) 320deg, var(--color-accent-to) 344deg, color-mix(in srgb, var(--color-accent-to) 55%, white) 354deg, transparent 360deg)",
+          animation: `border-beam-rotate ${duration}s linear infinite`,
         }}
       />
     </div>

@@ -35,6 +35,9 @@ const TILT_MAX_DEG = 5;
 const TILT_SPRING = { stiffness: 220, damping: 24, mass: 0.6 };
 const GLOW_RADIUS_PX = 140;
 const RIPPLE_DURATION_S = 0.9;
+// Idle float: a slow bob like a jellyfish holding position in still water.
+const FLOAT_DISTANCE_PX = 5;
+const FLOAT_DURATION_S = 5;
 
 type Ripple = { id: number; x: number; y: number };
 
@@ -42,15 +45,18 @@ type Ripple = { id: number; x: number; y: number };
  * A Card with jellyfish-membrane physics: a bioluminescent border glow that
  * follows the cursor along the edges, a squishy high-damping tilt toward the
  * pointer, and a localized ripple spreading from each click like a
- * disturbance in still water. Tilt and ripple are skipped under
- * prefers-reduced-motion; the glow is direct cursor feedback, not an
- * animation, so it stays.
+ * disturbance in still water. Optionally floats with a slow idle bob
+ * (`float`, staggered across siblings via `floatDelay`). Tilt, ripple, and
+ * float are skipped under prefers-reduced-motion; the glow is direct cursor
+ * feedback, not an animation, so it stays.
  */
 export function GlowCard({
   children,
   className,
+  float = false,
+  floatDelay = 0,
   ...props
-}: React.ComponentProps<typeof Card>) {
+}: React.ComponentProps<typeof Card> & { float?: boolean; floatDelay?: number }) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const prefersReducedMotion = useReducedMotion();
   const rotateX = useSpring(0, TILT_SPRING);
@@ -92,6 +98,8 @@ export function GlowCard({
     ]);
   }
 
+  const floating = float && !prefersReducedMotion;
+
   return (
     <motion.div
       ref={wrapperRef}
@@ -102,6 +110,19 @@ export function GlowCard({
         prefersReducedMotion
           ? undefined
           : { rotateX, rotateY, transformPerspective: 800 }
+      }
+      // The y bob rides alongside the tilt springs -- separate transform
+      // channels, so they never fight.
+      animate={floating ? { y: [0, -FLOAT_DISTANCE_PX, 0] } : undefined}
+      transition={
+        floating
+          ? {
+              duration: FLOAT_DURATION_S,
+              repeat: Infinity,
+              ease: "easeInOut",
+              delay: floatDelay,
+            }
+          : undefined
       }
       className="group/glow relative h-full rounded-xl"
     >

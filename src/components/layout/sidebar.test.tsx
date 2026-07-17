@@ -33,8 +33,10 @@ describe("Sidebar", () => {
     render(<Sidebar />);
 
     await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-    // Label text is gone, but every link keeps its accessible name.
-    expect(screen.queryByText("Notes")).not.toBeInTheDocument();
+    // The wordmark is unmounted on the rail, but every link keeps its
+    // accessible name (the collapsed label lives on in the hover tooltip
+    // and aria-label).
+    expect(screen.queryByRole("link", { name: "Studify" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Notes" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Expand sidebar" })).toHaveAttribute(
       "aria-expanded",
@@ -42,7 +44,7 @@ describe("Sidebar", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
-    expect(screen.getByText("Notes")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Studify" })).toBeInTheDocument();
   });
 
   it("remembers the collapsed state in localStorage", async () => {
