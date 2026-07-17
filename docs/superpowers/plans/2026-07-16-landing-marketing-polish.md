@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - Dark theme is default (`defaultTheme="dark"`, `enableSystem={false}` in `src/app/layout.tsx:35`) — every new component must look correct in dark mode by default and be explicitly re-checked in light mode, not assumed via blind `dark:` inversion.
-- Heavy animation/spotlight/glow effects are confined to marketing + auth surfaces. The existing dashboard pages (`notes`, `chat`, `summaries`, `quizzes`, `analytics`) get calmer treatment only — no full redesign.
+- ~~Heavy animation/spotlight/glow effects are confined to marketing + auth surfaces; dashboard pages get calmer treatment only.~~ **Superseded by user decision (2026-07-17):** the dashboard should match the landing page's premium, animated feel (see Task 3). The surviving kernel of the old rule: dashboard motion must stay *fast and functional* (sub-half-second entrances, hover micro-interactions, spring nav) — no scroll-hijacking, no WebGL, nothing that makes the working app feel slower.
 - Reuse the existing accent tokens already defined in `src/app/globals.css` (`--accent-from`, `--accent-to`, `--accent-glow`, and the `@theme inline` computed `--background-image-accent-gradient`) — do not invent new color tokens.
 - Aceternity UI and Magic UI are copy-in component libraries (not npm packages) — components are hand-written into `src/components/aceternity/` and `src/components/magicui/` respectively, styled with Tailwind + Framer Motion, matching the project's existing TypeScript/shadcn conventions.
 - Per the project's standing "prefer existing ecosystem" rule: check shadcn/ui, Magic UI, Tailwind, and React Three Fiber/drei before writing custom CSS or components from scratch; ask before adding a new dependency.
@@ -57,7 +57,7 @@ This section describes what's actually in the codebase right now — not a histo
 
 **Magic UI `BorderBeam`** (`src/components/magicui/border-beam.tsx`, used by the 3D feature cards and both auth pages): the traveling border glow is a pre-painted conic-gradient square spun with a compositor-only `transform` animation (`border-beam-rotate` in `globals.css`) inside a mask-composite ring. It was previously implemented by animating a registered `@property` inside the gradient itself, which repainted every host element on every animation frame and was a primary source of scroll jank on the marketing page — don't reintroduce that pattern.
 
-**Dashboard, analytics:** unchanged from before this phase started — the existing dashboard sidebar/shell has no active-route highlighting, and the analytics page's streak stat is a plain number. These are exactly what Tasks 3–4 below address.
+**Dashboard experience** (Tasks 3–4 below, completed at upgraded scope): ambient corner `Spotlight` aurora + sticky glass header in the shell; a client `Sidebar` with gradient wordmark, `aria-current` active states, and a spring-loaded framer-motion `layoutId` pill that slides between nav items; `PageEnter` giving every page a fast fade/lift/blur entrance per navigation; a dashboard home of quick-access section cards with hover lift + accent hairline + glow; and `NumberTicker`-animated stats on Analytics via the upgraded `StatTile`. Full detail in the Task 3/4 sections below.
 
 **Working-tree note:** the jellyfish/orbit-carousel/Bloom/perf-fix work described above is implemented but not yet committed (`git status` currently shows `scroll-hero-scene.tsx`, `feature-grid.tsx`, `feature-grid.test.tsx`, and the `@react-three/postprocessing` dependency in `package.json`/`package-lock.json` as modified/uncommitted). Commit it as its own checkpoint — it's unrelated to Task 1 below and shouldn't be bundled into that diff:
 
@@ -668,183 +668,20 @@ git commit -m "feat: restyle auth screens with glassmorphism Clerk appearance an
 
 ---
 
-### Task 3: Dashboard shell restrained visual pass
+### Task 3: Premium dashboard experience — COMPLETED (scope upgraded per user decision 2026-07-17)
 
-**Files:**
-- Modify: `src/components/layout/sidebar.tsx`
-- Test: `src/components/layout/sidebar.test.tsx`
+> Originally specced as a "restrained visual pass" (active-route highlight + gradient wordmark only), then upgraded to a full premium treatment when the user asked for the dashboard to match the landing page's energy — explicitly superseding the old restraint rule in Global Constraints. What shipped:
 
-**Interfaces:**
-- Produces: `Sidebar` gains active-route highlighting using `usePathname()` from `next/navigation`, keeping its existing exported signature (`function Sidebar(): JSX.Element`, no props).
-
-- [ ] **Step 1: Write the failing test**
-
-```tsx
-// src/components/layout/sidebar.test.tsx
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import { Sidebar } from "./sidebar";
-
-vi.mock("next/navigation", () => ({
-  usePathname: () => "/notes",
-}));
-
-describe("Sidebar", () => {
-  it("marks the link matching the current route as active", () => {
-    render(<Sidebar />);
-    expect(screen.getByRole("link", { name: "Notes" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: "Chat" })).not.toHaveAttribute("aria-current");
-  });
-});
-```
-
-- [ ] **Step 2: Run test to verify it fails**
-
-Run: `npx vitest run src/components/layout/sidebar.test.tsx`
-Expected: FAIL — no link has `aria-current`
-
-- [ ] **Step 3: Implement**
-
-Read the existing `src/components/layout/sidebar.tsx` first to preserve its current nav-item list and icons exactly, then add active-state logic and the gradient wordmark:
-
-```tsx
-// src/components/layout/sidebar.tsx
-"use client";
-
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { cn } from "@/lib/utils";
-import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
-// keep whatever icon imports the current file already has
-
-export function Sidebar() {
-  const pathname = usePathname();
-
-  return (
-    <aside className="flex w-56 flex-col gap-1 border-r p-4">
-      <Link href="/dashboard" className="mb-4 px-2 text-lg font-semibold">
-        <AnimatedGradientText>Studify</AnimatedGradientText>
-      </Link>
-      {/* iterate over the current file's existing nav-item list, adding: */}
-      {/* aria-current={isActive ? "page" : undefined} */}
-      {/* and className: isActive ? "bg-accent text-accent-foreground" : "hover:bg-accent/50" */}
-    </aside>
-  );
-}
-```
-
-Do not add or remove nav sections — only add active-state (`isActive = pathname === href`) and the gradient wordmark to whatever the file currently renders.
-
-- [ ] **Step 4: Run test to verify it passes**
-
-Run: `npx vitest run src/components/layout/sidebar.test.tsx`
-Expected: PASS
-
-- [ ] **Step 5: Manual verification**
-
-Run: `npm run dev`, navigate between dashboard sections and confirm the current section is visibly highlighted, and the effect is subtle (background tint, not glow/motion) per the restraint rule.
-
-- [ ] **Step 6: Run the full suite and build**
-
-Run: `npm test && npm run build`
-Expected: all tests pass, build succeeds.
-
-- [ ] **Step 7: Commit**
-
-```bash
-git add src/components/layout/sidebar.tsx src/components/layout/sidebar.test.tsx
-git commit -m "feat: add active-route highlighting and gradient wordmark to dashboard sidebar"
-```
+- **Sidebar** (`src/components/layout/sidebar.tsx`, now a client component): "Studify" `AnimatedGradientText` wordmark linking to `/dashboard`; active-route detection via `usePathname` with `aria-current="page"`; a framer-motion **`layoutId` sliding pill** that springs between nav items on route change (static fallback under `prefers-reduced-motion`); an accent-gradient tick marking the active item; icon scale micro-interaction on hover; sidebar tokens (`bg-sidebar/70`, `border-sidebar-border`). Tests in `sidebar.test.tsx` cover link presence, active `aria-current`, and the wordmark (with `next/navigation` mocked).
+- **Shell** (`src/app/(dashboard)/layout.tsx`): two low-opacity `Spotlight` glows anchor opposite corners as a zero-motion-cost ambient aurora (the landing page's color DNA); the header is sticky with `bg-background/60 backdrop-blur-md`; main content is centered at `max-w-6xl` and wrapped in `PageEnter`.
+- **`PageEnter`** (`src/components/layout/page-enter.tsx`): every dashboard page rises in with a fast (0.45s) fade + lift + blur dissolve, re-triggered per navigation (keyed by pathname), with a `prefers-reduced-motion` passthrough. Content-presence test in `page-enter.test.tsx`.
+- **Dashboard home** (`src/app/(dashboard)/dashboard/page.tsx`): the bare "Welcome back" heading became a gradient greeting plus a grid of quick-access cards for all five sections — each with an icon, blurb, hover lift, accent-gradient top hairline, and a soft accent-glow wash on hover.
 
 ---
 
-### Task 4: Animated streak counter on Analytics
+### Task 4: Animated streak counter on Analytics — COMPLETED
 
-**Files:**
-- Create: `src/components/magicui/number-ticker.tsx`
-- Create: `src/components/magicui/number-ticker.test.tsx`
-- Modify: whichever component in `src/components/analytics/` renders the streak stat (read `src/app/(dashboard)/analytics/page.tsx` first to find it)
-
-**Interfaces:**
-- Produces: `NumberTicker` — `function NumberTicker({ value }: { value: number }): JSX.Element`, renders the target integer immediately (the final value is always present in the DOM for testability; Framer Motion's spring only drives the visual count-up client-side after mount).
-
-- [ ] **Step 1: Write the failing test**
-
-```tsx
-// src/components/magicui/number-ticker.test.tsx
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import { NumberTicker } from "./number-ticker";
-
-describe("NumberTicker", () => {
-  it("renders the target value", () => {
-    render(<NumberTicker value={7} />);
-    expect(screen.getByText("7")).toBeInTheDocument();
-  });
-});
-```
-
-- [ ] **Step 2: Run test to verify it fails**
-
-Run: `npx vitest run src/components/magicui/number-ticker.test.tsx`
-Expected: FAIL — module not found
-
-- [ ] **Step 3: Implement**
-
-```tsx
-// src/components/magicui/number-ticker.tsx
-"use client";
-
-import { useMotionValue, useSpring, useTransform } from "framer-motion";
-import { useEffect, useRef } from "react";
-
-export function NumberTicker({ value }: { value: number }) {
-  const motionValue = useMotionValue(0);
-  const spring = useSpring(motionValue, { duration: 800 });
-  const display = useTransform(spring, (latest) => Math.round(latest).toString());
-  const ref = useRef<HTMLSpanElement>(null);
-
-  useEffect(() => {
-    motionValue.set(value);
-  }, [motionValue, value]);
-
-  useEffect(() => {
-    return display.on("change", (latest) => {
-      if (ref.current) ref.current.textContent = latest;
-    });
-  }, [display]);
-
-  return (
-    <span ref={ref} aria-label={String(value)}>
-      {value}
-    </span>
-  );
-}
-```
-
-Then find the streak stat tile and swap the raw `{streak}` number for `<NumberTicker value={streak} />`.
-
-- [ ] **Step 4: Run test to verify it passes**
-
-Run: `npx vitest run src/components/magicui/number-ticker.test.tsx`
-Expected: PASS
-
-- [ ] **Step 5: Run the existing analytics tests to confirm no regression**
-
-Run: `npx vitest run src/components/analytics`
-Expected: all pre-existing analytics component tests still pass.
-
-- [ ] **Step 6: Run the full suite and build**
-
-Run: `npm test && npm run build`
-Expected: all tests pass, build succeeds.
-
-- [ ] **Step 7: Commit**
-
-```bash
-git add src/components/magicui/number-ticker.tsx src/components/magicui/number-ticker.test.tsx src/components/analytics
-git commit -m "feat: animate the analytics streak counter with NumberTicker"
-```
+`NumberTicker` (`src/components/magicui/number-ticker.tsx`) built per the original spec: the target integer is server-rendered as initial content (no 0-then-count flash; tests and crawlers see the real value) and a framer-motion spring rewrites `textContent` client-side as an enhancement. Tests in `number-ticker.test.tsx`. Wired into `StatTile` (`src/components/analytics/stat-tile.tsx`) for **all** plain-count stats on Analytics (streaks included; byte values stay formatted strings) — StatTile also gained the hover lift + accent-gradient hairline treatment matching the dashboard cards.
 
 ---
 
@@ -912,8 +749,8 @@ git commit -m "feat: add SEO/OG metadata and social preview image"
 - `/` renders the Bold & Premium marketing landing page for unauthenticated visitors, and redirects straight to `/dashboard` for signed-in users.
 - The landing page hero is a scroll-driven, cursor-reactive WebGL 3D scene (glass jellyfish + orbiting feature-card carousel), with a jellyfish swarm as the cursor interaction instead of the robot mascot (Task 1).
 - `/sign-in` and `/sign-up` render Clerk's widgets inside a shared spotlight-treated auth layout with a wordmark linking home (Task 2).
-- The dashboard sidebar highlights the active route and carries the gradient wordmark (Task 3), with no other visual changes to the calmer in-app pages per the restraint rule.
-- The analytics streak stat animates via `NumberTicker` on mount (Task 4).
+- The dashboard matches the landing page's premium feel (Task 3, completed at upgraded scope): ambient aurora shell, glass header, spring-pill sidebar navigation with active-route highlighting and gradient wordmark, per-page entrance animation, and a quick-access card home. ✅
+- Analytics stats animate via `NumberTicker` in the upgraded `StatTile` (Task 4). ✅
 - Root layout metadata includes OpenGraph/Twitter card data and a social preview image on-brand with the accent gradient (Task 5).
 - Both dark and light mode manually checked on every surface touched by this plan.
 - `npm test` and `npm run build` both pass with zero failures.
