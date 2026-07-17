@@ -13,10 +13,12 @@ type Saq = { question: string; answer: string };
 export function QuizTaker({
   mcqs,
   saqs = [],
+  quizId,
   onExit,
 }: {
   mcqs: Mcq[];
   saqs?: Saq[];
+  quizId?: string;
   onExit: () => void;
 }) {
   const [choice, setChoice] = useState<Record<number, number>>({});
@@ -27,6 +29,20 @@ export function QuizTaker({
     [mcqs, choice]
   );
   const total = mcqs.length;
+
+  function handleSubmit() {
+    setSubmitted(true);
+    // Best-effort: the score is already shown from local state regardless of
+    // whether this save succeeds, so a failure here shouldn't block the user
+    // from seeing their result.
+    if (quizId && total > 0) {
+      fetch(`/api/quizzes/${quizId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ score: correct, total }),
+      }).catch(() => {});
+    }
+  }
 
   function handleRetake() {
     setChoice({});
@@ -100,7 +116,7 @@ export function QuizTaker({
       </ol>
 
       {!submitted && (
-        <Button onClick={() => setSubmitted(true)} disabled={Object.keys(choice).length === 0}>
+        <Button onClick={handleSubmit} disabled={Object.keys(choice).length === 0}>
           Submit
         </Button>
       )}
