@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
 import { BorderBeam } from "@/components/magicui/border-beam";
-import { Card } from "@/components/ui/card";
+import { GlowCard } from "@/components/ui/glow-card";
 
 const SECTIONS = [
   {
@@ -55,7 +55,9 @@ export default function DashboardPage() {
       <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {SECTIONS.map(({ href, label, icon: Icon, blurb }) => (
           <Link key={href} href={href} className="group">
-            <Card className="relative h-full overflow-hidden p-5 transition-transform duration-200 group-hover:-translate-y-1">
+            {/* GlowCard carries the jellyfish physics: cursor-tracked border
+                glow, squishy tilt toward the pointer, ripple on click. */}
+            <GlowCard className="p-5">
               <span
                 aria-hidden="true"
                 className="absolute inset-x-0 top-0 h-0.5 bg-accent-gradient opacity-0 transition-opacity duration-200 group-hover:opacity-100"
@@ -70,7 +72,7 @@ export default function DashboardPage() {
               {/* Beam colors come from --color-accent-from/-to, which flip
                   with the theme -- never hardcoded RGB. */}
               <BorderBeam />
-            </Card>
+            </GlowCard>
           </Link>
         ))}
       </div>

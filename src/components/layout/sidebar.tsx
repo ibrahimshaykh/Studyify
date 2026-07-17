@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { motion, useReducedMotion } from "framer-motion";
+import { motion, useReducedMotion, useSpring } from "framer-motion";
+import { useEffect, useRef, type ReactNode } from "react";
 import {
   LayoutDashboard,
   FileText,
@@ -13,6 +14,79 @@ import {
 } from "lucide-react";
 import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
 import { cn } from "@/lib/utils";
+
+/**
+ * Magnetic pull (px) for a nav item whose center is offset from the cursor
+ * by (dx, dy): zero at the center and at/beyond `radius`, peaking at
+ * `maxPull` halfway out, always pointing toward the cursor. The smooth
+ * zero-at-both-ends curve means there's no jump when the cursor crosses the
+ * proximity boundary.
+ */
+export function magneticOffset(
+  dx: number,
+  dy: number,
+  radius: number,
+  maxPull: number,
+): { x: number; y: number } {
+  const distance = Math.hypot(dx, dy);
+  if (distance === 0 || distance >= radius) return { x: 0, y: 0 };
+  const n = distance / radius;
+  const magnitude = 4 * maxPull * n * (1 - n);
+  return { x: (dx / distance) * magnitude, y: (dy / distance) * magnitude };
+}
+
+const MAGNET_RADIUS_PX = 100;
+const MAGNET_MAX_PULL_PX = 5;
+const MAGNET_SPRING = { stiffness: 320, damping: 22, mass: 0.5 };
+
+/**
+ * Wraps a nav item so it subtly drifts toward a nearby cursor and springs
+ * back when it leaves — the whole nav column is the listening area, so items
+ * start leaning before the pointer even reaches them.
+ */
+function MagneticItem({ children, disabled }: { children: ReactNode; disabled: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const x = useSpring(0, MAGNET_SPRING);
+  const y = useSpring(0, MAGNET_SPRING);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (disabled || !element) return;
+    const nav = element.closest("nav");
+    if (!nav) return;
+
+    function onPointerMove(event: PointerEvent) {
+      if (!element) return;
+      const rect = element.getBoundingClientRect();
+      const offset = magneticOffset(
+        event.clientX - (rect.left + rect.width / 2),
+        event.clientY - (rect.top + rect.height / 2),
+        MAGNET_RADIUS_PX,
+        MAGNET_MAX_PULL_PX,
+      );
+      x.set(offset.x);
+      y.set(offset.y);
+    }
+    function onPointerLeave() {
+      x.set(0);
+      y.set(0);
+    }
+
+    nav.addEventListener("pointermove", onPointerMove);
+    nav.addEventListener("pointerleave", onPointerLeave);
+    return () => {
+      nav.removeEventListener("pointermove", onPointerMove);
+      nav.removeEventListener("pointerleave", onPointerLeave);
+    };
+  }, [disabled, x, y]);
+
+  if (disabled) return <>{children}</>;
+  return (
+    <motion.div ref={ref} style={{ x, y }}>
+      {children}
+    </motion.div>
+  );
+}
 
 const links = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -36,8 +110,8 @@ export function Sidebar() {
         {links.map(({ href, label, icon: Icon }) => {
           const isActive = pathname === href;
           return (
+            <MagneticItem key={href} disabled={prefersReducedMotion === true}>
             <Link
-              key={href}
               href={href}
               aria-current={isActive ? "page" : undefined}
               className={cn(
@@ -71,6 +145,7 @@ export function Sidebar() {
                 <span className="relative ml-auto h-5 w-1 rounded-full bg-accent-gradient" />
               )}
             </Link>
+            </MagneticItem>
           );
         })}
       </div>

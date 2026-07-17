@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { UploadCloud } from "lucide-react";
+import { TentacleLoader } from "@/components/ui/tentacle-loader";
 import { cn } from "@/lib/utils";
 
 type UploadedNote = { _id: string; title: string; status: string };
@@ -89,7 +90,7 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: UploadedNote) =>
         disabled={uploading}
         className="sr-only"
       />
-      {uploading && <p className="relative text-sm text-muted-foreground">Uploading…</p>}
+      {uploading && <TentacleLoader label="Uploading" className="relative" />}
       {error && <p className="relative text-sm text-destructive">{error}</p>}
     </label>
   );

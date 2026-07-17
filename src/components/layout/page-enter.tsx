@@ -5,10 +5,12 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
 /**
- * Shared entrance for every dashboard page: a quick rise + fade + blur
- * dissolve, re-triggered on each route change (keyed by pathname) so
- * navigating between sections feels alive instead of content snapping in.
- * Fast enough (0.45s) to never make the app feel slower.
+ * Shared entrance for every dashboard page, timed like a jellyfish
+ * propulsion stroke: the panel rises and scales up on an underdamped spring
+ * — one soft overshoot-and-contract pulse — while opacity and blur dissolve
+ * on fast tweens. Re-triggered on each route change (keyed by pathname);
+ * the spring settles well under half a second, so it never makes the app
+ * feel slower.
  */
 export function PageEnter({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -21,9 +23,15 @@ export function PageEnter({ children }: { children: ReactNode }) {
   return (
     <motion.div
       key={pathname}
-      initial={{ opacity: 0, y: 12, filter: "blur(4px)" }}
-      animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-      transition={{ duration: 0.45, ease: "easeOut" }}
+      initial={{ opacity: 0, y: 14, scale: 0.97, filter: "blur(5px)" }}
+      animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+      transition={{
+        // Underdamped on purpose: the slight scale overshoot then settle IS
+        // the propulsion contraction.
+        default: { type: "spring", stiffness: 320, damping: 21, mass: 0.8 },
+        opacity: { duration: 0.3, ease: "easeOut" },
+        filter: { duration: 0.35, ease: "easeOut" },
+      }}
     >
       {children}
     </motion.div>

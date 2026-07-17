@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { StatTile } from "@/components/analytics/stat-tile";
 import { ActivityChart } from "@/components/analytics/activity-chart";
 import { BorderBeam } from "@/components/magicui/border-beam";
-import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { GlowCard } from "@/components/ui/glow-card";
+import { TentacleLoader } from "@/components/ui/tentacle-loader";
 
 type Analytics = {
   totals: {
@@ -53,7 +54,7 @@ export default function AnalyticsPage() {
   }
 
   if (error) return <p className="text-sm text-destructive">{error}</p>;
-  if (!data) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (!data) return <TentacleLoader label="Loading analytics" className="py-8" />;
 
   return (
     <div className="flex flex-col gap-6">
@@ -70,7 +71,7 @@ export default function AnalyticsPage() {
         <StatTile label="Longest streak" value={data.streak.longest} />
       </div>
 
-      <Card className="group relative overflow-hidden p-4 transition-transform duration-200 hover:-translate-y-0.5">
+      <GlowCard className="group p-4">
         <span
           aria-hidden="true"
           className="absolute inset-x-0 top-0 h-0.5 bg-accent-gradient opacity-0 transition-opacity duration-200 group-hover:opacity-100"
@@ -79,9 +80,11 @@ export default function AnalyticsPage() {
         <ActivityChart data={data.activity} />
         {/* Beam colors come from --color-accent-from/-to (theme tokens). */}
         <BorderBeam />
-      </Card>
+      </GlowCard>
 
-      <Card className="group relative flex flex-col gap-2 overflow-hidden p-4 transition-transform duration-200 hover:-translate-y-0.5">
+      {/* Clicks anywhere in this card -- including "Get insights" -- ripple
+          outward through the GlowCard like a disturbance in still water. */}
+      <GlowCard className="group flex flex-col gap-2 p-4">
         <span
           aria-hidden="true"
           className="absolute inset-x-0 top-0 h-0.5 bg-accent-gradient opacity-0 transition-opacity duration-200 group-hover:opacity-100"
@@ -92,9 +95,10 @@ export default function AnalyticsPage() {
             {loadingInsights ? "Thinking…" : insights ? "Refresh" : "Get insights"}
           </Button>
         </div>
+        {loadingInsights && <TentacleLoader label="Fetching insights" />}
         {insights && <p className="whitespace-pre-wrap text-sm">{insights}</p>}
         <BorderBeam />
-      </Card>
+      </GlowCard>
     </div>
   );
 }

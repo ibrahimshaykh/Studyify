@@ -1,6 +1,6 @@
-import { Card } from "@/components/ui/card";
 import { BorderBeam } from "@/components/magicui/border-beam";
 import { NumberTicker } from "@/components/magicui/number-ticker";
+import { GlowCard } from "@/components/ui/glow-card";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -24,7 +24,9 @@ export function StatTile({
   unit?: "bytes";
 }) {
   return (
-    <Card className="group relative flex flex-col gap-1 overflow-hidden p-4 transition-transform duration-200 hover:-translate-y-0.5">
+    // GlowCard replaces the old hover-lift: cursor-tracked border glow plus
+    // a squishy tilt toward the mouse with a soft organic wobble.
+    <GlowCard className="group flex flex-col gap-1 p-4">
       {/* Accent gradient hairline along the top edge, revealed on hover --
           the dashboard's quiet echo of the landing page's gradient identity. */}
       <span
@@ -38,6 +40,6 @@ export function StatTile({
       </p>
       {/* Beam colors come from --color-accent-from/-to (theme tokens). */}
       <BorderBeam />
-    </Card>
+    </GlowCard>
   );
 }
