@@ -160,6 +160,9 @@ function PlanktonField() {
     // indigo chart hues); re-read after the theme-toggle wave finishes so
     // the bloom follows the theme. Fallbacks match the dark-theme values.
     let palette = ["244, 114, 182", "251, 146, 60", "45, 212, 191", "129, 140, 248"];
+    // Pastel hues at dark-mode alphas nearly disappear on the light page, so
+    // the light theme draws the same jellies noticeably more opaque.
+    let alphaBoost = 1;
     function readColors() {
       const styles = getComputedStyle(document.documentElement);
       palette = [
@@ -168,6 +171,7 @@ function PlanktonField() {
         hexToRgbTriplet(styles.getPropertyValue("--chart-3"), "45, 212, 191"),
         hexToRgbTriplet(styles.getPropertyValue("--chart-4"), "129, 140, 248"),
       ];
+      alphaBoost = document.documentElement.classList.contains("dark") ? 1 : 1.7;
     }
     readColors();
 
@@ -211,24 +215,25 @@ function PlanktonField() {
         const py = y + p.oy;
         const rgb = palette[p.colorIndex];
         const r = p.radius;
+        const a = Math.min(0.85, p.alpha * alphaBoost);
         // Bell contraction: wide-and-flat <-> narrow-and-tall, like a resting
         // jellyfish pulse. Per-particle frequency + phase desyncs the bloom.
         const s = Math.sin(t * p.pulseFreq + p.phase);
         const bellW = r * (1 + 0.12 * s);
         const bellH = r * (1 - 0.1 * s);
 
-        // Soft bioluminescent halo -- a faint disc, far cheaper than
-        // canvas shadowBlur.
+        // Whisper of a halo -- tight and faint on purpose: any stronger and
+        // the glow reads as the subject instead of the jellyfish itself.
         ctx.beginPath();
-        ctx.arc(px, py, r * 2.8, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${rgb}, ${p.alpha * 0.13})`;
+        ctx.arc(px, py, r * 1.9, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${rgb}, ${a * 0.05})`;
         ctx.fill();
 
         // Three short tentacle strands, drawn first so the bell overlaps
         // their roots. They trail below and sway on the pulse rhythm.
         ctx.lineCap = "round";
         ctx.lineWidth = Math.max(0.6, r * 0.22);
-        ctx.strokeStyle = `rgba(${rgb}, ${p.alpha * 0.5})`;
+        ctx.strokeStyle = `rgba(${rgb}, ${a * 0.5})`;
         for (let i = -1; i <= 1; i++) {
           const baseX = px + i * bellW * 0.5;
           const sway = Math.sin(t * p.pulseFreq * 0.8 + p.phase + i * 1.7) * r * 0.6;
@@ -242,13 +247,13 @@ function PlanktonField() {
         ctx.beginPath();
         ctx.ellipse(px, py, bellW, bellH, 0, Math.PI, Math.PI * 2);
         ctx.closePath();
-        ctx.fillStyle = `rgba(${rgb}, ${p.alpha})`;
+        ctx.fillStyle = `rgba(${rgb}, ${a})`;
         ctx.fill();
 
         // Tiny bright core just under the bell crown.
         ctx.beginPath();
         ctx.arc(px, py - bellH * 0.3, r * 0.35, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255, 255, 255, ${p.alpha * 0.45})`;
+        ctx.fillStyle = `rgba(255, 255, 255, ${a * 0.4})`;
         ctx.fill();
       }
     }
