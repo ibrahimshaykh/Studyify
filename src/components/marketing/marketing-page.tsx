@@ -12,7 +12,7 @@ export default function MarketingPage() {
       <ScrollHeroScene />
       <Spotlight className="left-1/2 top-[-10rem] -translate-x-1/2" />
       <MarketingNav />
-      <main className="mx-auto flex min-h-[220vh] max-w-4xl flex-col items-center px-6 pb-32 pt-12 text-center">
+      <main className="mx-auto flex min-h-[220vh] max-w-4xl flex-col items-center px-6 pb-32 pt-4 text-center">
         <div className="relative flex flex-col items-center">
           {/* Soft page-background scrim so the hero copy stays readable
               over whatever the 3D scene puts behind it, in both themes,
