@@ -34,7 +34,10 @@ export default function DashboardLayout({
           plankton canvas, painted above the aurora, still behind content. */}
       <AbyssBackdrop />
       <Sidebar />
-      <div className="flex flex-1 flex-col">
+      {/* min-w-0 lets this column shrink to the space beside the rail on
+          narrow screens instead of pushing the page wider than the
+          viewport (flex items default to min-width: auto). */}
+      <div className="flex min-w-0 flex-1 flex-col">
         {/* Mostly-transparent glass: enough tint + blur that content stays
             readable scrolling underneath, but low enough opacity that the
             warm abyss backdrop shows through -- an opaque bg-background
@@ -43,7 +46,7 @@ export default function DashboardLayout({
           <ThemeToggle />
           <AccountMenu />
         </header>
-        <main className="flex-1 p-6">
+        <main className="flex-1 p-4 sm:p-6">
           <div className="mx-auto w-full max-w-6xl">
             <PageEnter>{children}</PageEnter>
           </div>

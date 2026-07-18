@@ -141,7 +141,7 @@ export function ChatInput({
           }}
           disabled={disabled}
           placeholder="Ask about your notes…"
-          className="flex-1 resize-none bg-transparent p-2 text-sm placeholder:text-muted-foreground focus:outline-none"
+          className="min-w-0 flex-1 resize-none bg-transparent p-2 text-sm placeholder:text-muted-foreground focus:outline-none"
           rows={2}
         />
         <Button

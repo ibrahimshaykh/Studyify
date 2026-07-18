@@ -143,6 +143,11 @@
   }
   html {
     @apply font-sans;
+    /* Decorative fixed layers (aurora glows, backdrop) register as
+       horizontal overflow in Chromium; clip (not hidden) discards it
+       without creating a scroll container, so position: sticky keeps
+       working. Prevents sideways scroll on phones. */
+    overflow-x: clip;
     /* Themed scrollbars: thin, invisible track, quiet muted thumb. The
        browser-default chunky grey bars broke the abyss look (scrollbar-color
        inherits, so this one declaration covers every scroll container and

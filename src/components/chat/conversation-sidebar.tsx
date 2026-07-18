@@ -11,6 +11,7 @@ export function ConversationSidebar({
   onNew,
   onDelete,
   loading = false,
+  className,
 }: {
   conversations: ConversationSummary[];
   activeId: string | null;
@@ -18,9 +19,15 @@ export function ConversationSidebar({
   onNew: () => void;
   onDelete: (id: string) => void;
   loading?: boolean;
+  className?: string;
 }) {
   return (
-    <div className="flex w-64 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-border p-3">
+    <div
+      className={cn(
+        "flex w-64 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-border p-3",
+        className
+      )}
+    >
       <Button onClick={onNew} className="mb-2 bg-accent-gradient text-white hover:opacity-90">
         New chat
       </Button>

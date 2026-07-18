@@ -25,7 +25,7 @@ const clerkAppearance = {
 
 export default function SignUpPage() {
   return (
-    <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-border bg-card/60 p-10 backdrop-blur-md">
+    <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-border bg-card/60 p-4 backdrop-blur-md sm:p-10">
       <SignUp appearance={clerkAppearance} />
       <BorderBeam />
     </div>

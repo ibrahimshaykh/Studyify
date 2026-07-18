@@ -108,12 +108,27 @@ export function Sidebar() {
   const pathname = usePathname();
   const prefersReducedMotion = useReducedMotion();
   const [collapsed, setCollapsed] = useState(false);
+  const [isNarrow, setIsNarrow] = useState(false);
 
   // localStorage is read after mount (not in the initializer) so the
   // server-rendered expanded sidebar never mismatches on hydration.
   useEffect(() => {
     setCollapsed(localStorage.getItem(COLLAPSE_STORAGE_KEY) === "true");
   }, []);
+
+  // On phone-width screens the expanded 256px rail would eat two-thirds of
+  // the viewport, so narrow screens always get the compact icon rail and
+  // the expand toggle disappears (the stored preference still applies once
+  // the screen is wide again).
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsNarrow(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  const railCollapsed = collapsed || isNarrow;
 
   function toggleCollapsed() {
     setCollapsed((current) => {
@@ -133,24 +148,26 @@ export function Sidebar() {
     <motion.nav
       className="flex shrink-0 flex-col self-stretch border-r border-sidebar-border bg-sidebar/70 p-4"
       initial={false}
-      animate={{ width: collapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH }}
+      animate={{ width: railCollapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH }}
       transition={prefersReducedMotion ? { duration: 0 } : WIDTH_SPRING}
     >
-      <div className={cn("mb-6 flex items-center gap-2", collapsed ? "justify-center" : "justify-between px-2")}>
-        {!collapsed && (
+      <div className={cn("mb-6 flex items-center gap-2", railCollapsed ? "justify-center" : "justify-between px-2")}>
+        {!railCollapsed && (
           <Link href="/dashboard" aria-label="Studify" className="text-xl font-semibold">
             <AnimatedGradientText>Studify</AnimatedGradientText>
           </Link>
         )}
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-border/60 bg-card/50 text-muted-foreground transition-colors hover:border-accent-from/50 hover:text-foreground"
-        >
-          {collapsed ? <PanelLeftOpen className="h-4.5 w-4.5" /> : <PanelLeftClose className="h-4.5 w-4.5" />}
-        </button>
+        {!isNarrow && (
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-expanded={!railCollapsed}
+            aria-label={railCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-border/60 bg-card/50 text-muted-foreground transition-colors hover:border-accent-from/50 hover:text-foreground"
+          >
+            {railCollapsed ? <PanelLeftOpen className="h-4.5 w-4.5" /> : <PanelLeftClose className="h-4.5 w-4.5" />}
+          </button>
+        )}
       </div>
       <div className="flex flex-col gap-1.5">
         {links.map(({ href, label, icon: Icon }) => {
@@ -163,7 +180,7 @@ export function Sidebar() {
               aria-label={label}
               className={cn(
                 "group relative flex items-center gap-3 rounded-xl text-sm font-medium",
-                collapsed ? "justify-center p-2" : "px-2.5 py-2",
+                railCollapsed ? "justify-center p-2" : "px-2.5 py-2",
                 isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -193,7 +210,7 @@ export function Sidebar() {
               >
                 <Icon className="h-4.5 w-4.5 transition-transform duration-200 group-hover:scale-110" />
               </span>
-              {!collapsed && (
+              {!railCollapsed && (
                 <>
                   <span className="relative">{label}</span>
                   {/* Accent tick that marks the active section, echoing the
@@ -205,7 +222,7 @@ export function Sidebar() {
               )}
               {/* Collapsed rail: a rounded glass tooltip in place of the
                   browser's sharp-cornered native title box. */}
-              {collapsed && (
+              {railCollapsed && (
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute left-full top-1/2 z-20 ml-3 -translate-y-1/2 whitespace-nowrap rounded-xl border border-border bg-popover px-3 py-1.5 text-xs font-medium text-popover-foreground opacity-0 shadow-[0_8px_24px_rgb(0_0_0/0.25),0_0_12px_var(--color-accent-glow)] transition-opacity duration-150 group-hover:opacity-100"

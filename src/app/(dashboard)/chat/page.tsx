@@ -34,6 +34,9 @@ export default function ChatPage() {
   const [loaded, setLoaded] = useState(
     () => readCache<ConversationSummary[]>("api:/api/chat/conversations") !== undefined
   );
+  // Phone layout: the conversation list lives in an overlay drawer instead
+  // of a fixed 256px pane that would crush the chat area.
+  const [listOpen, setListOpen] = useState(false);
 
   const setConversations = useCallback(
     (next: ConversationSummary[] | ((prev: ConversationSummary[]) => ConversationSummary[])) => {
@@ -151,6 +154,7 @@ export default function ChatPage() {
     // auto height the whole page scrolled under the sticky header instead.
     <div className="flex h-[calc(100dvh-7.25rem)]">
       <ConversationSidebar
+        className="hidden md:flex"
         conversations={conversations}
         activeId={activeId}
         onSelect={selectConversation}
@@ -158,7 +162,39 @@ export default function ChatPage() {
         onDelete={deleteConversation}
         loading={!loaded}
       />
+      {/* Phone drawer: same list as an overlay, closing after any action. */}
+      {listOpen && (
+        <div className="fixed inset-0 z-30 md:hidden">
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-black/50"
+            onClick={() => setListOpen(false)}
+          />
+          <ConversationSidebar
+            className="absolute inset-y-0 left-0 w-72 border-r border-border bg-background shadow-2xl"
+            conversations={conversations}
+            activeId={activeId}
+            onSelect={(id) => {
+              void selectConversation(id);
+              setListOpen(false);
+            }}
+            onNew={() => {
+              startNewConversation();
+              setListOpen(false);
+            }}
+            onDelete={deleteConversation}
+            loading={!loaded}
+          />
+        </div>
+      )}
       <div className="flex min-w-0 flex-1 flex-col gap-4 p-4">
+        <button
+          type="button"
+          onClick={() => setListOpen(true)}
+          className="self-start rounded-lg border border-border bg-card/60 px-3 py-1.5 text-xs text-foreground transition-colors duration-150 hover:border-accent-from/60 md:hidden"
+        >
+          Chats
+        </button>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
           {messages.map((m, i) => (
             <ChatMessage key={i} message={m} />
