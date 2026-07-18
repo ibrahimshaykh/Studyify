@@ -44,3 +44,6 @@ docs/
 # Local test artifacts (Playwright traces/screenshots, audit captures)
 .playwright-mcp/
 audit-*.jpeg
+
+# Planning docs folder (lives outside the repo, ignored in case it ever moves in)
+mds/
