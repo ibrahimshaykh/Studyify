@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 type ConversationSummary = { _id: string; title: string; updatedAt: string };
@@ -9,18 +10,23 @@ export function ConversationSidebar({
   onSelect,
   onNew,
   onDelete,
+  loading = false,
 }: {
   conversations: ConversationSummary[];
   activeId: string | null;
   onSelect: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
+  loading?: boolean;
 }) {
   return (
     <div className="flex w-64 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-border p-3">
       <Button onClick={onNew} className="mb-2 bg-accent-gradient text-white hover:opacity-90">
         New chat
       </Button>
+      {loading &&
+        conversations.length === 0 &&
+        Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-9 w-full rounded-lg" />)}
       {conversations.map((c) => {
         const isActive = c._id === activeId;
         return (

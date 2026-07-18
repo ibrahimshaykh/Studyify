@@ -7,6 +7,7 @@ import { BorderBeam } from "@/components/magicui/border-beam";
 import { Button } from "@/components/ui/button";
 import { GlowCard } from "@/components/ui/glow-card";
 import { TentacleLoader } from "@/components/ui/tentacle-loader";
+import { Skeleton } from "@/components/ui/skeleton";
 import { readCache, writeCache } from "@/lib/client-cache";
 
 type Analytics = {
@@ -60,7 +61,27 @@ export default function AnalyticsPage() {
   }
 
   if (error) return <p className="text-sm text-destructive">{error}</p>;
-  if (!data) return <TentacleLoader label="Loading analytics" className="py-8" />;
+  if (!data) {
+    // Skeleton mirroring the real layout, so the page appears instantly and
+    // only the numbers visibly load in.
+    return (
+      <div className="flex flex-col gap-6">
+        <h1 className="text-2xl font-semibold">Analytics</h1>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {Array.from({ length: 8 }, (_, i) => (
+            <Skeleton key={i} className="h-[86px] w-full" />
+          ))}
+        </div>
+        <div className="relative">
+          <Skeleton className="h-64 w-full" />
+          <div className="absolute inset-0 flex items-center justify-center">
+            <TentacleLoader label="Loading analytics" />
+          </div>
+        </div>
+        <Skeleton className="h-28 w-full" />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6">

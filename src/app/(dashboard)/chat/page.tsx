@@ -30,6 +30,10 @@ export default function ChatPage() {
     () => readCache<ModelInfo[]>("api:/api/chat/models") ?? []
   );
   const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL);
+  // Sidebar skeletons show only on the true first visit (nothing cached yet).
+  const [loaded, setLoaded] = useState(
+    () => readCache<ConversationSummary[]>("api:/api/chat/conversations") !== undefined
+  );
 
   const setConversations = useCallback(
     (next: ConversationSummary[] | ((prev: ConversationSummary[]) => ConversationSummary[])) => {
@@ -44,6 +48,7 @@ export default function ChatPage() {
     const res = await fetch("/api/chat/conversations");
     const body = await res.json();
     setConversations(body.conversations ?? []);
+    setLoaded(true);
   }, [setConversations]);
 
   useEffect(() => {
@@ -151,6 +156,7 @@ export default function ChatPage() {
         onSelect={selectConversation}
         onNew={startNewConversation}
         onDelete={deleteConversation}
+        loading={!loaded}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-4 p-4">
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">

@@ -7,6 +7,7 @@ import { BorderBeam } from "@/components/magicui/border-beam";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { GeneratingIndicator } from "@/components/ui/generating-indicator";
+import { Skeleton } from "@/components/ui/skeleton";
 import { downloadSummaryPdf } from "@/lib/summaries/pdf";
 import { downloadSummaryCsv } from "@/lib/summaries/csv";
 import { readCache, writeCache } from "@/lib/client-cache";
@@ -30,6 +31,8 @@ export default function SummariesPage() {
   );
   const [generatingNoteId, setGeneratingNoteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Skeletons show only on the true first visit (nothing cached yet).
+  const [loaded, setLoaded] = useState(() => readCache<Summary[]>("api:/api/summaries") !== undefined);
 
   const setSummaries = useCallback((next: Summary[] | ((prev: Summary[]) => Summary[])) => {
     setSummariesState((prev) =>
@@ -43,6 +46,7 @@ export default function SummariesPage() {
     const summariesBody = await summariesRes.json();
     setNotes(writeCache("api:/api/notes", notesBody.notes ?? []));
     setSummaries(summariesBody.summaries ?? []);
+    setLoaded(true);
   }, [setSummaries]);
 
   useEffect(() => {
@@ -124,7 +128,12 @@ export default function SummariesPage() {
         <BorderBeam />
       </Card>
 
-      {notesWithNames.length === 0 ? (
+      {!loaded && notesWithNames.length === 0 ? (
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-40 w-full" />
+          <Skeleton className="h-40 w-full" />
+        </div>
+      ) : notesWithNames.length === 0 ? (
         <Card className="relative flex flex-col items-center gap-2 overflow-hidden p-10 text-center">
           <span
             aria-hidden="true"

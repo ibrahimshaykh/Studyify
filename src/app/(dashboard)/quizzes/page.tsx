@@ -8,6 +8,7 @@ import { BorderBeam } from "@/components/magicui/border-beam";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { GeneratingIndicator } from "@/components/ui/generating-indicator";
+import { Skeleton } from "@/components/ui/skeleton";
 import { readCache, writeCache } from "@/lib/client-cache";
 
 type Note = { _id: string; title: string; status: "processing" | "ready" | "failed" };
@@ -25,6 +26,8 @@ export default function QuizzesPage() {
   const [generatingNoteId, setGeneratingNoteId] = useState<string | null>(null);
   const [addingMore, setAddingMore] = useState<{ quizId: string; kind: "mcq" | "saq" } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Skeletons show only on the true first visit (nothing cached yet).
+  const [loaded, setLoaded] = useState(() => readCache<Quiz[]>("api:/api/quizzes") !== undefined);
 
   const setQuizzes = useCallback((next: Quiz[] | ((prev: Quiz[]) => Quiz[])) => {
     setQuizzesState((prev) =>
@@ -38,6 +41,7 @@ export default function QuizzesPage() {
     const quizzesBody = await quizzesRes.json();
     setNotes(writeCache("api:/api/notes", notesBody.notes ?? []));
     setQuizzes(quizzesBody.quizzes ?? []);
+    setLoaded(true);
   }, [setQuizzes]);
 
   useEffect(() => {
@@ -154,15 +158,22 @@ export default function QuizzesPage() {
         <BorderBeam />
       </Card>
 
-      <QuizList
-        quizzes={quizzes.map((q) => ({ ...q, noteName: q.noteName ?? notes.find((n) => n._id === q.noteId)?.title }))}
-        onTake={(quiz) => setActiveQuiz(quizzes.find((q) => q._id === quiz._id) ?? null)}
-        onDelete={deleteQuiz}
-        onRegenerate={generateQuiz}
-        onAddMore={addMore}
-        regeneratingNoteId={generatingNoteId}
-        addingMore={addingMore}
-      />
+      {!loaded && quizzes.length === 0 ? (
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-[74px] w-full" />
+          <Skeleton className="h-[74px] w-full" />
+        </div>
+      ) : (
+        <QuizList
+          quizzes={quizzes.map((q) => ({ ...q, noteName: q.noteName ?? notes.find((n) => n._id === q.noteId)?.title }))}
+          onTake={(quiz) => setActiveQuiz(quizzes.find((q) => q._id === quiz._id) ?? null)}
+          onDelete={deleteQuiz}
+          onRegenerate={generateQuiz}
+          onAddMore={addMore}
+          regeneratingNoteId={generatingNoteId}
+          addingMore={addingMore}
+        />
+      )}
     </div>
   );
 }
