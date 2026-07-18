@@ -35,7 +35,11 @@ export default function DashboardLayout({
       <AbyssBackdrop />
       <Sidebar />
       <div className="flex flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex items-center justify-end gap-3 border-b border-border/60 bg-background p-4">
+        {/* Mostly-transparent glass: enough tint + blur that content stays
+            readable scrolling underneath, but low enough opacity that the
+            warm abyss backdrop shows through -- an opaque bg-background
+            here read as a dead black strip against the themed page. */}
+        <header className="sticky top-0 z-10 flex items-center justify-end gap-3 border-b border-border/40 bg-background/30 p-4 backdrop-blur-md">
           <ThemeToggle />
           <AccountMenu />
         </header>
