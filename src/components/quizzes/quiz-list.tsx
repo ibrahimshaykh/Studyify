@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BrainCircuit } from "lucide-react";
+import { BrainCircuit, Minus, Plus } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
@@ -10,6 +10,62 @@ type Quiz = { _id: string; noteId: string; noteName?: string; mcqs: unknown[]; s
 // Matches the API's per-request MORE_MAX.
 const ADD_MIN = 1;
 const ADD_MAX = 50;
+
+const clampCount = (n: number) => Math.max(ADD_MIN, Math.min(ADD_MAX, n));
+
+/** Themed [-] [count] [+] stepper; the field also accepts typed values. */
+function CountStepper({
+  id,
+  label,
+  value,
+  count,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  count: number;
+  onChange: (next: string) => void;
+}) {
+  const stepButtonClass =
+    "flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-card/60 text-muted-foreground transition-colors duration-150 hover:border-accent-from/60 hover:text-foreground disabled:opacity-40 disabled:hover:border-border disabled:hover:text-muted-foreground";
+
+  return (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        aria-label={`Fewer ${label}`}
+        disabled={count <= ADD_MIN}
+        onClick={() => onChange(String(clampCount(count - 1)))}
+        className={stepButtonClass}
+      >
+        <Minus aria-hidden="true" className="h-3.5 w-3.5" />
+      </button>
+      <label htmlFor={id} className="sr-only">
+        Number of {label} to add
+      </label>
+      <input
+        id={id}
+        type="number"
+        min={ADD_MIN}
+        max={ADD_MAX}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={() => onChange(String(count))}
+        className="h-8 w-14 rounded-lg border border-border bg-card/60 px-2 text-center text-xs text-foreground transition-colors duration-150 focus:border-accent-from/60 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+      />
+      <button
+        type="button"
+        aria-label={`More ${label}`}
+        disabled={count >= ADD_MAX}
+        onClick={() => onChange(String(clampCount(count + 1)))}
+        className={stepButtonClass}
+      >
+        <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
 
 function QuizRow({
   quiz,
@@ -32,13 +88,10 @@ function QuizRow({
 }) {
   // Each kind gets its own count so users can add, say, 20 questions but
   // only 5 short answers.
-  const [mcqInput, setMcqInput] = useState("10");
+  const [mcqInput, setMcqInput] = useState("15");
   const [saqInput, setSaqInput] = useState("5");
-  const mcqCount = Math.max(ADD_MIN, Math.min(ADD_MAX, parseInt(mcqInput, 10) || ADD_MIN));
-  const saqCount = Math.max(ADD_MIN, Math.min(ADD_MAX, parseInt(saqInput, 10) || ADD_MIN));
-
-  const countFieldClass =
-    "h-8 w-16 rounded-lg border border-border bg-card/60 px-2 text-center text-xs text-foreground transition-colors duration-150 focus:border-accent-from/60 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
+  const mcqCount = clampCount(parseInt(mcqInput, 10) || ADD_MIN);
+  const saqCount = clampCount(parseInt(saqInput, 10) || ADD_MIN);
 
   return (
     <Card className="group relative flex flex-col gap-3 overflow-hidden p-4 transition-transform duration-200 hover:-translate-y-0.5">
@@ -81,18 +134,12 @@ function QuizRow({
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
         <div className="flex items-center gap-2">
-          <label htmlFor={`add-mcq-${quiz._id}`} className="sr-only">
-            Number of multiple-choice questions to add
-          </label>
-          <input
+          <CountStepper
             id={`add-mcq-${quiz._id}`}
-            type="number"
-            min={ADD_MIN}
-            max={ADD_MAX}
+            label="questions"
             value={mcqInput}
-            onChange={(e) => setMcqInput(e.target.value)}
-            onBlur={() => setMcqInput(String(mcqCount))}
-            className={countFieldClass}
+            count={mcqCount}
+            onChange={setMcqInput}
           />
           <Button
             size="sm"
@@ -100,22 +147,16 @@ function QuizRow({
             disabled={addingMcq}
             onClick={() => onAddMore(quiz.noteId, quiz._id, "mcq", mcqCount)}
           >
-            {addingMcq ? "Adding…" : "+ questions"}
+            {addingMcq ? "Adding…" : "Add questions"}
           </Button>
         </div>
         <div className="flex items-center gap-2">
-          <label htmlFor={`add-saq-${quiz._id}`} className="sr-only">
-            Number of short-answer questions to add
-          </label>
-          <input
+          <CountStepper
             id={`add-saq-${quiz._id}`}
-            type="number"
-            min={ADD_MIN}
-            max={ADD_MAX}
+            label="short answers"
             value={saqInput}
-            onChange={(e) => setSaqInput(e.target.value)}
-            onBlur={() => setSaqInput(String(saqCount))}
-            className={countFieldClass}
+            count={saqCount}
+            onChange={setSaqInput}
           />
           <Button
             size="sm"
@@ -123,7 +164,7 @@ function QuizRow({
             disabled={addingSaq}
             onClick={() => onAddMore(quiz.noteId, quiz._id, "saq", saqCount)}
           >
-            {addingSaq ? "Adding…" : "+ short answers"}
+            {addingSaq ? "Adding…" : "Add short answers"}
           </Button>
         </div>
       </div>
