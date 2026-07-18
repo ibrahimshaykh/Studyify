@@ -30,10 +30,15 @@ function QuizRow({
   addingMcq: boolean;
   addingSaq: boolean;
 }) {
-  // The user picks how many questions to add; one shared count feeds both
-  // the MCQ and SAQ buttons.
-  const [countInput, setCountInput] = useState("10");
-  const count = Math.max(ADD_MIN, Math.min(ADD_MAX, parseInt(countInput, 10) || ADD_MIN));
+  // Each kind gets its own count so users can add, say, 20 questions but
+  // only 5 short answers.
+  const [mcqInput, setMcqInput] = useState("10");
+  const [saqInput, setSaqInput] = useState("5");
+  const mcqCount = Math.max(ADD_MIN, Math.min(ADD_MAX, parseInt(mcqInput, 10) || ADD_MIN));
+  const saqCount = Math.max(ADD_MIN, Math.min(ADD_MAX, parseInt(saqInput, 10) || ADD_MIN));
+
+  const countFieldClass =
+    "h-8 w-16 rounded-lg border border-border bg-card/60 px-2 text-center text-xs text-foreground transition-colors duration-150 focus:border-accent-from/60 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
 
   return (
     <Card className="group relative flex flex-col gap-3 overflow-hidden p-4 transition-transform duration-200 hover:-translate-y-0.5">
@@ -74,37 +79,53 @@ function QuizRow({
           </Button>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span>Add more:</span>
-        <label htmlFor={`add-count-${quiz._id}`} className="sr-only">
-          Number of questions to add
-        </label>
-        <input
-          id={`add-count-${quiz._id}`}
-          type="number"
-          min={ADD_MIN}
-          max={ADD_MAX}
-          value={countInput}
-          onChange={(e) => setCountInput(e.target.value)}
-          onBlur={() => setCountInput(String(count))}
-          className="h-8 w-16 rounded-lg border border-border bg-card/60 px-2 text-center text-xs text-foreground transition-colors duration-150 focus:border-accent-from/60 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-        />
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={addingMcq}
-          onClick={() => onAddMore(quiz.noteId, quiz._id, "mcq", count)}
-        >
-          {addingMcq ? "Adding…" : "+ questions"}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={addingSaq}
-          onClick={() => onAddMore(quiz.noteId, quiz._id, "saq", count)}
-        >
-          {addingSaq ? "Adding…" : "+ short answers"}
-        </Button>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2">
+          <label htmlFor={`add-mcq-${quiz._id}`} className="sr-only">
+            Number of multiple-choice questions to add
+          </label>
+          <input
+            id={`add-mcq-${quiz._id}`}
+            type="number"
+            min={ADD_MIN}
+            max={ADD_MAX}
+            value={mcqInput}
+            onChange={(e) => setMcqInput(e.target.value)}
+            onBlur={() => setMcqInput(String(mcqCount))}
+            className={countFieldClass}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={addingMcq}
+            onClick={() => onAddMore(quiz.noteId, quiz._id, "mcq", mcqCount)}
+          >
+            {addingMcq ? "Adding…" : "+ questions"}
+          </Button>
+        </div>
+        <div className="flex items-center gap-2">
+          <label htmlFor={`add-saq-${quiz._id}`} className="sr-only">
+            Number of short-answer questions to add
+          </label>
+          <input
+            id={`add-saq-${quiz._id}`}
+            type="number"
+            min={ADD_MIN}
+            max={ADD_MAX}
+            value={saqInput}
+            onChange={(e) => setSaqInput(e.target.value)}
+            onBlur={() => setSaqInput(String(saqCount))}
+            className={countFieldClass}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={addingSaq}
+            onClick={() => onAddMore(quiz.noteId, quiz._id, "saq", saqCount)}
+          >
+            {addingSaq ? "Adding…" : "+ short answers"}
+          </Button>
+        </div>
       </div>
     </Card>
   );
