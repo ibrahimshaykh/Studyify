@@ -1,8 +1,104 @@
 "use client";
 
-import { useState } from "react";
-import { SendHorizontal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, SendHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+/**
+ * Hand-rolled listbox instead of a native <select>: the OS renders a native
+ * select's option popup with its own chrome (a flat white panel on Windows)
+ * that no CSS reaches, which clashed with the dark glass theme. Options
+ * carry proper listbox/option roles so the picker stays accessible.
+ */
+function ModelPicker({
+  models,
+  selectedModel,
+  onModelChange,
+  disabled,
+}: {
+  models: { id: string; label: string }[];
+  selectedModel: string;
+  onModelChange: (id: string) => void;
+  disabled: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: PointerEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const selectedLabel = models.find((m) => m.id === selectedModel)?.label ?? selectedModel;
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        aria-label="Model"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen((current) => !current)}
+        className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card/60 px-2.5 text-xs text-foreground transition-colors duration-150 hover:border-accent-from/60 focus:outline-none focus-visible:border-accent-from/60 disabled:opacity-50"
+      >
+        {selectedLabel}
+        <ChevronDown
+          aria-hidden="true"
+          className={cn(
+            "h-3.5 w-3.5 text-muted-foreground transition-transform duration-150",
+            open && "rotate-180"
+          )}
+        />
+      </button>
+      {open && (
+        <ul
+          role="listbox"
+          aria-label="Models"
+          className="absolute bottom-full left-0 z-20 mb-2 min-w-40 overflow-hidden rounded-xl border border-border bg-popover/95 p-1 shadow-[0_8px_24px_rgb(0_0_0/0.25),0_0_12px_var(--color-accent-glow)] backdrop-blur-md"
+        >
+          {models.map((m) => {
+            const isSelected = m.id === selectedModel;
+            return (
+              <li key={m.id}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    onModelChange(m.id);
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors duration-150 hover:bg-accent/60",
+                    isSelected ? "text-foreground" : "text-muted-foreground"
+                  )}
+                >
+                  {m.label}
+                  {isSelected && (
+                    <span aria-hidden="true" className="h-3.5 w-1 rounded-full bg-accent-gradient" />
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export function ChatInput({
   onSend,
@@ -58,23 +154,12 @@ export function ChatInput({
         </Button>
       </div>
       <div className="flex items-center gap-2 px-1">
-        <label htmlFor="chat-model" className="sr-only">
-          Model
-        </label>
-        <select
-          id="chat-model"
-          aria-label="Model"
-          value={selectedModel}
+        <ModelPicker
+          models={models}
+          selectedModel={selectedModel}
+          onModelChange={onModelChange}
           disabled={disabled}
-          onChange={(e) => onModelChange(e.target.value)}
-          className="h-8 rounded-lg border border-border bg-card/60 px-2 text-xs text-foreground focus:outline-none focus:border-accent-from/60"
-        >
-          {models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-            </option>
-          ))}
-        </select>
+        />
       </div>
     </div>
   );
