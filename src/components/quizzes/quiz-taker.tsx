@@ -23,6 +23,7 @@ export function QuizTaker({
 }) {
   const [choice, setChoice] = useState<Record<number, number>>({});
   const [submitted, setSubmitted] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   const correct = useMemo(
     () => mcqs.reduce((acc, q, i) => acc + (choice[i] === q.correctIndex ? 1 : 0), 0),
@@ -30,23 +31,36 @@ export function QuizTaker({
   );
   const total = mcqs.length;
 
-  function handleSubmit() {
-    setSubmitted(true);
-    // Best-effort: the score is already shown from local state regardless of
-    // whether this save succeeds, so a failure here shouldn't block the user
-    // from seeing their result.
-    if (quizId && total > 0) {
-      fetch(`/api/quizzes/${quizId}`, {
+  // Persists the attempt for the Analytics quiz-performance card. The score
+  // is already shown from local state either way, but a silent drop here
+  // would make attempts vanish from Analytics with no explanation — so
+  // failures surface an inline notice with a retry. SAQ-only quizzes (total
+  // of 0 MCQs) record nothing: short answers aren't auto-graded, so there's
+  // no score to save.
+  async function persistAttempt() {
+    if (!quizId || total === 0) return;
+    setSaveFailed(false);
+    try {
+      const res = await fetch(`/api/quizzes/${quizId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ score: correct, total }),
-      }).catch(() => {});
+      });
+      if (!res.ok) throw new Error(`save failed: ${res.status}`);
+    } catch {
+      setSaveFailed(true);
     }
+  }
+
+  function handleSubmit() {
+    setSubmitted(true);
+    void persistAttempt();
   }
 
   function handleRetake() {
     setChoice({});
     setSubmitted(false);
+    setSaveFailed(false);
   }
 
   return (
@@ -64,6 +78,14 @@ export function QuizTaker({
             </p>
           </div>
           <div className="flex items-center gap-4">
+            {saveFailed && (
+              <p className="text-xs text-destructive">
+                Score shown, but it couldn&apos;t be saved to your stats.{" "}
+                <button type="button" onClick={() => void persistAttempt()} className="underline">
+                  Retry
+                </button>
+              </p>
+            )}
             <AnimatedGradientText className="text-2xl font-bold">
               {total ? Math.round((correct / total) * 100) : 0}%
             </AnimatedGradientText>
@@ -116,7 +138,11 @@ export function QuizTaker({
       </ol>
 
       {!submitted && (
-        <Button onClick={handleSubmit} disabled={Object.keys(choice).length === 0}>
+        <Button
+          onClick={handleSubmit}
+          disabled={Object.keys(choice).length === 0}
+          className="bg-accent-gradient text-white hover:opacity-90"
+        >
           Submit
         </Button>
       )}
