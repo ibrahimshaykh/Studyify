@@ -125,7 +125,10 @@ export default function ChatPage() {
   }
 
   return (
-    <div className="flex h-full">
+    // Fixed height (viewport minus header + main padding) so messages scroll
+    // INSIDE this pane and the input stays pinned at the bottom -- with an
+    // auto height the whole page scrolled under the sticky header instead.
+    <div className="flex h-[calc(100dvh-7.25rem)]">
       <ConversationSidebar
         conversations={conversations}
         activeId={activeId}
@@ -133,8 +136,8 @@ export default function ChatPage() {
         onNew={startNewConversation}
         onDelete={deleteConversation}
       />
-      <div className="flex flex-1 flex-col gap-4 p-4">
-        <div className="flex-1 space-y-3 overflow-y-auto">
+      <div className="flex min-w-0 flex-1 flex-col gap-4 p-4">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
           {messages.map((m, i) => (
             <ChatMessage key={i} message={m} />
           ))}

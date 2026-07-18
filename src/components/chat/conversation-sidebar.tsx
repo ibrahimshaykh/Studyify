@@ -17,8 +17,8 @@ export function ConversationSidebar({
   onDelete: (id: string) => void;
 }) {
   return (
-    <div className="flex w-64 flex-col gap-1.5 border-r border-border p-3">
-      <Button onClick={onNew} className="mb-2">
+    <div className="flex w-64 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-border p-3">
+      <Button onClick={onNew} className="mb-2 bg-accent-gradient text-white hover:opacity-90">
         New chat
       </Button>
       {conversations.map((c) => {
