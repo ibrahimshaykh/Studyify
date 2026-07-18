@@ -126,8 +126,12 @@ export function Sidebar() {
     // No overflow-hidden here: the collapsed rail's hover tooltips extend
     // past the nav's right edge and must not be clipped. Nothing inside is
     // wider than the rail while collapsed (labels are unmounted).
+    // No h-full here: a percentage height against the auto-height flex parent
+    // collapses to the content's own height, so the rail's background used to
+    // stop partway down the page with a hard corner. Flexbox's default
+    // align-items: stretch is what actually pins it to the full column.
     <motion.nav
-      className="flex h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar/70 p-4"
+      className="flex shrink-0 flex-col self-stretch border-r border-sidebar-border bg-sidebar/70 p-4"
       initial={false}
       animate={{ width: collapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH }}
       transition={prefersReducedMotion ? { duration: 0 } : WIDTH_SPRING}
