@@ -58,17 +58,24 @@ export function relaxToward(
   return current + (target - current) * (1 - Math.exp(-rate * dt));
 }
 
-const PLANKTON_COUNT = 110;
+// Fewer particles than the old dot field (110): each jelly draws a bell,
+// glow, core, and three tentacle strokes, so 70 keeps the frame cost at
+// roughly the old level.
+const PLANKTON_COUNT = 70;
 const RISE_SPEED_MIN = 0.006;
 const RISE_SPEED_MAX = 0.028;
 const WOBBLE_AMP_MIN = 0.004;
 const WOBBLE_AMP_MAX = 0.016;
 const WOBBLE_FREQ_MIN = 0.15;
 const WOBBLE_FREQ_MAX = 0.5;
-const RADIUS_MIN_PX = 0.7;
-const RADIUS_MAX_PX = 2.1;
-const ALPHA_MIN = 0.2;
+// Bell radius: clearly bigger than the old 0.7-2.1px dots so the jellyfish
+// silhouette reads, but still small enough to stay ambient backdrop.
+const RADIUS_MIN_PX = 2.2;
+const RADIUS_MAX_PX = 4.2;
+const ALPHA_MIN = 0.28;
 const ALPHA_MAX = 0.6;
+const PULSE_FREQ_MIN = 1.2;
+const PULSE_FREQ_MAX = 2.4;
 // Cursor influence: how far (px) the warp reaches and how far a particle at
 // the cursor's exact position would be displaced.
 const CURSOR_RADIUS_PX = 130;
@@ -88,7 +95,10 @@ type Plankton = {
   phase: number;
   radius: number;
   alpha: number;
-  accent: boolean;
+  // Index into the theme palette (accent pink/orange + teal/indigo).
+  colorIndex: number;
+  // Bell contraction rhythm, per-jelly so the bloom never pulses in sync.
+  pulseFreq: number;
   // Persistent cursor displacement (px), eased each frame via relaxToward.
   ox: number;
   oy: number;
@@ -98,7 +108,7 @@ function randomInRange(min: number, max: number): number {
   return min + Math.random() * (max - min);
 }
 
-function createPlankton(): Plankton[] {
+function createPlankton(paletteSize: number): Plankton[] {
   return Array.from({ length: PLANKTON_COUNT }, () => ({
     x0: Math.random(),
     y0: Math.random(),
@@ -108,19 +118,17 @@ function createPlankton(): Plankton[] {
     phase: randomInRange(0, Math.PI * 2),
     radius: randomInRange(RADIUS_MIN_PX, RADIUS_MAX_PX),
     alpha: randomInRange(ALPHA_MIN, ALPHA_MAX),
-    // Just under half the field carries the accent color; the rest stays
-    // a neutral foreground haze so the accent reads as bioluminescent
-    // sparks, not a pink snowstorm.
-    accent: Math.random() < 0.45,
+    colorIndex: Math.floor(Math.random() * paletteSize),
+    pulseFreq: randomInRange(PULSE_FREQ_MIN, PULSE_FREQ_MAX),
     ox: 0,
     oy: 0,
   }));
 }
 
-/** Hex -> "r, g, b" for building rgba() strings; falls back to a soft gray. */
-function hexToRgbTriplet(hex: string): string {
+/** Hex -> "r, g, b" for building rgba() strings; falls back per call site. */
+function hexToRgbTriplet(hex: string, fallback: string): string {
   const match = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex.trim());
-  if (!match) return "148, 163, 184";
+  if (!match) return fallback;
   return `${parseInt(match[1], 16)}, ${parseInt(match[2], 16)}, ${parseInt(match[3], 16)}`;
 }
 
@@ -133,7 +141,8 @@ function PlanktonField() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const particles = createPlankton();
+    // Palette resolved in readColors(); size fixed at 4 slots.
+    const particles = createPlankton(4);
     const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
     let width = 0;
     let height = 0;
@@ -147,14 +156,18 @@ function PlanktonField() {
     }
     resize();
 
-    // Accent + neutral particle colors from the live theme tokens; re-read
-    // after the theme-toggle wave finishes so the field follows the theme.
-    let accentRgb = "236, 72, 153";
-    let neutralRgb = "148, 163, 184";
+    // Jelly palette from the live theme tokens (accent pair + the teal and
+    // indigo chart hues); re-read after the theme-toggle wave finishes so
+    // the bloom follows the theme. Fallbacks match the dark-theme values.
+    let palette = ["244, 114, 182", "251, 146, 60", "45, 212, 191", "129, 140, 248"];
     function readColors() {
       const styles = getComputedStyle(document.documentElement);
-      accentRgb = hexToRgbTriplet(styles.getPropertyValue("--accent-from"));
-      neutralRgb = hexToRgbTriplet(styles.getPropertyValue("--foreground"));
+      palette = [
+        hexToRgbTriplet(styles.getPropertyValue("--accent-from"), "244, 114, 182"),
+        hexToRgbTriplet(styles.getPropertyValue("--accent-to"), "251, 146, 60"),
+        hexToRgbTriplet(styles.getPropertyValue("--chart-3"), "45, 212, 191"),
+        hexToRgbTriplet(styles.getPropertyValue("--chart-4"), "129, 140, 248"),
+      ];
     }
     readColors();
 
@@ -194,19 +207,49 @@ function PlanktonField() {
         p.ox = relaxToward(p.ox, push.x, dt, DISPLACE_RATE);
         p.oy = relaxToward(p.oy, push.y, dt, DISPLACE_RATE);
 
-        const rgb = p.accent ? accentRgb : neutralRgb;
+        const px = x + p.ox;
+        const py = y + p.oy;
+        const rgb = palette[p.colorIndex];
+        const r = p.radius;
+        // Bell contraction: wide-and-flat <-> narrow-and-tall, like a resting
+        // jellyfish pulse. Per-particle frequency + phase desyncs the bloom.
+        const s = Math.sin(t * p.pulseFreq + p.phase);
+        const bellW = r * (1 + 0.12 * s);
+        const bellH = r * (1 - 0.1 * s);
+
+        // Soft bioluminescent halo -- a faint disc, far cheaper than
+        // canvas shadowBlur.
         ctx.beginPath();
-        ctx.arc(x + p.ox, y + p.oy, p.radius, 0, Math.PI * 2);
+        ctx.arc(px, py, r * 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${rgb}, ${p.alpha * 0.13})`;
+        ctx.fill();
+
+        // Three short tentacle strands, drawn first so the bell overlaps
+        // their roots. They trail below and sway on the pulse rhythm.
+        ctx.lineCap = "round";
+        ctx.lineWidth = Math.max(0.6, r * 0.22);
+        ctx.strokeStyle = `rgba(${rgb}, ${p.alpha * 0.5})`;
+        for (let i = -1; i <= 1; i++) {
+          const baseX = px + i * bellW * 0.5;
+          const sway = Math.sin(t * p.pulseFreq * 0.8 + p.phase + i * 1.7) * r * 0.6;
+          ctx.beginPath();
+          ctx.moveTo(baseX, py + bellH * 0.1);
+          ctx.quadraticCurveTo(baseX + sway * 0.4, py + r * 1.4, baseX + sway, py + r * 2.4);
+          ctx.stroke();
+        }
+
+        // Bell: the upper half of an ellipse, closed along the chord.
+        ctx.beginPath();
+        ctx.ellipse(px, py, bellW, bellH, 0, Math.PI, Math.PI * 2);
+        ctx.closePath();
         ctx.fillStyle = `rgba(${rgb}, ${p.alpha})`;
         ctx.fill();
-        // Soft halo on accent particles only -- a second faint disc, far
-        // cheaper than canvas shadowBlur.
-        if (p.accent) {
-          ctx.beginPath();
-          ctx.arc(x + p.ox, y + p.oy, p.radius * 3, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${rgb}, ${p.alpha * 0.15})`;
-          ctx.fill();
-        }
+
+        // Tiny bright core just under the bell crown.
+        ctx.beginPath();
+        ctx.arc(px, py - bellH * 0.3, r * 0.35, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 255, 255, ${p.alpha * 0.45})`;
+        ctx.fill();
       }
     }
 
