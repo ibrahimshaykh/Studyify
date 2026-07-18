@@ -148,7 +148,7 @@
        inherits, so this one declaration covers every scroll container and
        resolves per-theme through the CSS variable). */
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent)
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 25%, transparent)
       transparent;
   }
 }
