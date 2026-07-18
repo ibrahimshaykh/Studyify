@@ -23,9 +23,13 @@ const STATUS_LABEL: Record<Note["status"], string> = {
 export function NoteList({
   notes,
   onDelete,
+  onRetry,
+  retryingId = null,
 }: {
   notes: Note[];
   onDelete: (id: string) => void;
+  onRetry?: (id: string) => void;
+  retryingId?: string | null;
 }) {
   const prefersReducedMotion = useReducedMotion();
 
@@ -77,14 +81,26 @@ export function NoteList({
                 </p>
               </div>
             </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="shrink-0 text-muted-foreground hover:text-destructive"
-              onClick={() => onDelete(note._id)}
-            >
-              Delete
-            </Button>
+            <div className="flex shrink-0 items-center gap-1">
+              {note.status === "failed" && onRetry && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={retryingId === note._id}
+                  onClick={() => onRetry(note._id)}
+                >
+                  {retryingId === note._id ? "Retrying…" : "Retry"}
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-destructive"
+                onClick={() => onDelete(note._id)}
+              >
+                Delete
+              </Button>
+            </div>
           </Card>
         </motion.div>
       ))}
