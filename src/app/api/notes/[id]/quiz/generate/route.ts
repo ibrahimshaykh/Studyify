@@ -107,9 +107,12 @@ export async function POST(request: Request, { params }: RouteContext) {
     );
   }
 
+  // attempts is reset on regenerate: old scores were earned against a
+  // different question set, and keeping them would silently blend unrelated
+  // percentages in the Analytics quiz-performance card.
   const quiz = await Quiz.findOneAndUpdate(
     { userId, noteId: note._id },
-    { userId, noteId: note._id, mcqs, saqs, aiModel: QUIZ_MODEL, truncated },
+    { userId, noteId: note._id, mcqs, saqs, aiModel: QUIZ_MODEL, truncated, attempts: [] },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
 

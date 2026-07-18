@@ -94,6 +94,13 @@ describe("POST /api/notes/[id]/quiz/generate", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.notice).toMatch(/1 of 5/);
+    // Regenerating must reset attempts: old scores belong to a different
+    // question set and would skew the Analytics performance card.
+    expect(findOneAndUpdateMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ attempts: [] }),
+      expect.anything()
+    );
   });
 
   it("returns 429 when rate limited", async () => {
