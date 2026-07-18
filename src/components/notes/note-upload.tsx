@@ -46,10 +46,14 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: UploadedNote) =>
   }
 
   return (
-    // The whole zone is the <label> for the (visually hidden) file input, so
-    // clicking anywhere opens the picker and dropping a file anywhere works.
+    // The whole zone is the <label> for the (visually hidden) file input
+    // nested inside it, so clicking anywhere opens the picker and dropping a
+    // file anywhere works. Deliberately NO htmlFor here: combining htmlFor
+    // with nesting double-associates the label and input, and the label's
+    // click-forwarding then re-fires through the bubbling input click --
+    // Chrome queued dozens of file-dialog opens per click (captured live:
+    // 79 pending choosers), which is why the picker took minutes to appear.
     <label
-      htmlFor="note-file"
       onDragOver={(e) => {
         e.preventDefault();
         setDragging(true);
