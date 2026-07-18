@@ -9,22 +9,24 @@ import { useTheme } from "next-themes";
  * app's theme tokens in globals.css — update both together.
  */
 const CLERK_VARIABLES = {
+  // Backgrounds carry a slight warm cast: neutral greys float over the warm
+  // abyss backdrop and read as belonging to a different app.
   dark: {
     colorPrimary: "#f472b6",
-    colorBackground: "#1f1f1f",
+    colorBackground: "#221b18",
     colorText: "#fafafa",
-    colorTextSecondary: "#a8a8a8",
-    colorInputBackground: "#2a2a2a",
+    colorTextSecondary: "#aca39e",
+    colorInputBackground: "#2c2420",
     colorInputText: "#fafafa",
     colorNeutral: "#fafafa",
     borderRadius: "0.75rem",
   },
   light: {
     colorPrimary: "#ec4899",
-    colorBackground: "#ffffff",
+    colorBackground: "#fffcfa",
     colorText: "#171717",
-    colorTextSecondary: "#737373",
-    colorInputBackground: "#f5f5f5",
+    colorTextSecondary: "#7a7370",
+    colorInputBackground: "#f7f2ef",
     colorInputText: "#171717",
     colorNeutral: "#171717",
     borderRadius: "0.75rem",
