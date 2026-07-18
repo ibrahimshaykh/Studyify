@@ -9,8 +9,11 @@ import { generateQuestions } from "@/lib/quizzes/generate";
 
 const QUIZ_MODEL = "llama-3.3-70b-versatile";
 const MAX_CHARS = 12000;
-const DEFAULT_MCQ = 50;
-const DEFAULT_SAQ = 20;
+// Generation time scales directly with question count (~10 per AI call), so
+// the default is a fast, substantial starter quiz — the add controls grow it
+// on demand. 50/20 made every generate/regenerate a ~60s operation.
+const DEFAULT_MCQ = 25;
+const DEFAULT_SAQ = 10;
 const MAX_MCQ_GEN = 100;
 const MAX_SAQ_GEN = 60;
 // Short notes shouldn't get the full default question count -- a 3-paragraph
@@ -94,8 +97,17 @@ export async function POST(request: Request, { params }: RouteContext) {
   let mcqs: Awaited<ReturnType<typeof generateQuestions>> = [];
   let saqs: Awaited<ReturnType<typeof generateQuestions>> = [];
   try {
-    if (wantMcq) mcqs = await generateQuestions({ kind: "mcq", text: source, target: nMcq, model: QUIZ_MODEL });
-    if (wantSaq) saqs = await generateQuestions({ kind: "saq", text: source, target: nSaq, model: QUIZ_MODEL });
+    // MCQ and SAQ generation are independent, so they run concurrently —
+    // sequential runs added the full SAQ duration (~15-20s) on top of the
+    // MCQ batches for every generate/regenerate.
+    [mcqs, saqs] = await Promise.all([
+      wantMcq
+        ? generateQuestions({ kind: "mcq", text: source, target: nMcq, model: QUIZ_MODEL })
+        : Promise.resolve([]),
+      wantSaq
+        ? generateQuestions({ kind: "saq", text: source, target: nSaq, model: QUIZ_MODEL })
+        : Promise.resolve([]),
+    ]);
   } catch (err) {
     return NextResponse.json({ message: (err as Error).message || "The AI request failed." }, { status: 502 });
   }
