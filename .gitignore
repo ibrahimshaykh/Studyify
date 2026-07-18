@@ -36,3 +36,11 @@ next-env.d.ts
 
 # Brainstorming companion session files (mockups/state, not project artifacts)
 .superpowers/
+
+# Internal design docs, plans, and agent notes — kept local only
+docs/
+*.md
+
+# Local test artifacts (Playwright traces/screenshots, audit captures)
+.playwright-mcp/
+audit-*.jpeg
