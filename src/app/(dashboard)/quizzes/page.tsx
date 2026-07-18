@@ -7,6 +7,7 @@ import { QuizTaker } from "@/components/quizzes/quiz-taker";
 import { BorderBeam } from "@/components/magicui/border-beam";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { GeneratingIndicator } from "@/components/ui/generating-indicator";
 import { readCache, writeCache } from "@/lib/client-cache";
 
 type Note = { _id: string; title: string; status: "processing" | "ready" | "failed" };
@@ -143,6 +144,12 @@ export default function QuizzesPage() {
             ))
           )}
         </div>
+        {generatingNoteId && (
+          <GeneratingIndicator
+            label={`Writing a quiz from ${notes.find((n) => n._id === generatingNoteId)?.title ?? "your note"}`}
+            hint="The AI is reading your note and drafting multiple-choice and short-answer questions — this usually takes 10–20 seconds."
+          />
+        )}
         {/* Beam colors come from --color-accent-from/-to (theme tokens). */}
         <BorderBeam />
       </Card>

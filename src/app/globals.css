@@ -165,6 +165,17 @@
   }
 }
 
+/* Indeterminate progress sweep: a bar 1/3 the track's width sliding fully
+   off both ends (its own-width percentages, hence the >100% values). */
+@keyframes progress-indeterminate {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(420%);
+  }
+}
+
 /* Compositor-only spin for BorderBeam's pre-painted gradient layer: the
    translate keeps the oversized square centered while it rotates. Animating
    transform never repaints -- the old approach (animating a registered

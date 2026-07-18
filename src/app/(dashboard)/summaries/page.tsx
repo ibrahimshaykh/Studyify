@@ -6,6 +6,7 @@ import { SummaryCard } from "@/components/summaries/summary-card";
 import { BorderBeam } from "@/components/magicui/border-beam";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { GeneratingIndicator } from "@/components/ui/generating-indicator";
 import { downloadSummaryPdf } from "@/lib/summaries/pdf";
 import { downloadSummaryCsv } from "@/lib/summaries/csv";
 import { readCache, writeCache } from "@/lib/client-cache";
@@ -113,6 +114,12 @@ export default function SummariesPage() {
             ))
           )}
         </div>
+        {generatingNoteId && (
+          <GeneratingIndicator
+            label={`Summarizing ${notes.find((n) => n._id === generatingNoteId)?.title ?? "your note"}`}
+            hint="The AI is reading your note and distilling the key points — this usually takes 10–20 seconds."
+          />
+        )}
         {/* Beam colors come from --color-accent-from/-to (theme tokens). */}
         <BorderBeam />
       </Card>
