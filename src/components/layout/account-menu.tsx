@@ -1,6 +1,35 @@
 "use client";
 
 import { UserButton, useUser } from "@clerk/nextjs";
+import { useTheme } from "next-themes";
+
+/**
+ * Clerk's appearance `variables` need literal colors (it derives hover/shade
+ * tints from them, so CSS var() strings can't be used). These mirror the
+ * app's theme tokens in globals.css — update both together.
+ */
+const CLERK_VARIABLES = {
+  dark: {
+    colorPrimary: "#f472b6",
+    colorBackground: "#1f1f1f",
+    colorText: "#fafafa",
+    colorTextSecondary: "#a8a8a8",
+    colorInputBackground: "#2a2a2a",
+    colorInputText: "#fafafa",
+    colorNeutral: "#fafafa",
+    borderRadius: "0.75rem",
+  },
+  light: {
+    colorPrimary: "#ec4899",
+    colorBackground: "#ffffff",
+    colorText: "#171717",
+    colorTextSecondary: "#737373",
+    colorInputBackground: "#f5f5f5",
+    colorInputText: "#171717",
+    colorNeutral: "#171717",
+    borderRadius: "0.75rem",
+  },
+};
 
 /**
  * UserButton renders nothing until Clerk hydrates and fetches the session, so
@@ -12,6 +41,7 @@ import { UserButton, useUser } from "@clerk/nextjs";
  */
 export function AccountMenu() {
   const { isLoaded } = useUser();
+  const { resolvedTheme } = useTheme();
 
   if (!isLoaded) {
     return (
@@ -22,10 +52,15 @@ export function AccountMenu() {
     );
   }
 
+  const variables =
+    resolvedTheme === "light" ? CLERK_VARIABLES.light : CLERK_VARIABLES.dark;
+
   return (
     <UserButton
+      appearance={{ variables }}
       userProfileProps={{
         appearance: {
+          variables,
           elements: {
             // The "hidden" Tailwind class doesn't exist in Clerk's rendered
             // DOM (no matching stylesheet rule reaches it), so this uses an
