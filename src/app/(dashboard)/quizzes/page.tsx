@@ -25,6 +25,7 @@ export default function QuizzesPage() {
   const [activeQuiz, setActiveQuiz] = useState<Quiz | null>(null);
   const [generatingNoteId, setGeneratingNoteId] = useState<string | null>(null);
   const [addingMore, setAddingMore] = useState<{ quizId: string; kind: "mcq" | "saq" } | null>(null);
+  const [removing, setRemoving] = useState<{ quizId: string; kind: "mcq" | "saq" } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Skeletons show only on the true first visit (nothing cached yet).
   const [loaded, setLoaded] = useState(() => readCache<Quiz[]>("api:/api/quizzes") !== undefined);
@@ -94,6 +95,31 @@ export default function QuizzesPage() {
       }
     } finally {
       setAddingMore(null);
+    }
+  }
+
+  async function removeQuestions(quizId: string, kind: "mcq" | "saq", count: number) {
+    setError(null);
+    setRemoving({ quizId, kind });
+    try {
+      const res = await fetch(`/api/quizzes/${quizId}/remove`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, count }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        setError(body.message ?? "Could not remove questions.");
+        return;
+      }
+      setQuizzes((prev) =>
+        prev.map((q) => (q._id === quizId ? { ...q, mcqs: body.quiz.mcqs, saqs: body.quiz.saqs } : q))
+      );
+      if (activeQuiz?._id === quizId) {
+        setActiveQuiz((prev) => (prev ? { ...prev, mcqs: body.quiz.mcqs, saqs: body.quiz.saqs } : prev));
+      }
+    } finally {
+      setRemoving(null);
     }
   }
 
@@ -170,8 +196,10 @@ export default function QuizzesPage() {
           onDelete={deleteQuiz}
           onRegenerate={generateQuiz}
           onAddMore={addMore}
+          onRemove={removeQuestions}
           regeneratingNoteId={generatingNoteId}
           addingMore={addingMore}
+          removing={removing}
         />
       )}
     </div>
