@@ -143,6 +143,13 @@
   }
   html {
     @apply font-sans;
+    /* Themed scrollbars: thin, invisible track, quiet muted thumb. The
+       browser-default chunky grey bars broke the abyss look (scrollbar-color
+       inherits, so this one declaration covers every scroll container and
+       resolves per-theme through the CSS variable). */
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent)
+      transparent;
   }
 }
 
