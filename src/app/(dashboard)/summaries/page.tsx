@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { downloadSummaryPdf } from "@/lib/summaries/pdf";
 import { downloadSummaryCsv } from "@/lib/summaries/csv";
+import { readCache, writeCache } from "@/lib/client-cache";
 
 type Note = { _id: string; title: string; status: "processing" | "ready" | "failed" };
 type Summary = {
@@ -20,18 +21,28 @@ type Summary = {
 };
 
 export default function SummariesPage() {
-  const [notes, setNotes] = useState<Note[]>([]);
-  const [summaries, setSummaries] = useState<Summary[]>([]);
+  // Seeded from the session cache so revisits paint instantly, refreshed in
+  // the background by load().
+  const [notes, setNotes] = useState<Note[]>(() => readCache<Note[]>("api:/api/notes") ?? []);
+  const [summaries, setSummariesState] = useState<Summary[]>(
+    () => readCache<Summary[]>("api:/api/summaries") ?? []
+  );
   const [generatingNoteId, setGeneratingNoteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const setSummaries = useCallback((next: Summary[] | ((prev: Summary[]) => Summary[])) => {
+    setSummariesState((prev) =>
+      writeCache("api:/api/summaries", typeof next === "function" ? next(prev) : next)
+    );
+  }, []);
 
   const load = useCallback(async () => {
     const [notesRes, summariesRes] = await Promise.all([fetch("/api/notes"), fetch("/api/summaries")]);
     const notesBody = await notesRes.json();
     const summariesBody = await summariesRes.json();
-    setNotes(notesBody.notes ?? []);
+    setNotes(writeCache("api:/api/notes", notesBody.notes ?? []));
     setSummaries(summariesBody.summaries ?? []);
-  }, []);
+  }, [setSummaries]);
 
   useEffect(() => {
     load();

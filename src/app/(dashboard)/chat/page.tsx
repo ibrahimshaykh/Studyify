@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChatInput } from "@/components/chat/chat-input";
 import { ChatMessage } from "@/components/chat/chat-message";
 import { ConversationSidebar } from "@/components/chat/conversation-sidebar";
+import { readCache, writeCache } from "@/lib/client-cache";
 
 type Message = {
   role: "user" | "assistant";
@@ -17,18 +18,33 @@ type ModelInfo = { id: string; label: string; provider: string; available: boole
 const DEFAULT_MODEL = "llama-3.1-8b-instant";
 
 export default function ChatPage() {
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  // Conversations + models seed from the session cache so revisits paint
+  // instantly and refresh in the background.
+  const [conversations, setConversationsState] = useState<ConversationSummary[]>(
+    () => readCache<ConversationSummary[]>("api:/api/chat/conversations") ?? []
+  );
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [sending, setSending] = useState(false);
-  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [models, setModels] = useState<ModelInfo[]>(
+    () => readCache<ModelInfo[]>("api:/api/chat/models") ?? []
+  );
   const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL);
+
+  const setConversations = useCallback(
+    (next: ConversationSummary[] | ((prev: ConversationSummary[]) => ConversationSummary[])) => {
+      setConversationsState((prev) =>
+        writeCache("api:/api/chat/conversations", typeof next === "function" ? next(prev) : next)
+      );
+    },
+    []
+  );
 
   const loadConversations = useCallback(async () => {
     const res = await fetch("/api/chat/conversations");
     const body = await res.json();
     setConversations(body.conversations ?? []);
-  }, []);
+  }, [setConversations]);
 
   useEffect(() => {
     loadConversations();
@@ -39,7 +55,7 @@ export default function ChatPage() {
       .then((res) => res.json())
       .then((body) => {
         const list: ModelInfo[] = body.models ?? [];
-        setModels(list);
+        setModels(writeCache("api:/api/chat/models", list));
         if (list.length > 0 && !list.some((m) => m.id === DEFAULT_MODEL)) {
           setSelectedModel(list[0].id);
         }

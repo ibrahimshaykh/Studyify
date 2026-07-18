@@ -14,6 +14,7 @@ import { AnimatedGradientText } from "@/components/magicui/animated-gradient-tex
 import { BorderBeam } from "@/components/magicui/border-beam";
 import { GlowCard } from "@/components/ui/glow-card";
 import { StatTile } from "@/components/analytics/stat-tile";
+import { readCache, writeCache } from "@/lib/client-cache";
 
 const SECTIONS = [
   {
@@ -72,12 +73,16 @@ type DashboardSummary = {
 const FLOAT_STAGGER_S = 0.7;
 
 export default function DashboardPage() {
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  // Seeded from the session cache so revisits paint the Continue card and
+  // streak instantly, then refresh in the background.
+  const [summary, setSummary] = useState<DashboardSummary | null>(
+    () => readCache<DashboardSummary>("api:/api/dashboard/summary") ?? null
+  );
 
   useEffect(() => {
     fetch("/api/dashboard/summary")
       .then((res) => res.json())
-      .then(setSummary)
+      .then((body) => setSummary(writeCache("api:/api/dashboard/summary", body)))
       .catch(() => {});
   }, []);
 

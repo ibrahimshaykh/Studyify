@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { NoteUpload } from "@/components/notes/note-upload";
 import { NoteList } from "@/components/notes/note-list";
+import { readCache, writeCache } from "@/lib/client-cache";
 
 type Note = {
   _id: string;
@@ -12,19 +13,38 @@ type Note = {
   sizeBytes: number;
 };
 
+const CACHE_KEY = "api:/api/notes";
+// A note's status flips server-side within seconds of upload; without
+// polling the page showed "Processing…" until a manual reload.
+const PROCESSING_POLL_MS = 2500;
+
 export default function NotesPage() {
-  const [notes, setNotes] = useState<Note[]>([]);
+  // Seed from the session cache so revisiting this page paints the
+  // last-known list instantly, then refresh in the background.
+  const [notes, setNotesState] = useState<Note[]>(() => readCache<Note[]>(CACHE_KEY) ?? []);
   const [retryingId, setRetryingId] = useState<string | null>(null);
+
+  const setNotes = useCallback((next: Note[] | ((prev: Note[]) => Note[])) => {
+    setNotesState((prev) => writeCache(CACHE_KEY, typeof next === "function" ? next(prev) : next));
+  }, []);
 
   const loadNotes = useCallback(async () => {
     const res = await fetch("/api/notes");
     const body = await res.json();
     setNotes(body.notes ?? []);
-  }, []);
+  }, [setNotes]);
 
   useEffect(() => {
     loadNotes();
   }, [loadNotes]);
+
+  // While anything is processing, poll so statuses flip to Ready/Failed live.
+  const hasProcessing = notes.some((n) => n.status === "processing");
+  useEffect(() => {
+    if (!hasProcessing) return;
+    const timer = setInterval(loadNotes, PROCESSING_POLL_MS);
+    return () => clearInterval(timer);
+  }, [hasProcessing, loadNotes]);
 
   async function handleDelete(id: string) {
     await fetch(`/api/notes/${id}`, { method: "DELETE" });

@@ -7,26 +7,37 @@ import { QuizTaker } from "@/components/quizzes/quiz-taker";
 import { BorderBeam } from "@/components/magicui/border-beam";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { readCache, writeCache } from "@/lib/client-cache";
 
 type Note = { _id: string; title: string; status: "processing" | "ready" | "failed" };
 type Mcq = { question: string; options: string[]; correctIndex: number; explanation: string };
 type Quiz = { _id: string; noteId: string; noteName?: string; mcqs: Mcq[]; saqs: { question: string; answer: string }[] };
 
 export default function QuizzesPage() {
-  const [notes, setNotes] = useState<Note[]>([]);
-  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
+  // Seeded from the session cache so revisits paint instantly, refreshed in
+  // the background by load().
+  const [notes, setNotes] = useState<Note[]>(() => readCache<Note[]>("api:/api/notes") ?? []);
+  const [quizzes, setQuizzesState] = useState<Quiz[]>(
+    () => readCache<Quiz[]>("api:/api/quizzes") ?? []
+  );
   const [activeQuiz, setActiveQuiz] = useState<Quiz | null>(null);
   const [generatingNoteId, setGeneratingNoteId] = useState<string | null>(null);
   const [addingMore, setAddingMore] = useState<{ quizId: string; kind: "mcq" | "saq" } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const setQuizzes = useCallback((next: Quiz[] | ((prev: Quiz[]) => Quiz[])) => {
+    setQuizzesState((prev) =>
+      writeCache("api:/api/quizzes", typeof next === "function" ? next(prev) : next)
+    );
+  }, []);
+
   const load = useCallback(async () => {
     const [notesRes, quizzesRes] = await Promise.all([fetch("/api/notes"), fetch("/api/quizzes")]);
     const notesBody = await notesRes.json();
     const quizzesBody = await quizzesRes.json();
-    setNotes(notesBody.notes ?? []);
+    setNotes(writeCache("api:/api/notes", notesBody.notes ?? []));
     setQuizzes(quizzesBody.quizzes ?? []);
-  }, []);
+  }, [setQuizzes]);
 
   useEffect(() => {
     load();

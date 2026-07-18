@@ -7,6 +7,7 @@ import { BorderBeam } from "@/components/magicui/border-beam";
 import { Button } from "@/components/ui/button";
 import { GlowCard } from "@/components/ui/glow-card";
 import { TentacleLoader } from "@/components/ui/tentacle-loader";
+import { readCache, writeCache } from "@/lib/client-cache";
 
 type Analytics = {
   totals: {
@@ -25,7 +26,11 @@ type Analytics = {
 };
 
 export default function AnalyticsPage() {
-  const [data, setData] = useState<Analytics | null>(null);
+  // Seeded from the session cache: revisits paint the last-known stats
+  // instantly (no full-page loader) and refresh in the background.
+  const [data, setData] = useState<Analytics | null>(
+    () => readCache<Analytics>("api:/api/analytics") ?? null
+  );
   const [error, setError] = useState<string | null>(null);
   const [insights, setInsights] = useState<string | null>(null);
   const [loadingInsights, setLoadingInsights] = useState(false);
@@ -38,7 +43,7 @@ export default function AnalyticsPage() {
           setError(body.message ?? "Could not load analytics.");
           return;
         }
-        setData(body);
+        setData(writeCache("api:/api/analytics", body));
       })
       .catch(() => setError("Could not load analytics."));
   }, []);
