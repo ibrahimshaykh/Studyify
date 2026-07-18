@@ -1,8 +1,114 @@
+"use client";
+
+import { useState } from "react";
 import { BrainCircuit } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
 type Quiz = { _id: string; noteId: string; noteName?: string; mcqs: unknown[]; saqs: unknown[] };
+
+// Matches the API's per-request MORE_MAX.
+const ADD_MIN = 1;
+const ADD_MAX = 50;
+
+function QuizRow({
+  quiz,
+  onTake,
+  onDelete,
+  onRegenerate,
+  onAddMore,
+  isRegenerating,
+  addingMcq,
+  addingSaq,
+}: {
+  quiz: Quiz;
+  onTake: (quiz: Quiz) => void;
+  onDelete: (id: string) => void;
+  onRegenerate: (noteId: string) => void;
+  onAddMore: (noteId: string, quizId: string, kind: "mcq" | "saq", count: number) => void;
+  isRegenerating: boolean;
+  addingMcq: boolean;
+  addingSaq: boolean;
+}) {
+  // The user picks how many questions to add; one shared count feeds both
+  // the MCQ and SAQ buttons.
+  const [countInput, setCountInput] = useState("10");
+  const count = Math.max(ADD_MIN, Math.min(ADD_MAX, parseInt(countInput, 10) || ADD_MIN));
+
+  return (
+    <Card className="group relative flex flex-col gap-3 overflow-hidden p-4 transition-transform duration-200 hover:-translate-y-0.5">
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 top-0 h-0.5 bg-accent-gradient opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="font-medium">{quiz.noteName ?? "Untitled note"}</p>
+          <p className="text-sm text-muted-foreground">
+            {quiz.mcqs.length} MCQs · {quiz.saqs.length} short-answer
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            onClick={() => onTake(quiz)}
+            className="bg-accent-gradient text-white hover:opacity-90"
+          >
+            Take quiz
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isRegenerating}
+            onClick={() => onRegenerate(quiz.noteId)}
+          >
+            {isRegenerating ? "Regenerating…" : "Regenerate"}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-muted-foreground hover:text-destructive"
+            onClick={() => onDelete(quiz._id)}
+          >
+            Delete
+          </Button>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span>Add more:</span>
+        <label htmlFor={`add-count-${quiz._id}`} className="sr-only">
+          Number of questions to add
+        </label>
+        <input
+          id={`add-count-${quiz._id}`}
+          type="number"
+          min={ADD_MIN}
+          max={ADD_MAX}
+          value={countInput}
+          onChange={(e) => setCountInput(e.target.value)}
+          onBlur={() => setCountInput(String(count))}
+          className="h-8 w-16 rounded-lg border border-border bg-card/60 px-2 text-center text-xs text-foreground transition-colors duration-150 focus:border-accent-from/60 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={addingMcq}
+          onClick={() => onAddMore(quiz.noteId, quiz._id, "mcq", count)}
+        >
+          {addingMcq ? "Adding…" : "+ questions"}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={addingSaq}
+          onClick={() => onAddMore(quiz.noteId, quiz._id, "saq", count)}
+        >
+          {addingSaq ? "Adding…" : "+ short answers"}
+        </Button>
+      </div>
+    </Card>
+  );
+}
 
 export function QuizList({
   quizzes,
@@ -17,7 +123,7 @@ export function QuizList({
   onTake: (quiz: Quiz) => void;
   onDelete: (id: string) => void;
   onRegenerate: (noteId: string) => void;
-  onAddMore: (noteId: string, quizId: string, kind: "mcq" | "saq") => void;
+  onAddMore: (noteId: string, quizId: string, kind: "mcq" | "saq", count: number) => void;
   regeneratingNoteId?: string | null;
   addingMore?: { quizId: string; kind: "mcq" | "saq" } | null;
 }) {
@@ -39,60 +145,19 @@ export function QuizList({
 
   return (
     <div className="flex flex-col gap-2">
-      {quizzes.map((quiz) => {
-        const isRegenerating = regeneratingNoteId === quiz.noteId;
-        const addingMcq = addingMore?.quizId === quiz._id && addingMore.kind === "mcq";
-        const addingSaq = addingMore?.quizId === quiz._id && addingMore.kind === "saq";
-        return (
-          <Card
-            key={quiz._id}
-            className="group relative flex flex-row items-center justify-between gap-3 overflow-hidden p-4 transition-transform duration-200 hover:-translate-y-0.5"
-          >
-            <span
-              aria-hidden="true"
-              className="absolute inset-x-0 top-0 h-0.5 bg-accent-gradient opacity-0 transition-opacity duration-200 group-hover:opacity-100"
-            />
-            <div className="min-w-0">
-              <p className="font-medium">{quiz.noteName ?? "Untitled note"}</p>
-              <p className="text-sm text-muted-foreground">
-                {quiz.mcqs.length} MCQs · {quiz.saqs.length} short-answer
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => onTake(quiz)}>
-                Take quiz
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={addingMcq}
-                onClick={() => onAddMore(quiz.noteId, quiz._id, "mcq")}
-              >
-                {addingMcq ? "Adding…" : "Add 10 more MCQs"}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={addingSaq}
-                onClick={() => onAddMore(quiz.noteId, quiz._id, "saq")}
-              >
-                {addingSaq ? "Adding…" : "Add 5 more SAQs"}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={isRegenerating}
-                onClick={() => onRegenerate(quiz.noteId)}
-              >
-                {isRegenerating ? "Regenerating…" : "Regenerate"}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => onDelete(quiz._id)}>
-                Delete
-              </Button>
-            </div>
-          </Card>
-        );
-      })}
+      {quizzes.map((quiz) => (
+        <QuizRow
+          key={quiz._id}
+          quiz={quiz}
+          onTake={onTake}
+          onDelete={onDelete}
+          onRegenerate={onRegenerate}
+          onAddMore={onAddMore}
+          isRegenerating={regeneratingNoteId === quiz.noteId}
+          addingMcq={addingMore?.quizId === quiz._id && addingMore.kind === "mcq"}
+          addingSaq={addingMore?.quizId === quiz._id && addingMore.kind === "saq"}
+        />
+      ))}
     </div>
   );
 }

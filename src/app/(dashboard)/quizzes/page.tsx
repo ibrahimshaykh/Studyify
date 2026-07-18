@@ -74,14 +74,14 @@ export default function QuizzesPage() {
     if (activeQuiz?._id === id) setActiveQuiz(null);
   }
 
-  async function addMore(noteId: string, quizId: string, kind: "mcq" | "saq") {
+  async function addMore(noteId: string, quizId: string, kind: "mcq" | "saq", count: number) {
     setError(null);
     setAddingMore({ quizId, kind });
     try {
       const res = await fetch(`/api/notes/${noteId}/quiz/more`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, count: kind === "mcq" ? 10 : 5 }),
+        body: JSON.stringify({ kind, count }),
       });
       const body = await res.json();
       if (!res.ok) {
