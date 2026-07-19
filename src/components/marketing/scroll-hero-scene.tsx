@@ -127,9 +127,11 @@ function LoadingPlaceholder() {
 function Jellyfish({
   scrollYProgress,
   pointer,
+  isLowPower,
 }: {
   scrollYProgress: import("framer-motion").MotionValue<number>;
   pointer: RefObject<{ x: number; y: number }>;
+  isLowPower: boolean;
 }) {
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
@@ -193,19 +195,21 @@ function Jellyfish({
           transform above, so the jellyfish never sits perfectly still. */}
       <Float speed={1.2} rotationIntensity={0.15} floatIntensity={0.6}>
         {/* Bell: a squashed dome rendered as premium translucent gel/glass.
-            resolution/samples are cut below their defaults (1024/10): the
-            material re-renders the whole scene into a private buffer every
-            frame to fake refraction. 256px/4 samples read visibly soft/
-            blurry on phones, where the bell renders large relative to the
-            viewport -- 384px/6 samples is a moderate step up, still a
-            fraction of the GPU cost of the defaults. The scale prop is only
-            the first-paint pose -- useFrame overwrites it every frame with
-            the propulsion stroke. */}
+            transmission=1 makes this material re-render the ENTIRE scene into
+            a private offscreen buffer every frame just to fake refraction --
+            by far the most expensive thing in this scene, so its
+            resolution/samples are the highest-leverage lever for the
+            crisp-vs-smooth tradeoff. Low-power devices get 224/3 (down from
+            the original 256/4 -- prioritizing frame time since that's where
+            lag was actually reported); capable devices get 320/5. Neither
+            approaches the material's own defaults (1024/10). The scale prop
+            is only the first-paint pose -- useFrame overwrites it every frame
+            with the propulsion stroke. */}
         <Sphere ref={bellRef} args={[1.4, 64, 64]} scale={[1, BELL_BASE_SQUASH, 1]} position={[0, 0.3, 0]}>
           <MeshTransmissionMaterial
             transmission={1}
-            resolution={384}
-            samples={6}
+            resolution={isLowPower ? 224 : 320}
+            samples={isLowPower ? 3 : 5}
             thickness={0.4}
             roughness={0.25}
             ior={1.2}
@@ -442,8 +446,29 @@ function ReducedMotionFallback() {
   );
 }
 
+// Coarse device-tier check: narrow (phone-width) viewports and machines
+// reporting few logical cores get the lighter quality tier. This scene's
+// heaviest cost -- MeshTransmissionMaterial with transmission=1 -- re-renders
+// the ENTIRE scene into an offscreen buffer once per frame just for the
+// jellyfish bell, and dpr multiplies every shader in the scene, so both are
+// worth scaling down on weaker hardware rather than picking one fixed value
+// that's either blurry on desktop or laggy on phones.
+function useIsLowPowerDevice(): boolean {
+  const [isLowPower, setIsLowPower] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 767px)");
+    const cores = navigator.hardwareConcurrency ?? 8;
+    const update = () => setIsLowPower(query.matches || cores <= 4);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return isLowPower;
+}
+
 export function ScrollHeroScene() {
   const { scrollYProgress } = useScroll();
+  const isLowPower = useIsLowPowerDevice();
   // The single biggest smoothness fix: mouse wheels (and trackpad flicks at
   // the end of their momentum) deliver scroll position in discrete jumps,
   // so anything bound 1:1 to raw scrollYProgress visibly "steps" no matter
@@ -514,19 +539,20 @@ export function ScrollHeroScene() {
         pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
       }}
     >
-      {/* dpr capped at 2 (not the OS-reported device pixel ratio, which is 3
-          on many Retina/high-DPI phones) -- rendering at full native
-          resolution on those screens is a major driver of scroll lag, since
-          every pixel is a WebGL fragment-shader cost with little visible
-          benefit past ~2x. Was capped at 1.5, which read visibly blurry on
-          high-DPI phones; the swarm's per-frame allocation fix above freed
-          enough CPU/GC budget to afford the extra GPU cost. antialias is off
-          because EffectComposer below renders through its own offscreen
-          buffers, making the canvas's built-in MSAA pure waste;
-          high-performance requests the discrete GPU on dual-GPU laptops. */}
+      {/* dpr is NOT a flat bump: every shader in the scene pays for it, so a
+          uniform high value (2x) that reads crisp on a desktop GPU was
+          measurably laggier on phones -- exactly what was reported. Low-power
+          devices cap at 1.25 (a modest step over the original 1.5... down,
+          prioritizing smoothness over sharpness where GPU headroom is
+          scarce); capable devices get 1.75. Neither goes past 2, since every
+          pixel past that is fragment-shader cost with little visible
+          benefit. antialias is off because EffectComposer below renders
+          through its own offscreen buffers, making the canvas's built-in MSAA
+          pure waste; high-performance requests the discrete GPU on dual-GPU
+          laptops. */}
       <Canvas
         camera={{ position: [0, 8, 11] }}
-        dpr={[1, 2]}
+        dpr={isLowPower ? [1, 1.25] : [1, 1.75]}
         frameloop={isTabVisible && !isThemeWaving ? "always" : "never"}
         gl={{ antialias: false, powerPreference: "high-performance" }}
       >
@@ -539,7 +565,7 @@ export function ScrollHeroScene() {
         <pointLight position={[5, 5, 5]} intensity={0.35} color={to} />
         <pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
         <Suspense fallback={<LoadingPlaceholder />}>
-          <Jellyfish scrollYProgress={smoothScrollProgress} pointer={pointer} />
+          <Jellyfish scrollYProgress={smoothScrollProgress} pointer={pointer} isLowPower={isLowPower} />
           <JellyfishSwarm accentFrom={from} accentTo={to} />
           <FeatureOrbitCards scrollYProgress={smoothScrollProgress} />
           {/* Environment generated LOCALLY from light panels instead of

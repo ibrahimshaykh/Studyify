@@ -219,7 +219,12 @@ export function burstState(u: number, burstStartU: number, out?: BurstState): Bu
 // in the same InstancedMesh. Shards spend most of the journey at zero scale
 // (invisible, free) and only exist visually during the burst window.
 const POD_SIZE = 4;
-const POD_COUNT = 70;
+// Was 70: 280 instances with a custom per-vertex shader, DoubleSide
+// rendering, and clearcoat PBR, recomputed every frame, was a real
+// contributor to reported scroll lag on top of the swarm's own math cost.
+// 48 still reads as a dense, flowing river (see the clustering/burst
+// behavior below) at a meaningfully lighter GPU/CPU cost.
+const POD_COUNT = 48;
 const SWARM_COUNT = POD_SIZE * POD_COUNT;
 // Three shared traversal speeds ("lanes") instead of fully random ones:
 // pods within a lane keep their relative spacing forever, so the dense
