@@ -23,7 +23,10 @@ const nextConfig: NextConfig = {
   // Lambda -- crashing embeddings with "libonnxruntime.so.1: cannot open
   // shared object file". Force-include it for every route that embeds text.
   outputFileTracingIncludes: {
-    "/api/inngest": ["./node_modules/onnxruntime-node/bin/**"],
+    "/api/inngest": [
+      "./node_modules/onnxruntime-node/bin/**",
+      "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+    ],
     "/api/chat/send": ["./node_modules/onnxruntime-node/bin/**"],
   },
 

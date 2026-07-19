@@ -2,6 +2,11 @@
 import { pipeline, env, type FeatureExtractionPipeline } from "@huggingface/transformers";
 
 env.allowLocalModels = false;
+// Defaults to a path inside node_modules, which is read-only on Vercel's
+// serverless filesystem. /tmp is the only writable directory there.
+if (process.env.VERCEL) {
+  env.cacheDir = "/tmp/hf-cache";
+}
 
 const MODEL_ID = "Xenova/all-MiniLM-L6-v2";
 export const EMBED_DIM = 384;
