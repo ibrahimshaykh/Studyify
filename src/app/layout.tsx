@@ -14,9 +14,32 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+// metadataBase: the live production domain — update when a custom domain
+// is connected in Vercel.
 export const metadata: Metadata = {
-  title: "Studify",
-  description: "Your AI-powered study companion",
+  metadataBase: new URL("https://studyify-mu.vercel.app"),
+  title: {
+    default: "Studify — Your AI-powered study companion",
+    template: "%s · Studify",
+  },
+  description:
+    "Studify turns your own notes into grounded AI chat, summaries, and quizzes — study smarter, not harder.",
+  openGraph: {
+    title: "Studify — Your AI-powered study companion",
+    description:
+      "Studify turns your own notes into grounded AI chat, summaries, and quizzes — study smarter, not harder.",
+    url: "https://studyify-mu.vercel.app",
+    siteName: "Studify",
+    images: ["/og-image.png"],
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Studify — Your AI-powered study companion",
+    description:
+      "Studify turns your own notes into grounded AI chat, summaries, and quizzes — study smarter, not harder.",
+    images: ["/og-image.png"],
+  },
 };
 
 export default function RootLayout({
