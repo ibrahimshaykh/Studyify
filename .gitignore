@@ -47,3 +47,6 @@ audit-*.jpeg
 
 # Planning docs folder (lives outside the repo, ignored in case it ever moves in)
 mds/
+
+.vercel
+.env*
