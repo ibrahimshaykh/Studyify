@@ -193,18 +193,19 @@ function Jellyfish({
           transform above, so the jellyfish never sits perfectly still. */}
       <Float speed={1.2} rotationIntensity={0.15} floatIntensity={0.6}>
         {/* Bell: a squashed dome rendered as premium translucent gel/glass.
-            resolution/samples are cut far below their defaults (1024/10):
-            the material re-renders the whole scene into a private buffer
-            every frame to fake refraction, and with roughness+distortion
-            already blurring that buffer, 256px/4 samples is visually
-            indistinguishable at a fraction of the GPU cost. The scale prop
-            is only the first-paint pose -- useFrame overwrites it every
-            frame with the propulsion stroke. */}
+            resolution/samples are cut below their defaults (1024/10): the
+            material re-renders the whole scene into a private buffer every
+            frame to fake refraction. 256px/4 samples read visibly soft/
+            blurry on phones, where the bell renders large relative to the
+            viewport -- 384px/6 samples is a moderate step up, still a
+            fraction of the GPU cost of the defaults. The scale prop is only
+            the first-paint pose -- useFrame overwrites it every frame with
+            the propulsion stroke. */}
         <Sphere ref={bellRef} args={[1.4, 64, 64]} scale={[1, BELL_BASE_SQUASH, 1]} position={[0, 0.3, 0]}>
           <MeshTransmissionMaterial
             transmission={1}
-            resolution={256}
-            samples={4}
+            resolution={384}
+            samples={6}
             thickness={0.4}
             roughness={0.25}
             ior={1.2}
@@ -216,7 +217,7 @@ function Jellyfish({
             attenuationColor={from}
             attenuationDistance={0.5}
             emissive={from}
-            emissiveIntensity={0.2}
+            emissiveIntensity={0.4}
           />
         </Sphere>
         {/* Trailing tentacles hanging from the bell's rim, each swaying independently */}
@@ -399,7 +400,11 @@ function IntroCameraDescent() {
   const startTime = useRef<number | null>(null);
   const START_POSITION: [number, number, number] = [0, 8, 11];
   const REST_POSITION: [number, number, number] = [0, 0, 5.5];
-  const DURATION_MS = 4800;
+  // Was 4800ms: long enough that a user who starts scrolling right after
+  // load (the common case) fights the still-moving camera against
+  // scroll-driven motion for several seconds, reading as glitchy/janky on
+  // reload. Settling faster shrinks that overlap window.
+  const DURATION_MS = 2200;
 
   useFrame((state) => {
     if (startTime.current === null) {
@@ -509,17 +514,19 @@ export function ScrollHeroScene() {
         pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
       }}
     >
-      {/* dpr capped at 1.5 (not the OS-reported device pixel ratio, which is
-          3 on many Retina/high-DPI screens) -- rendering at full native
+      {/* dpr capped at 2 (not the OS-reported device pixel ratio, which is 3
+          on many Retina/high-DPI phones) -- rendering at full native
           resolution on those screens is a major driver of scroll lag, since
           every pixel is a WebGL fragment-shader cost with little visible
-          benefit past ~1.5x. antialias is off because EffectComposer below
-          renders through its own offscreen buffers, making the canvas's
-          built-in MSAA pure waste; high-performance requests the discrete
-          GPU on dual-GPU laptops. */}
+          benefit past ~2x. Was capped at 1.5, which read visibly blurry on
+          high-DPI phones; the swarm's per-frame allocation fix above freed
+          enough CPU/GC budget to afford the extra GPU cost. antialias is off
+          because EffectComposer below renders through its own offscreen
+          buffers, making the canvas's built-in MSAA pure waste;
+          high-performance requests the discrete GPU on dual-GPU laptops. */}
       <Canvas
         camera={{ position: [0, 8, 11] }}
-        dpr={[1, 1.5]}
+        dpr={[1, 2]}
         frameloop={isTabVisible && !isThemeWaving ? "always" : "never"}
         gl={{ antialias: false, powerPreference: "high-performance" }}
       >
@@ -559,7 +566,7 @@ export function ScrollHeroScene() {
             buffers -- with a soft-glass hero, tiny swarm dots, and mipmap-
             blurred bloom, 8x MSAA is nearly invisible but far from free. */}
         <EffectComposer multisampling={0}>
-          <Bloom intensity={0.6} luminanceThreshold={0.25} luminanceSmoothing={0.3} mipmapBlur />
+          <Bloom intensity={0.95} luminanceThreshold={0.18} luminanceSmoothing={0.3} mipmapBlur />
         </EffectComposer>
       </Canvas>
     </motion.div>

@@ -28,13 +28,14 @@ export function computeDrift(
   phase: number,
   speed: number,
   driftRadius: number,
+  out?: Vector3Like,
 ): Vector3Like {
   const angle = t * speed + phase;
-  return {
-    x: home.x + Math.sin(angle) * driftRadius,
-    y: home.y + Math.cos(angle * 0.7) * driftRadius * 0.5,
-    z: home.z + Math.sin(angle * 0.5) * driftRadius * 0.5,
-  };
+  const result = out ?? { x: 0, y: 0, z: 0 };
+  result.x = home.x + Math.sin(angle) * driftRadius;
+  result.y = home.y + Math.cos(angle * 0.7) * driftRadius * 0.5;
+  result.z = home.z + Math.sin(angle * 0.5) * driftRadius * 0.5;
+  return result;
 }
 
 /**
@@ -83,13 +84,18 @@ export function computeRayRepulsion(
   baseRadius: number,
   radiusGrowthPerUnit: number,
   strength: number,
+  out?: Vector3Like,
 ): Vector3Like {
+  const result = out ?? { x: 0, y: 0, z: 0 };
   const rx = position.x - rayOrigin.x;
   const ry = position.y - rayOrigin.y;
   const rz = position.z - rayOrigin.z;
   const along = rx * rayDirection.x + ry * rayDirection.y + rz * rayDirection.z;
   if (along <= 0) {
-    return { x: 0, y: 0, z: 0 };
+    result.x = 0;
+    result.y = 0;
+    result.z = 0;
+    return result;
   }
   const ox = rx - rayDirection.x * along;
   const oy = ry - rayDirection.y * along;
@@ -97,14 +103,16 @@ export function computeRayRepulsion(
   const distance = Math.hypot(ox, oy, oz);
   const radius = baseRadius + along * radiusGrowthPerUnit;
   if (distance === 0 || distance >= radius) {
-    return { x: 0, y: 0, z: 0 };
+    result.x = 0;
+    result.y = 0;
+    result.z = 0;
+    return result;
   }
   const push = (1 - distance / radius) * strength;
-  return {
-    x: (ox / distance) * push,
-    y: (oy / distance) * push,
-    z: (oz / distance) * push,
-  };
+  result.x = (ox / distance) * push;
+  result.y = (oy / distance) * push;
+  result.z = (oz / distance) * push;
+  return result;
 }
 
 /**
@@ -136,16 +144,16 @@ const WAVE_MEANDER_TWISTS = 2;
  * instance's offset from the band's spine. Lateral bleeds slightly into Z
  * so the band has volume rather than being a flat ribbon.
  */
-export function waveHomePosition(u: number, lateral: number, vertical: number): Vector3Like {
-  return {
-    x: WAVE_START.x + (WAVE_END.x - WAVE_START.x) * u + lateral,
-    y:
-      WAVE_START.y +
-      (WAVE_END.y - WAVE_START.y) * u +
-      Math.sin(u * Math.PI * WAVE_MEANDER_TWISTS) * WAVE_MEANDER_AMPLITUDE +
-      vertical,
-    z: WAVE_START.z + (WAVE_END.z - WAVE_START.z) * u + lateral * 0.15,
-  };
+export function waveHomePosition(u: number, lateral: number, vertical: number, out?: Vector3Like): Vector3Like {
+  const result = out ?? { x: 0, y: 0, z: 0 };
+  result.x = WAVE_START.x + (WAVE_END.x - WAVE_START.x) * u + lateral;
+  result.y =
+    WAVE_START.y +
+    (WAVE_END.y - WAVE_START.y) * u +
+    Math.sin(u * Math.PI * WAVE_MEANDER_TWISTS) * WAVE_MEANDER_AMPLITUDE +
+    vertical;
+  result.z = WAVE_START.z + (WAVE_END.z - WAVE_START.z) * u + lateral * 0.15;
+  return result;
 }
 
 /**
@@ -187,22 +195,24 @@ const BURST_END_FADE_PORTION = 0.18;
  * (childTravel keeps growing) and finally fade out via scale in the last
  * portion of the window — after which the pod wraps to u=0 and regroups.
  */
-export function burstState(
-  u: number,
-  burstStartU: number,
-): { leaderScale: number; childScale: number; childTravel: number } {
+type BurstState = { leaderScale: number; childScale: number; childTravel: number };
+
+export function burstState(u: number, burstStartU: number, out?: BurstState): BurstState {
+  const result = out ?? { leaderScale: 1, childScale: 0, childTravel: 0 };
   if (u < burstStartU) {
-    return { leaderScale: 1, childScale: 0, childTravel: 0 };
+    result.leaderScale = 1;
+    result.childScale = 0;
+    result.childTravel = 0;
+    return result;
   }
   const w = (u - burstStartU) / (1 - burstStartU);
   const pop = Math.min(w / BURST_POP_PORTION, 1);
   const easedPop = 1 - Math.pow(1 - pop, 3);
   const endFade = w > 1 - BURST_END_FADE_PORTION ? (1 - w) / BURST_END_FADE_PORTION : 1;
-  return {
-    leaderScale: 1 - easedPop,
-    childScale: easedPop * endFade,
-    childTravel: easedPop + w,
-  };
+  result.leaderScale = 1 - easedPop;
+  result.childScale = easedPop * endFade;
+  result.childTravel = easedPop + w;
+  return result;
 }
 
 // Fixed instance budget: every pod is 1 leader + 3 burst shards, all living
@@ -419,6 +429,17 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
     [pods],
   );
   const wiggleShaderRef = useRef<WebGLProgramParametersWithUniforms | null>(null);
+  // Reused every frame instead of allocated fresh per pod/shard: at 70 pods x
+  // ~4 instances, the previous allocating versions of waveHomePosition /
+  // computeDrift / computeRayRepulsion / burstState created ~500 short-lived
+  // objects every single frame (~30k/sec at 60fps), which is exactly the
+  // kind of churn that trips minor GC pauses -- visible as the stutter
+  // reported during scroll, when the revolving cards are also animating.
+  const scratchCenter = useMemo<Vector3Like>(() => ({ x: 0, y: 0, z: 0 }), []);
+  const scratchDrifted = useMemo<Vector3Like>(() => ({ x: 0, y: 0, z: 0 }), []);
+  const scratchRepulsion = useMemo<Vector3Like>(() => ({ x: 0, y: 0, z: 0 }), []);
+  const scratchShardPos = useMemo<Vector3Like>(() => ({ x: 0, y: 0, z: 0 }), []);
+  const scratchBurst = useMemo(() => ({ leaderScale: 1, childScale: 0, childTravel: 0 }), []);
 
   // Tentacle wiggle: a minimal vertex-stage injection into the stock
   // physical material (user-requested; supersedes the earlier "no custom
@@ -492,9 +513,9 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
     for (let p = 0; p < pods.length; p++) {
       const pod = pods[p];
       const u = flowParameter(t, pod.u0, pod.flowDuration);
-      const center = waveHomePosition(u, pod.lateral, pod.vertical);
-      const drifted = computeDrift(center, t, pod.phase, pod.speed, pod.driftRadius);
-      const { leaderScale, childScale, childTravel } = burstState(u, BURST_START_U);
+      const center = waveHomePosition(u, pod.lateral, pod.vertical, scratchCenter);
+      const drifted = computeDrift(center, t, pod.phase, pod.speed, pod.driftRadius, scratchDrifted);
+      const { leaderScale, childScale, childTravel } = burstState(u, BURST_START_U, scratchBurst);
       // u doubles as "closeness to camera" along the river, so intrinsic
       // scale grows toward the near end on top of perspective itself. The
       // introScale factor is the mount-time birth ramp (1 forever after).
@@ -511,6 +532,7 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
           RAY_REPULSION_BASE_RADIUS,
           RAY_REPULSION_RADIUS_GROWTH,
           RAY_REPULSION_STRENGTH,
+          scratchRepulsion,
         );
         dummy.position.set(drifted.x + repulsion.x, drifted.y + repulsion.y, drifted.z + repulsion.z);
       } else {
@@ -542,16 +564,20 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
         // Shards fly outward from where the leader burst, farther for
         // bigger pods, continuing to separate for the rest of the window.
         const travel = childTravel * BURST_TRAVEL_RADIUS * (0.6 + podScale);
-        const sx = drifted.x + shard.direction.x * travel;
-        const sy = drifted.y + shard.direction.y * travel;
-        const sz = drifted.z + shard.direction.z * travel;
+        scratchShardPos.x = drifted.x + shard.direction.x * travel;
+        scratchShardPos.y = drifted.y + shard.direction.y * travel;
+        scratchShardPos.z = drifted.z + shard.direction.z * travel;
+        const sx = scratchShardPos.x;
+        const sy = scratchShardPos.y;
+        const sz = scratchShardPos.z;
         const repulsion = computeRayRepulsion(
-          { x: sx, y: sy, z: sz },
+          scratchShardPos,
           rayOrigin,
           rayDirection,
           RAY_REPULSION_BASE_RADIUS,
           RAY_REPULSION_RADIUS_GROWTH,
           RAY_REPULSION_STRENGTH,
+          scratchRepulsion,
         );
         dummy.position.set(sx + repulsion.x, sy + repulsion.y, sz + repulsion.z);
         dummy.rotation.set(
