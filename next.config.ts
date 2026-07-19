@@ -8,7 +8,14 @@ const nextConfig: NextConfig = {
   // they run as plain Node dependencies instead.
   // @napi-rs/canvas supplies the DOM globals (DOMMatrix etc.) pdfjs expects
   // when running on a server -- without it the pdf path crashed on Vercel.
-  serverExternalPackages: ["pdf-parse", "pdfjs-dist", "pdf-to-img", "tesseract.js", "@napi-rs/canvas"],
+  serverExternalPackages: [
+    "pdf-parse",
+    "pdfjs-dist",
+    "pdf-to-img",
+    "tesseract.js",
+    "@napi-rs/canvas",
+    "@huggingface/transformers",
+  ],
 
   async headers() {
     return [
