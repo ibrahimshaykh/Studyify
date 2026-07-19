@@ -17,6 +17,16 @@ const nextConfig: NextConfig = {
     "@huggingface/transformers",
   ],
 
+  // onnxruntime-node (loaded at runtime by @huggingface/transformers, picking
+  // its .so file dynamically based on process.platform/arch) isn't reachable
+  // by Next's static import tracing, so it gets dropped from the deployed
+  // Lambda -- crashing embeddings with "libonnxruntime.so.1: cannot open
+  // shared object file". Force-include it for every route that embeds text.
+  outputFileTracingIncludes: {
+    "/api/inngest": ["./node_modules/onnxruntime-node/bin/**"],
+    "/api/chat/send": ["./node_modules/onnxruntime-node/bin/**"],
+  },
+
   async headers() {
     return [
       {
