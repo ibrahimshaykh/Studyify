@@ -6,7 +6,9 @@ const nextConfig: NextConfig = {
   // Bundling them breaks those lookups -- PDF extraction died with "Setting
   // up fake worker failed: Cannot find module '...pdf.worker.mjs'" -- so
   // they run as plain Node dependencies instead.
-  serverExternalPackages: ["pdf-parse", "pdfjs-dist", "pdf-to-img", "tesseract.js"],
+  // @napi-rs/canvas supplies the DOM globals (DOMMatrix etc.) pdfjs expects
+  // when running on a server -- without it the pdf path crashed on Vercel.
+  serverExternalPackages: ["pdf-parse", "pdfjs-dist", "pdf-to-img", "tesseract.js", "@napi-rs/canvas"],
 
   async headers() {
     return [

@@ -15,6 +15,7 @@
     "@base-ui/react": "^1.6.0",
     "@clerk/nextjs": "^7.5.17",
     "@huggingface/transformers": "^4.2.0",
+    "@napi-rs/canvas": "^1.0.2",
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.6.1",
     "@react-three/postprocessing": "^3.0.4",
