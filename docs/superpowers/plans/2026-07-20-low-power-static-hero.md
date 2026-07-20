@@ -427,18 +427,19 @@ export function ScrollHeroScene({ onPerfDecline }: { onPerfDecline: () => void }
         pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
       }}
     >
-      {/* dpr capped at 1.75, not the OS-reported device pixel ratio (up to
-          3 on high-DPI phones/laptops) -- every pixel past that is
-          fragment-shader cost with little visible benefit, and this
-          component only ever mounts on devices that passed the low-power
-          check one level up (see MarketingPage), so there's no separate
-          low-power dpr tier here anymore. antialias is off because
+      {/* dpr capped at 2, not the OS-reported device pixel ratio (up to 3 on
+          high-DPI phones/laptops) -- 2x is the established perceptual
+          ceiling: past it, extra resolution is imperceptible at normal
+          viewing distance while fragment-shader cost still scales with the
+          *square* of dpr (every shader in the scene pays for every pixel).
+          Matches LowPowerHeroScene's cap exactly, so crispness never
+          visibly differs between tiers. antialias is off because
           EffectComposer below renders through its own offscreen buffers,
           making the canvas's built-in MSAA pure waste; high-performance
           requests the discrete GPU on dual-GPU laptops. */}
       <Canvas
         camera={{ position: [0, 8, 11] }}
-        dpr={[1, 1.75]}
+        dpr={[1, 2]}
         frameloop={frameloop}
         gl={{ antialias: false, powerPreference: "high-performance" }}
       >
@@ -600,9 +601,12 @@ export function LowPowerHeroScene() {
         pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
       }}
     >
+      {/* dpr capped at 2 -- matches ScrollHeroScene's cap exactly (see its
+          Task 4 comment for the perceptual-ceiling rationale), so crispness
+          never visibly differs between tiers. */}
       <Canvas
         camera={{ position: [0, 8, 11] }}
-        dpr={[1, 1.75]}
+        dpr={[1, 2]}
         frameloop={frameloop}
         gl={{ antialias: false, powerPreference: "high-performance" }}
       >
@@ -1020,6 +1024,7 @@ git commit -m "chore: untrack this feature's spec/plan docs, restoring the repo'
 ## Revision Log
 
 - 2026-07-20, before Task 5/6 dispatch: user feedback clarified that the jellyfish's scroll-driven rotation/burst/recede/exit was never part of the diagnosed lag (only the feature cards' per-frame `Html transform` DOM writes were). Task 5 updated so `LowPowerHeroScene` keeps the jellyfish's full normal scroll behavior via its own `useScroll`/`useSpring`, instead of the originally-planned idle-only pose. Task 6 updated to add a deliberately cheap continuous scroll-linked parallax (`useScroll({ target })` → one CSS `transform: translateY`) alongside the existing one-time reveal, instead of a purely static-after-reveal grid. Neither change affects Tasks 1-4, 7, or 8's brief text, which was already written to support this (Task 3's optional-`scrollYProgress` design on `Jellyfish` was general enough to allow either choice).
+- 2026-07-20, same session, after Task 4 committed but before its review: user asked for maximum crispness ("crystal clear, 4K-like") even on low-power devices. Raised the dpr cap from 1.75 to 2 in both `ScrollHeroScene` (already committed — applied as a direct follow-up commit `81c4858` on top of Task 4's `49e8092`, since Task 4 hadn't been reviewed yet) and `LowPowerHeroScene`'s plan text (Task 5, not yet dispatched). 2 was chosen deliberately over uncapping to raw `devicePixelRatio` (up to 3 on some phones): it's the already-established perceptual ceiling in this codebase's own prior dpr-tuning history — past it, extra sharpness is imperceptible while fragment-shader cost still scales with dpr².
 
 ## Self-Review Notes
 
