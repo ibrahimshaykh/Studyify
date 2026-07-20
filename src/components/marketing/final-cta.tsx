@@ -1,26 +1,10 @@
 "use client";
 
 import { motion, useReducedMotion } from "framer-motion";
-import type { Variants } from "framer-motion";
 import { Spotlight } from "@/components/aceternity/spotlight";
 import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
+import { revealContainer, revealItem } from "@/components/marketing/reveal-variants";
 import { SignUpButton } from "@/components/marketing/sign-up-button";
-
-const container: Variants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.18, delayChildren: 0.1 } },
-};
-
-const item: Variants = {
-  hidden: { opacity: 0, y: 48, scale: 0.94, filter: "blur(8px)" },
-  visible: {
-    opacity: 1,
-    y: 0,
-    scale: 1,
-    filter: "blur(0px)",
-    transition: { type: "spring", stiffness: 110, damping: 18 },
-  },
-};
 
 /**
  * The closing beat of the landing page's scroll story: after the last
@@ -68,17 +52,17 @@ export function FinalCta() {
       initial="hidden"
       whileInView="visible"
       viewport={{ once: true, amount: 0.4 }}
-      variants={container}
+      variants={revealContainer}
     >
       {scrim}
       <Spotlight className="left-1/2 top-1/2 h-160 w-160 -translate-x-1/2 -translate-y-1/2 opacity-30" />
-      <motion.h2 variants={item} className="text-4xl font-bold tracking-tight sm:text-5xl">
+      <motion.h2 variants={revealItem} className="text-4xl font-bold tracking-tight sm:text-5xl">
         {headline}
       </motion.h2>
-      <motion.p variants={item} className="max-w-xl text-lg text-muted-foreground">
+      <motion.p variants={revealItem} className="max-w-xl text-lg text-muted-foreground">
         {subhead}
       </motion.p>
-      <motion.div variants={item}>
+      <motion.div variants={revealItem}>
         <SignUpButton />
       </motion.div>
     </motion.section>
