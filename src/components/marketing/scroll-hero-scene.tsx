@@ -16,7 +16,7 @@ import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import type { MotionValue } from "framer-motion";
 import { motion, useMotionValue, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
 import { useTheme } from "next-themes";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useRef } from "react";
 import type { RefObject } from "react";
 import type { Group, Mesh } from "three";
 import { FEATURES } from "@/components/marketing/feature-grid";
@@ -454,25 +454,10 @@ export function ReducedMotionFallback() {
   );
 }
 
-// Moved to its own module so non-hero consumers (auth backdrop) don't pull
-// this file's heavy import graph; re-exported here so existing imports and
-// tests keep working unchanged.
-export { useIsLowPowerDevice } from "@/components/marketing/use-low-power-device";
-import { useIsLowPowerDevice } from "@/components/marketing/use-low-power-device";
+import { useCanvasFrameloop } from "@/components/marketing/use-canvas-frameloop";
 
-export function ScrollHeroScene() {
+export function ScrollHeroScene({ onPerfDecline }: { onPerfDecline: () => void }) {
   const { scrollYProgress } = useScroll();
-  const isStaticLowPower = useIsLowPowerDevice();
-  // Runtime fallback for hardware the static check above can't see coming
-  // (typically an integrated-GPU laptop): flipped permanently once actual
-  // measured frame time drops and stays low -- see the PerformanceMonitor
-  // element inside the Canvas below. One-way on purpose (no onIncline
-  // handler): re-upgrading mid-scroll would swap the bell material and
-  // toggle Bloom back on, which is its own visible pop -- worse than just
-  // staying at the lighter tier for the rest of the session once it's
-  // confirmed this device struggles.
-  const [isPerfLowPower, setIsPerfLowPower] = useState(false);
-  const isLowPower = isStaticLowPower || isPerfLowPower;
   // The single biggest smoothness fix: mouse wheels (and trackpad flicks at
   // the end of their momentum) deliver scroll position in discrete jumps,
   // so anything bound 1:1 to raw scrollYProgress visibly "steps" no matter
@@ -494,36 +479,7 @@ export function ScrollHeroScene() {
   const prefersReducedMotion = useReducedMotion();
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
-  // This scene is a fixed, full-viewport background behind the entire page,
-  // not a section that scrolls out of view -- there's no "off-screen" state
-  // from scrolling alone to pause for. Instead the frameloop fully stops
-  // ("never") in the two cases where rendering is pure waste or actively
-  // harmful: the browser tab is hidden, or the theme-toggle wave view
-  // transition is running (see ThemeToggle -- the wave visibly stutters if
-  // WebGL keeps competing with it for GPU/main-thread time, and a frozen
-  // last frame is imperceptible for the 0.6s wipe).
-  const [isTabVisible, setIsTabVisible] = useState(true);
-  const [isThemeWaving, setIsThemeWaving] = useState(false);
-
-  useEffect(() => {
-    function handleVisibilityChange() {
-      setIsTabVisible(!document.hidden);
-    }
-    function handleWaveStart() {
-      setIsThemeWaving(true);
-    }
-    function handleWaveEnd() {
-      setIsThemeWaving(false);
-    }
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("studify:theme-wave-start", handleWaveStart);
-    window.addEventListener("studify:theme-wave-end", handleWaveEnd);
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("studify:theme-wave-start", handleWaveStart);
-      window.removeEventListener("studify:theme-wave-end", handleWaveEnd);
-    };
-  }, []);
+  const frameloop = useCanvasFrameloop();
 
   if (prefersReducedMotion) {
     return <ReducedMotionFallback />;
@@ -543,36 +499,34 @@ export function ScrollHeroScene() {
         pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
       }}
     >
-      {/* dpr is NOT a flat bump: every shader in the scene pays for it, so a
-          uniform high value (2x) that reads crisp on a desktop GPU was
-          measurably laggier on phones -- exactly what was reported. Low-power
-          devices cap at 1.25 (a modest step over the original 1.5... down,
-          prioritizing smoothness over sharpness where GPU headroom is
-          scarce); capable devices get 1.75. Neither goes past 2, since every
-          pixel past that is fragment-shader cost with little visible
-          benefit. antialias is off because EffectComposer below renders
-          through its own offscreen buffers, making the canvas's built-in MSAA
-          pure waste; high-performance requests the discrete GPU on dual-GPU
-          laptops. */}
+      {/* dpr capped at 1.75, not the OS-reported device pixel ratio (up to
+          3 on high-DPI phones/laptops) -- every pixel past that is
+          fragment-shader cost with little visible benefit, and this
+          component only ever mounts on devices that passed the low-power
+          check one level up (see MarketingPage), so there's no separate
+          low-power dpr tier here anymore. antialias is off because
+          EffectComposer below renders through its own offscreen buffers,
+          making the canvas's built-in MSAA pure waste; high-performance
+          requests the discrete GPU on dual-GPU laptops. */}
       <Canvas
         camera={{ position: [0, 8, 11] }}
-        dpr={isLowPower ? [1, 1.25] : [1, 1.75]}
-        frameloop={isTabVisible && !isThemeWaving ? "always" : "never"}
+        dpr={[1, 1.75]}
+        frameloop={frameloop}
         gl={{ antialias: false, powerPreference: "high-performance" }}
       >
         {/* Watches actually-measured frame time (not device specs) and
             fires onDecline if it stays below the lower bound for most of a
             rolling ~2.5s window (default iterations=10 @ ms=250,
             threshold=0.75) -- this is what catches integrated-GPU laptops
-            the static check misses. Bounds are set low (24fps floor, not
-            drei's 40/60 default) deliberately: this scene's own transient
-            heavy frames (the swarm's burst window, the intro camera
-            descent) shouldn't be mistaken for sustained struggle and
-            trigger a permanent downgrade on hardware that's actually fine.
-            Skipped once already low-power -- nothing left to downgrade to. */}
-        {!isLowPower && (
-          <PerformanceMonitor bounds={() => [24, 60]} onDecline={() => setIsPerfLowPower(true)} />
-        )}
+            the static device-tier check (in MarketingPage) misses. Bounds
+            are set low (24fps floor, not drei's 40/60 default) deliberately:
+            this scene's own transient heavy frames (the swarm's burst
+            window, the intro camera descent) shouldn't be mistaken for
+            sustained struggle. onDecline reports up to MarketingPage, which
+            swaps this whole scene out for LowPowerHeroScene -- there's
+            nothing left to downgrade in place here once that happens, so
+            this component holds no low-power state of its own. */}
+        <PerformanceMonitor bounds={() => [24, 60]} onDecline={onPerfDecline} />
         <IntroCameraDescent />
         {/* Kept dim on purpose: the jellyfish swarm below should mostly read
             as dark silhouettes, lighting up only near the cursor's point
@@ -582,8 +536,8 @@ export function ScrollHeroScene() {
         <pointLight position={[5, 5, 5]} intensity={0.35} color={to} />
         <pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
         <Suspense fallback={<LoadingPlaceholder />}>
-          <Jellyfish scrollYProgress={smoothScrollProgress} pointer={pointer} isLowPower={isLowPower} />
-          <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower={isLowPower} />
+          <Jellyfish scrollYProgress={smoothScrollProgress} pointer={pointer} />
+          <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower={false} />
           <FeatureOrbitCards scrollYProgress={smoothScrollProgress} />
           {/* Environment generated LOCALLY from light panels instead of
               preset="city": the preset downloads an HDRI from a CDN at load
@@ -607,18 +561,10 @@ export function ScrollHeroScene() {
             deep-sea aesthetic without washing out the feature cards.
             multisampling=0 disables the composer's default 8x MSAA offscreen
             buffers -- with a soft-glass hero, tiny swarm dots, and mipmap-
-            blurred bloom, 8x MSAA is nearly invisible but far from free.
-            EffectComposer itself renders the whole scene into its own
-            offscreen buffer before compositing Bloom on top -- on low-power
-            devices (mobile, reported still janky even after the transmission
-            fix above) that whole extra pass is skipped: the emissive
-            materials still read as glowing on their own, just without the
-            soft blur halo. */}
-        {!isLowPower && (
-          <EffectComposer multisampling={0}>
-            <Bloom intensity={0.95} luminanceThreshold={0.18} luminanceSmoothing={0.3} mipmapBlur />
-          </EffectComposer>
-        )}
+            blurred bloom, 8x MSAA is nearly invisible but far from free. */}
+        <EffectComposer multisampling={0}>
+          <Bloom intensity={0.95} luminanceThreshold={0.18} luminanceSmoothing={0.3} mipmapBlur />
+        </EffectComposer>
       </Canvas>
     </motion.div>
   );
