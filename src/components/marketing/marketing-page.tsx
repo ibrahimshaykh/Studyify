@@ -11,6 +11,7 @@ import { LowPowerHeroScene } from "@/components/marketing/low-power-hero-scene";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
 import { ScrollHeroScene } from "@/components/marketing/scroll-hero-scene";
 import { useIsLowPowerDevice } from "@/components/marketing/use-low-power-device";
+import { cn } from "@/lib/utils";
 
 export default function MarketingPage() {
   const staticLowPower = useIsLowPowerDevice();
@@ -33,11 +34,10 @@ export default function MarketingPage() {
       <Spotlight className="left-1/2 top-[-10rem] -translate-x-1/2" />
       <MarketingNav />
       <main
-        className={
-          useStaticTier
-            ? "mx-auto flex max-w-4xl flex-col items-center px-6 pb-32 pt-4 text-center"
-            : "mx-auto flex min-h-[220vh] max-w-4xl flex-col items-center px-6 pb-32 pt-4 text-center"
-        }
+        className={cn(
+          "mx-auto flex max-w-4xl flex-col items-center px-6 pb-32 pt-4 text-center",
+          !useStaticTier && "min-h-[220vh]",
+        )}
       >
         <div className="relative flex flex-col items-center">
           {/* Soft page-background scrim so the hero copy stays readable

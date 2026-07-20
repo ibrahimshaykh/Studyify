@@ -1,4 +1,3 @@
-// src/components/marketing/low-power-hero-scene.tsx
 "use client";
 
 import { Canvas } from "@react-three/fiber";

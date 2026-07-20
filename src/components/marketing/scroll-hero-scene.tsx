@@ -14,7 +14,7 @@ import {
 } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import type { MotionValue } from "framer-motion";
-import { motion, useMotionValue, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
+import { motion, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
 import { useTheme } from "next-themes";
 import { Suspense, useRef } from "react";
 import type { RefObject } from "react";
@@ -129,7 +129,7 @@ export function Jellyfish({
   scrollYProgress,
   pointer,
 }: {
-  scrollYProgress?: import("framer-motion").MotionValue<number>;
+  scrollYProgress: import("framer-motion").MotionValue<number>;
   pointer: RefObject<{ x: number; y: number }>;
 }) {
   const { resolvedTheme } = useTheme();
@@ -137,16 +137,9 @@ export function Jellyfish({
   const groupRef = useRef<Group>(null);
   const bellRef = useRef<Mesh>(null);
   const tentacleRefs = useRef<(Mesh | null)[]>([]);
-  // A constant, never-updated source when there's no scroll story to drive
-  // (the low-power tier): every scrollProgressTo* helper below resolves to
-  // its resting value at progress 0 (rotation 0, burst/recede scale 1, exit
-  // offset 0 -- see scroll-hero-scene.test.tsx), so the jellyfish naturally
-  // holds a fixed idle pose without a second code path.
-  const staticProgress = useMotionValue(0);
-  const progress = scrollYProgress ?? staticProgress;
-  const rotation = useTransform(progress, [0, 1], [0, scrollProgressToRotation(1)]);
-  const burstScale = useTransform(progress, (v) => scrollProgressToBurstScale(v));
-  const recedeScale = useTransform(progress, (v) => scrollProgressToRecedeScale(v));
+  const rotation = useTransform(scrollYProgress, [0, 1], [0, scrollProgressToRotation(1)]);
+  const burstScale = useTransform(scrollYProgress, (v) => scrollProgressToBurstScale(v));
+  const recedeScale = useTransform(scrollYProgress, (v) => scrollProgressToRecedeScale(v));
 
   useFrame((state, delta) => {
     if (!groupRef.current) return;
@@ -154,7 +147,7 @@ export function Jellyfish({
     // reaches the closing CTA (see scrollProgressToExitOffset).
     groupRef.current.position.set(
       JELLY_POSITION.x,
-      JELLY_POSITION.y + scrollProgressToExitOffset(progress.get()),
+      JELLY_POSITION.y + scrollProgressToExitOffset(scrollYProgress.get()),
       JELLY_POSITION.z,
     );
     groupRef.current.rotation.y = rotation.get();
