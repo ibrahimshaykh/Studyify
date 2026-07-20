@@ -45,9 +45,9 @@ function useIsNarrowViewport(): boolean {
  * per-frame `Html transform` DOM writes (a full 3D-to-2D matrix recomputed
  * and written to 4 real DOM elements every frame) were the actual dominant
  * cost behind the reported lag. This scene's own `useScroll`/`useSpring`
- * mirrors ScrollHeroScene's exactly, so `Jellyfish` (which now accepts an
- * optional `scrollYProgress`, see Task 3) renders identically to how it
- * does on the capable tier.
+ * mirrors ScrollHeroScene's exactly, so `Jellyfish` (exported from
+ * scroll-hero-scene.tsx and reused as-is here) renders identically to how
+ * it does on the capable tier.
  *
  * Full quality on purpose (MeshTransmissionMaterial, Bloom, dpr matching the
  * capable tier): see docs/superpowers/specs/2026-07-20-low-power-static-hero-design.md.
