@@ -5,6 +5,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { useTheme } from "next-themes";
 import { JellyfishSwarm } from "@/components/marketing/jellyfish-swarm";
 import { resolveAccentColors } from "@/components/marketing/accent-colors";
+import { useIsLowPowerDevice } from "@/components/marketing/use-low-power-device";
 
 /**
  * The auth screens' living background: the same jellyfish river that swims
@@ -19,6 +20,7 @@ export function AuthBackdrop() {
   const prefersReducedMotion = useReducedMotion();
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
+  const isLowPower = useIsLowPowerDevice();
 
   if (prefersReducedMotion) {
     return null;
@@ -40,7 +42,7 @@ export function AuthBackdrop() {
         <ambientLight intensity={0.15} />
         <pointLight position={[5, 5, 5]} intensity={0.35} color={to} />
         <pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
-        <JellyfishSwarm accentFrom={from} accentTo={to} />
+        <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower={isLowPower} />
       </Canvas>
     </motion.div>
   );

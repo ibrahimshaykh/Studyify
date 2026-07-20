@@ -462,27 +462,11 @@ function ReducedMotionFallback() {
   );
 }
 
-// Coarse device-tier check: narrow (phone-width) viewports and machines
-// reporting few logical cores get the lighter quality tier immediately, on
-// the very first frame -- before anything has had a chance to actually run
-// slow. This is deliberately cheap and imperfect: it catches phones and old
-// hardware, but a normal-width laptop with an integrated (non-dedicated)
-// GPU and a modern multi-core CPU sails straight through it, since neither
-// signal says anything about GPU capability. That gap is covered separately
-// by the runtime PerformanceMonitor in ScrollHeroScene below, which reacts
-// to actually-measured frame time instead of guessing from static specs.
-function useIsLowPowerDevice(): boolean {
-  const [isLowPower, setIsLowPower] = useState(false);
-  useEffect(() => {
-    const query = window.matchMedia("(max-width: 767px)");
-    const cores = navigator.hardwareConcurrency ?? 8;
-    const update = () => setIsLowPower(query.matches || cores <= 4);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return isLowPower;
-}
+// Moved to its own module so non-hero consumers (auth backdrop) don't pull
+// this file's heavy import graph; re-exported here so existing imports and
+// tests keep working unchanged.
+export { useIsLowPowerDevice } from "@/components/marketing/use-low-power-device";
+import { useIsLowPowerDevice } from "@/components/marketing/use-low-power-device";
 
 export function ScrollHeroScene() {
   const { scrollYProgress } = useScroll();
