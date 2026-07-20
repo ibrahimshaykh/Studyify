@@ -529,6 +529,8 @@ git commit -m "refactor: remove ScrollHeroScene's local low-power state, add onP
 
 No dedicated test file, matching Task 1's rationale: this component is a Canvas tree with no pure functions of its own (all of it is either already-tested pure functions reused from `scroll-hero-scene.tsx`/`jellyfish-swarm.tsx`, or R3F primitives this codebase has never unit-rendered). Verified via manual/dev-server testing.
 
+**Revision note (post-Task-3 clarification):** the jellyfish's scroll-driven rotation/burst/recede/exit was never part of the diagnosed cost — that was always the feature cards' per-frame `Html transform` DOM writes, never touched by this component. So this scene keeps the jellyfish's full normal scroll behavior (via its own `useScroll`/`useSpring`, exactly mirroring `ScrollHeroScene`), not an idle-only pose. Task 3's optional-`scrollYProgress` design on `Jellyfish` still matters here — it's what makes this reuse possible without a second component — it's just that this scene chooses to provide a real one rather than omit it.
+
 - [ ] **Step 1: Write the component**
 
 ```tsx
@@ -538,7 +540,7 @@ No dedicated test file, matching Task 1's rationale: this component is a Canvas 
 import { Canvas } from "@react-three/fiber";
 import { Environment, Lightformer, Preload } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
-import { motion, useReducedMotion } from "framer-motion";
+import { motion, useReducedMotion, useScroll, useSpring } from "framer-motion";
 import { useTheme } from "next-themes";
 import { Suspense, useRef } from "react";
 import {
@@ -553,21 +555,29 @@ import { useCanvasFrameloop } from "@/components/marketing/use-canvas-frameloop"
 
 /**
  * The low-power tier's hero: the same jellyfish + swarm as ScrollHeroScene,
- * at the same full material quality, but with no scroll story at all --
- * Jellyfish is rendered without `scrollYProgress`, which holds it at its
- * resting idle pose (breathing, propulsion stroke, tentacle sway, Float
- * wobble, cursor-tilt -- none of that ever depended on scroll) instead of
- * rotating/bursting/receding/darting off-screen. No FeatureOrbitCards, no
- * useScroll/useSpring -- there's nothing here to drive them.
+ * at the same full material quality AND the same scroll-driven jellyfish
+ * behavior (rotation, burst/recede pulses, the finale exit) -- none of that
+ * was ever the diagnosed cost. Only the FeatureOrbitCards are gone: their
+ * per-frame `Html transform` DOM writes (a full 3D-to-2D matrix recomputed
+ * and written to 4 real DOM elements every frame) were the actual dominant
+ * cost behind the reported lag. This scene's own `useScroll`/`useSpring`
+ * mirrors ScrollHeroScene's exactly, so `Jellyfish` (which now accepts an
+ * optional `scrollYProgress`, see Task 3) renders identically to how it
+ * does on the capable tier.
  *
  * Full quality on purpose (MeshTransmissionMaterial, Bloom, dpr matching the
- * capable tier): the per-frame Html-transform DOM writes from the orbiting
- * feature cards were the actual dominant cost behind the reported lag, not
- * these materials -- once this tier drops the orbit entirely, there's no
- * remaining reason to also cheapen the visuals. See
- * docs/superpowers/specs/2026-07-20-low-power-static-hero-design.md.
+ * capable tier): see docs/superpowers/specs/2026-07-20-low-power-static-hero-design.md.
  */
 export function LowPowerHeroScene() {
+  const { scrollYProgress } = useScroll();
+  // Same spring as ScrollHeroScene: re-times discrete wheel/trackpad jumps
+  // into a continuous curve so the jellyfish's rotation/burst/recede glides
+  // between ticks instead of stepping.
+  const smoothScrollProgress = useSpring(scrollYProgress, {
+    stiffness: 100,
+    damping: 30,
+    restDelta: 0.0001,
+  });
   const pointer = useRef({ x: 0, y: 0 });
   const prefersReducedMotion = useReducedMotion();
   const { resolvedTheme } = useTheme();
@@ -601,7 +611,7 @@ export function LowPowerHeroScene() {
         <pointLight position={[5, 5, 5]} intensity={0.35} color={to} />
         <pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
         <Suspense fallback={<LoadingPlaceholder />}>
-          <Jellyfish pointer={pointer} />
+          <Jellyfish scrollYProgress={smoothScrollProgress} pointer={pointer} />
           <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower={false} />
           <Environment resolution={256}>
             <Lightformer intensity={2} position={[5, 6, 4]} scale={[6, 4, 1]} color={to} />
@@ -628,7 +638,7 @@ Expected: no errors mentioning `low-power-hero-scene.tsx`.
 
 ```bash
 git add src/components/marketing/low-power-hero-scene.tsx
-git commit -m "feat: add LowPowerHeroScene (idle jellyfish + swarm, no scroll story)"
+git commit -m "feat: add LowPowerHeroScene (full-quality jellyfish + swarm, no orbit cards)"
 ```
 
 ---
@@ -642,6 +652,8 @@ git commit -m "feat: add LowPowerHeroScene (idle jellyfish + swarm, no scroll st
 **Interfaces:**
 - Consumes: `FEATURES` (existing, from `feature-grid.tsx`), `revealContainer`/`revealItem` (Task 2), `GlowCard` (existing), `BorderBeam` (existing).
 - Produces: `LowPowerFeatureGrid(): JSX.Element` — a component taking no props. Consumed by Task 7 (`MarketingPage`).
+
+**Revision note:** in addition to the one-time reveal, this section now also gets a continuous, deliberately cheap scroll-linked parallax drift (`useScroll({ target })` → a single CSS `transform: translateY` on the section) — a real "scrolly effect," just not the kind that caused the lag. That distinction matters: this is one `useScroll`/`useTransform` pair driving one native DOM element's compositor-only transform, categorically different from the removed orbit's per-frame 3D-to-DOM matrix recomputation across 4 separate `Html transform` elements. Verified safe for this codebase's jsdom test environment: `useScroll`'s internal resize-tracking (`node_modules/motion-dom/dist/es/resize/handle-element.mjs`) guards every `ResizeObserver` call with `observer?.`, so it silently no-ops rather than throwing when `ResizeObserver` is undefined in jsdom — no new polyfill needed in `vitest.setup.ts`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -681,13 +693,21 @@ Expected: FAIL with a module-not-found error for `./low-power-feature-grid`.
 // src/components/marketing/low-power-feature-grid.tsx
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
+import { useRef } from "react";
 import { BorderBeam } from "@/components/magicui/border-beam";
 import { FEATURES } from "@/components/marketing/feature-grid";
 import { revealContainer, revealItem } from "@/components/marketing/reveal-variants";
 import { GlowCard } from "@/components/ui/glow-card";
 
 const FLOAT_STAGGER_S = 0.4;
+// How far the grid drifts vertically as the user scrolls it into and
+// through view -- one CSS `transform: translateY` on one element, computed
+// from a scroll fraction local to this section (useScroll with a target),
+// not a per-frame 3D reposition. Deliberately the *cheap* kind of "scrolly
+// effect": compositor-only, nothing like the removed orbit's per-frame
+// Html-transform DOM writes across 4 separate elements.
+const PARALLAX_DISTANCE_PX = 48;
 
 function FeatureCard({ feature, index }: { feature: (typeof FEATURES)[number]; index: number }) {
   return (
@@ -709,18 +729,27 @@ function FeatureCard({ feature, index }: { feature: (typeof FEATURES)[number]; i
  * the `sm` breakpoint and up, 1 below it so two cards never get cramped on
  * narrow phones) instead of the capable tier's scroll-driven 3D orbit -- the
  * orbit's per-frame Html-transform DOM writes were the actual dominant cost
- * behind the reported lag, not anything GPU/material-related (see
- * docs/superpowers/specs/2026-07-20-low-power-static-hero-design.md).
- * Reveals once via whileInView, reusing FinalCta's exact stagger variants so
- * both of the page's reveal-on-scroll sections read as one system. Renders
- * in normal document flow -- no scroll-space spacer needed.
+ * behind the reported lag, not scroll-linked motion in general (see
+ * docs/superpowers/specs/2026-07-20-low-power-static-hero-design.md). Three
+ * deliberately cheap motion layers instead of one static grid: a one-time
+ * whileInView stagger reveal (reusing FinalCta's exact variants), each
+ * card's own idle `float` bob (GlowCard's built-in "jellyfish holding
+ * position in still water" drift), and a subtle continuous parallax `y`
+ * while the section is in the scroll range. Renders in normal document
+ * flow -- no scroll-space spacer needed.
  */
 export function LowPowerFeatureGrid() {
+  const sectionRef = useRef<HTMLElement>(null);
   const prefersReducedMotion = useReducedMotion();
+  const { scrollYProgress } = useScroll({
+    target: sectionRef,
+    offset: ["start end", "end start"],
+  });
+  const y = useTransform(scrollYProgress, [0, 1], [PARALLAX_DISTANCE_PX, -PARALLAX_DISTANCE_PX]);
 
   if (prefersReducedMotion) {
     return (
-      <section className="grid grid-cols-1 gap-4 py-16 sm:grid-cols-2">
+      <section ref={sectionRef} className="grid grid-cols-1 gap-4 py-16 sm:grid-cols-2">
         {FEATURES.map((feature, index) => (
           <FeatureCard key={feature.title} feature={feature} index={index} />
         ))}
@@ -730,6 +759,8 @@ export function LowPowerFeatureGrid() {
 
   return (
     <motion.section
+      ref={sectionRef}
+      style={{ y }}
       className="grid grid-cols-1 gap-4 py-16 sm:grid-cols-2"
       initial="hidden"
       whileInView="visible"
@@ -749,7 +780,7 @@ export function LowPowerFeatureGrid() {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npx vitest run src/components/marketing/low-power-feature-grid.test.tsx`
-Expected: PASS (2 tests).
+Expected: PASS (2 tests). (The `useScroll`/`useTransform` addition doesn't change the rendered class list or content the test asserts on -- `style={{ y }}` is a separate attribute from `className`, and `useScroll` degrades to a harmless degenerate value in jsdom rather than throwing, per the note above.)
 
 - [ ] **Step 5: Type-check**
 
@@ -950,7 +981,7 @@ Expected: no errors in any file this plan touched (pre-existing, unrelated error
 
 Run: `npm run dev`, open the marketing page in a browser:
 - Wide viewport: confirm the orbiting feature cards and full scroll story still work exactly as before.
-- Narrow viewport (or DevTools device toolbar at ≤767px width): confirm the jellyfish/swarm appear immediately and hold still, the feature grid reveals as a 1-column (then 2-column above 640px) stack while scrolling, and the page is dramatically shorter than before.
+- Narrow viewport (or DevTools device toolbar at ≤767px width): confirm the jellyfish/swarm appear immediately and still rotate/pulse/tilt as you scroll (same behavior as the wide viewport, just without orbiting cards), the feature grid reveals as a 1-column (then 2-column above 640px) stack with a visible parallax drift while scrolling, and the page is dramatically shorter than before.
 - Throttle CPU heavily in DevTools Performance settings on a *wide* viewport: confirm that after sustained low frame rate, the page swaps to the low-power hero/grid (this exercises the `PerformanceMonitor.onDecline` → `onPerfDecline` path that the automated test only simulates via a direct click).
 
 - [ ] **Step 8: Commit**
@@ -985,6 +1016,10 @@ Expected: no untracked/modified entries for either file (they're ignored, matchi
 ```bash
 git commit -m "chore: untrack this feature's spec/plan docs, restoring the repo's docs-stay-local convention"
 ```
+
+## Revision Log
+
+- 2026-07-20, before Task 5/6 dispatch: user feedback clarified that the jellyfish's scroll-driven rotation/burst/recede/exit was never part of the diagnosed lag (only the feature cards' per-frame `Html transform` DOM writes were). Task 5 updated so `LowPowerHeroScene` keeps the jellyfish's full normal scroll behavior via its own `useScroll`/`useSpring`, instead of the originally-planned idle-only pose. Task 6 updated to add a deliberately cheap continuous scroll-linked parallax (`useScroll({ target })` → one CSS `transform: translateY`) alongside the existing one-time reveal, instead of a purely static-after-reveal grid. Neither change affects Tasks 1-4, 7, or 8's brief text, which was already written to support this (Task 3's optional-`scrollYProgress` design on `Jellyfish` was general enough to allow either choice).
 
 ## Self-Review Notes
 
