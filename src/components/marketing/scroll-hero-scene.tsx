@@ -8,6 +8,7 @@ import {
   Html,
   Lightformer,
   MeshTransmissionMaterial,
+  PerformanceMonitor,
   Preload,
   Sphere,
 } from "@react-three/drei";
@@ -195,34 +196,49 @@ function Jellyfish({
           transform above, so the jellyfish never sits perfectly still. */}
       <Float speed={1.2} rotationIntensity={0.15} floatIntensity={0.6}>
         {/* Bell: a squashed dome rendered as premium translucent gel/glass.
-            transmission=1 makes this material re-render the ENTIRE scene into
-            a private offscreen buffer every frame just to fake refraction --
-            by far the most expensive thing in this scene, so its
-            resolution/samples are the highest-leverage lever for the
-            crisp-vs-smooth tradeoff. Low-power devices get 224/3 (down from
-            the original 256/4 -- prioritizing frame time since that's where
-            lag was actually reported); capable devices get 320/5. Neither
-            approaches the material's own defaults (1024/10). The scale prop
-            is only the first-paint pose -- useFrame overwrites it every frame
-            with the propulsion stroke. */}
+            transmission=1 re-renders the ENTIRE scene into a private
+            offscreen buffer every frame just to fake refraction -- by far
+            the most expensive thing in this scene. Shrinking its
+            resolution/samples (previously done here) still paid that whole-
+            scene-re-render cost every frame, just at lower fidelity -- not
+            enough on real low-power hardware (reported still janky on
+            mobile). So low-power devices now skip transmission entirely and
+            get a plain physical material that fakes the same translucent-gel
+            look with opacity/clearcoat instead -- zero extra scene renders.
+            Capable devices keep the real transmission look at 320/5 samples.
+            The scale prop is only the first-paint pose -- useFrame overwrites
+            it every frame with the propulsion stroke. */}
         <Sphere ref={bellRef} args={[1.4, 64, 64]} scale={[1, BELL_BASE_SQUASH, 1]} position={[0, 0.3, 0]}>
-          <MeshTransmissionMaterial
-            transmission={1}
-            resolution={isLowPower ? 224 : 320}
-            samples={isLowPower ? 3 : 5}
-            thickness={0.4}
-            roughness={0.25}
-            ior={1.2}
-            chromaticAberration={0.02}
-            distortion={0.2}
-            distortionScale={0.3}
-            temporalDistortion={0.1}
-            color={to}
-            attenuationColor={from}
-            attenuationDistance={0.5}
-            emissive={from}
-            emissiveIntensity={0.4}
-          />
+          {isLowPower ? (
+            <meshPhysicalMaterial
+              color={to}
+              roughness={0.25}
+              clearcoat={1}
+              clearcoatRoughness={0.2}
+              transparent
+              opacity={0.75}
+              emissive={from}
+              emissiveIntensity={0.4}
+            />
+          ) : (
+            <MeshTransmissionMaterial
+              transmission={1}
+              resolution={320}
+              samples={5}
+              thickness={0.4}
+              roughness={0.25}
+              ior={1.2}
+              chromaticAberration={0.02}
+              distortion={0.2}
+              distortionScale={0.3}
+              temporalDistortion={0.1}
+              color={to}
+              attenuationColor={from}
+              attenuationDistance={0.5}
+              emissive={from}
+              emissiveIntensity={0.4}
+            />
+          )}
         </Sphere>
         {/* Trailing tentacles hanging from the bell's rim, each swaying independently */}
         {tentacleAngles.map((angle, i) => (
@@ -447,12 +463,14 @@ function ReducedMotionFallback() {
 }
 
 // Coarse device-tier check: narrow (phone-width) viewports and machines
-// reporting few logical cores get the lighter quality tier. This scene's
-// heaviest cost -- MeshTransmissionMaterial with transmission=1 -- re-renders
-// the ENTIRE scene into an offscreen buffer once per frame just for the
-// jellyfish bell, and dpr multiplies every shader in the scene, so both are
-// worth scaling down on weaker hardware rather than picking one fixed value
-// that's either blurry on desktop or laggy on phones.
+// reporting few logical cores get the lighter quality tier immediately, on
+// the very first frame -- before anything has had a chance to actually run
+// slow. This is deliberately cheap and imperfect: it catches phones and old
+// hardware, but a normal-width laptop with an integrated (non-dedicated)
+// GPU and a modern multi-core CPU sails straight through it, since neither
+// signal says anything about GPU capability. That gap is covered separately
+// by the runtime PerformanceMonitor in ScrollHeroScene below, which reacts
+// to actually-measured frame time instead of guessing from static specs.
 function useIsLowPowerDevice(): boolean {
   const [isLowPower, setIsLowPower] = useState(false);
   useEffect(() => {
@@ -468,7 +486,17 @@ function useIsLowPowerDevice(): boolean {
 
 export function ScrollHeroScene() {
   const { scrollYProgress } = useScroll();
-  const isLowPower = useIsLowPowerDevice();
+  const isStaticLowPower = useIsLowPowerDevice();
+  // Runtime fallback for hardware the static check above can't see coming
+  // (typically an integrated-GPU laptop): flipped permanently once actual
+  // measured frame time drops and stays low -- see the PerformanceMonitor
+  // element inside the Canvas below. One-way on purpose (no onIncline
+  // handler): re-upgrading mid-scroll would swap the bell material and
+  // toggle Bloom back on, which is its own visible pop -- worse than just
+  // staying at the lighter tier for the rest of the session once it's
+  // confirmed this device struggles.
+  const [isPerfLowPower, setIsPerfLowPower] = useState(false);
+  const isLowPower = isStaticLowPower || isPerfLowPower;
   // The single biggest smoothness fix: mouse wheels (and trackpad flicks at
   // the end of their momentum) deliver scroll position in discrete jumps,
   // so anything bound 1:1 to raw scrollYProgress visibly "steps" no matter
@@ -556,6 +584,19 @@ export function ScrollHeroScene() {
         frameloop={isTabVisible && !isThemeWaving ? "always" : "never"}
         gl={{ antialias: false, powerPreference: "high-performance" }}
       >
+        {/* Watches actually-measured frame time (not device specs) and
+            fires onDecline if it stays below the lower bound for most of a
+            rolling ~2.5s window (default iterations=10 @ ms=250,
+            threshold=0.75) -- this is what catches integrated-GPU laptops
+            the static check misses. Bounds are set low (24fps floor, not
+            drei's 40/60 default) deliberately: this scene's own transient
+            heavy frames (the swarm's burst window, the intro camera
+            descent) shouldn't be mistaken for sustained struggle and
+            trigger a permanent downgrade on hardware that's actually fine.
+            Skipped once already low-power -- nothing left to downgrade to. */}
+        {!isLowPower && (
+          <PerformanceMonitor bounds={() => [24, 60]} onDecline={() => setIsPerfLowPower(true)} />
+        )}
         <IntroCameraDescent />
         {/* Kept dim on purpose: the jellyfish swarm below should mostly read
             as dark silhouettes, lighting up only near the cursor's point
@@ -566,7 +607,7 @@ export function ScrollHeroScene() {
         <pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
         <Suspense fallback={<LoadingPlaceholder />}>
           <Jellyfish scrollYProgress={smoothScrollProgress} pointer={pointer} isLowPower={isLowPower} />
-          <JellyfishSwarm accentFrom={from} accentTo={to} />
+          <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower={isLowPower} />
           <FeatureOrbitCards scrollYProgress={smoothScrollProgress} />
           {/* Environment generated LOCALLY from light panels instead of
               preset="city": the preset downloads an HDRI from a CDN at load
@@ -590,10 +631,18 @@ export function ScrollHeroScene() {
             deep-sea aesthetic without washing out the feature cards.
             multisampling=0 disables the composer's default 8x MSAA offscreen
             buffers -- with a soft-glass hero, tiny swarm dots, and mipmap-
-            blurred bloom, 8x MSAA is nearly invisible but far from free. */}
-        <EffectComposer multisampling={0}>
-          <Bloom intensity={0.95} luminanceThreshold={0.18} luminanceSmoothing={0.3} mipmapBlur />
-        </EffectComposer>
+            blurred bloom, 8x MSAA is nearly invisible but far from free.
+            EffectComposer itself renders the whole scene into its own
+            offscreen buffer before compositing Bloom on top -- on low-power
+            devices (mobile, reported still janky even after the transmission
+            fix above) that whole extra pass is skipped: the emissive
+            materials still read as glowing on their own, just without the
+            soft blur halo. */}
+        {!isLowPower && (
+          <EffectComposer multisampling={0}>
+            <Bloom intensity={0.95} luminanceThreshold={0.18} luminanceSmoothing={0.3} mipmapBlur />
+          </EffectComposer>
+        )}
       </Canvas>
     </motion.div>
   );

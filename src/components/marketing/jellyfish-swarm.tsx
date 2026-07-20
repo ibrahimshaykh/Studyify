@@ -415,7 +415,15 @@ function createSwarmPods(): SwarmPod[] {
  * cursor so instances glint as it passes — the surrounding scene lighting
  * is intentionally very dim (see ScrollHeroScene's light intensities).
  */
-export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; accentTo: string }) {
+export function JellyfishSwarm({
+  accentFrom,
+  accentTo,
+  isLowPower,
+}: {
+  accentFrom: string;
+  accentTo: string;
+  isLowPower: boolean;
+}) {
   const meshRef = useRef<InstancedMesh>(null);
   const lightRef = useRef<PointLight>(null);
   const pods = useMemo(createSwarmPods, []);
@@ -619,17 +627,23 @@ export function JellyfishSwarm({ accentFrom, accentTo }: { accentFrom: string; a
             MeshPhysicalMaterial makes three.js render the ENTIRE scene an
             extra time per frame just to feed these instances -- a huge cost
             that's visually invisible at this size and dimness.
-            transparent+opacity keeps the translucency single-pass. */}
+            transparent+opacity keeps the translucency single-pass.
+            clearcoat and DoubleSide are each their own per-fragment cost
+            across all 192 instances -- dropped on low-power devices
+            (reported still janky on mobile even after the hero bell's own
+            fix) since the extra clearcoat specular lobe and backface
+            rendering are subtle at this size/dimness and not worth paying
+            for on weaker GPUs. */}
         <meshPhysicalMaterial
           color="#ffffff"
           roughness={0.15}
-          clearcoat={1}
+          clearcoat={isLowPower ? 0 : 1}
           clearcoatRoughness={0.2}
           transparent
           opacity={0.65}
           emissive={accentFrom}
           emissiveIntensity={0.25}
-          side={DoubleSide}
+          side={isLowPower ? undefined : DoubleSide}
           onBeforeCompile={handleBeforeCompile}
         />
       </instancedMesh>
