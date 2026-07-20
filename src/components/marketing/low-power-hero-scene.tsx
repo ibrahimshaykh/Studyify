@@ -6,7 +6,7 @@ import { Environment, Lightformer, Preload } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import { motion, useReducedMotion, useScroll, useSpring } from "framer-motion";
 import { useTheme } from "next-themes";
-import { Suspense, useRef } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import {
   IntroCameraDescent,
   Jellyfish,
@@ -16,6 +16,27 @@ import {
 import { JellyfishSwarm } from "@/components/marketing/jellyfish-swarm";
 import { resolveAccentColors } from "@/components/marketing/accent-colors";
 import { useCanvasFrameloop } from "@/components/marketing/use-canvas-frameloop";
+
+// The main jellyfish is a touch large relative to a phone's narrower
+// viewport -- reads as slightly overwhelming there even though it's the
+// same model as the capable tier. Not tied to the isLowPower/tier decision
+// itself (a wide-viewport laptop reaching this scene via the runtime perf
+// fallback shouldn't get a smaller jellyfish for no visual reason), so this
+// is its own narrow-viewport-only check.
+const MOBILE_JELLYFISH_SCALE = 0.8;
+const NARROW_VIEWPORT_QUERY = "(max-width: 767px)";
+
+function useIsNarrowViewport(): boolean {
+  const [isNarrow, setIsNarrow] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia(NARROW_VIEWPORT_QUERY);
+    const update = () => setIsNarrow(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return isNarrow;
+}
 
 /**
  * The low-power tier's hero: the same jellyfish + swarm as ScrollHeroScene,
@@ -47,6 +68,7 @@ export function LowPowerHeroScene() {
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
   const frameloop = useCanvasFrameloop();
+  const isNarrowViewport = useIsNarrowViewport();
 
   if (prefersReducedMotion) {
     return <ReducedMotionFallback />;
@@ -78,7 +100,9 @@ export function LowPowerHeroScene() {
         <pointLight position={[5, 5, 5]} intensity={0.35} color={to} />
         <pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
         <Suspense fallback={<LoadingPlaceholder />}>
-          <Jellyfish scrollYProgress={smoothScrollProgress} pointer={pointer} />
+          <group scale={isNarrowViewport ? MOBILE_JELLYFISH_SCALE : 1}>
+            <Jellyfish scrollYProgress={smoothScrollProgress} pointer={pointer} />
+          </group>
           <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower={false} />
           <Environment resolution={256}>
             <Lightformer intensity={2} position={[5, 6, 4]} scale={[6, 4, 1]} color={to} />

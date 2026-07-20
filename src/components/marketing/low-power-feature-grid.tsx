@@ -18,7 +18,16 @@ const PARALLAX_DISTANCE_PX = 48;
 
 function FeatureCard({ feature, index }: { feature: (typeof FEATURES)[number]; index: number }) {
   return (
-    <GlowCard className="p-5 text-left" float floatDelay={index * FLOAT_STAGGER_S}>
+    // bg-card/85, not the plain opaque bg-card GlowCard defaults to: the
+    // whole point of this tier is that the jellyfish/swarm stays visible
+    // behind everything, so the cards should read as translucent panels
+    // over it (matching FeatureOrbitCard3D's own bg-card/95 in the capable
+    // tier) rather than opaque tiles that fully hide it.
+    <GlowCard
+      className="bg-card/85 p-5 text-left"
+      float
+      floatDelay={index * FLOAT_STAGGER_S}
+    >
       <span aria-hidden="true" className="absolute inset-x-0 top-0 h-0.5 bg-accent-gradient opacity-60" />
       <span
         aria-hidden="true"
