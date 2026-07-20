@@ -14,7 +14,7 @@ import {
 } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import type { MotionValue } from "framer-motion";
-import { motion, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
+import { motion, useMotionValue, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
 import { useTheme } from "next-themes";
 import { Suspense, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
@@ -107,7 +107,7 @@ import { resolveAccentColors } from "@/components/marketing/accent-colors";
 /** Wireframe placeholder shown while the lit scene (materials/HDRI) is
     still loading — slowly turning so the load-in reads as the scene
     assembling, never a frozen frame. */
-function LoadingPlaceholder() {
+export function LoadingPlaceholder() {
   const { resolvedTheme } = useTheme();
   const { to } = resolveAccentColors(resolvedTheme);
   const meshRef = useRef<Mesh>(null);
@@ -125,23 +125,28 @@ function LoadingPlaceholder() {
   );
 }
 
-function Jellyfish({
+export function Jellyfish({
   scrollYProgress,
   pointer,
-  isLowPower,
 }: {
-  scrollYProgress: import("framer-motion").MotionValue<number>;
+  scrollYProgress?: import("framer-motion").MotionValue<number>;
   pointer: RefObject<{ x: number; y: number }>;
-  isLowPower: boolean;
 }) {
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
   const groupRef = useRef<Group>(null);
   const bellRef = useRef<Mesh>(null);
   const tentacleRefs = useRef<(Mesh | null)[]>([]);
-  const rotation = useTransform(scrollYProgress, [0, 1], [0, scrollProgressToRotation(1)]);
-  const burstScale = useTransform(scrollYProgress, (v) => scrollProgressToBurstScale(v));
-  const recedeScale = useTransform(scrollYProgress, (v) => scrollProgressToRecedeScale(v));
+  // A constant, never-updated source when there's no scroll story to drive
+  // (the low-power tier): every scrollProgressTo* helper below resolves to
+  // its resting value at progress 0 (rotation 0, burst/recede scale 1, exit
+  // offset 0 -- see scroll-hero-scene.test.tsx), so the jellyfish naturally
+  // holds a fixed idle pose without a second code path.
+  const staticProgress = useMotionValue(0);
+  const progress = scrollYProgress ?? staticProgress;
+  const rotation = useTransform(progress, [0, 1], [0, scrollProgressToRotation(1)]);
+  const burstScale = useTransform(progress, (v) => scrollProgressToBurstScale(v));
+  const recedeScale = useTransform(progress, (v) => scrollProgressToRecedeScale(v));
 
   useFrame((state, delta) => {
     if (!groupRef.current) return;
@@ -149,7 +154,7 @@ function Jellyfish({
     // reaches the closing CTA (see scrollProgressToExitOffset).
     groupRef.current.position.set(
       JELLY_POSITION.x,
-      JELLY_POSITION.y + scrollProgressToExitOffset(scrollYProgress.get()),
+      JELLY_POSITION.y + scrollProgressToExitOffset(progress.get()),
       JELLY_POSITION.z,
     );
     groupRef.current.rotation.y = rotation.get();
@@ -197,48 +202,35 @@ function Jellyfish({
       <Float speed={1.2} rotationIntensity={0.15} floatIntensity={0.6}>
         {/* Bell: a squashed dome rendered as premium translucent gel/glass.
             transmission=1 re-renders the ENTIRE scene into a private
-            offscreen buffer every frame just to fake refraction -- by far
-            the most expensive thing in this scene. Shrinking its
-            resolution/samples (previously done here) still paid that whole-
-            scene-re-render cost every frame, just at lower fidelity -- not
-            enough on real low-power hardware (reported still janky on
-            mobile). So low-power devices now skip transmission entirely and
-            get a plain physical material that fakes the same translucent-gel
-            look with opacity/clearcoat instead -- zero extra scene renders.
-            Capable devices keep the real transmission look at 320/5 samples.
-            The scale prop is only the first-paint pose -- useFrame overwrites
-            it every frame with the propulsion stroke. */}
+            offscreen buffer every frame just to fake refraction -- the most
+            expensive thing in this scene, but a genuinely necessary cost:
+            the actual dominant cause of the reported scroll lag turned out
+            to be the feature cards' per-frame Html-transform DOM writes
+            (see docs/superpowers/specs/2026-07-20-low-power-static-hero-
+            design.md), not this material. Devices where that turns out not
+            to be true entirely skip this component in favor of
+            LowPowerHeroScene rather than getting a cheaper version of it in
+            place -- so there's no low-power branch here anymore. The scale
+            prop is only the first-paint pose -- useFrame overwrites it
+            every frame with the propulsion stroke. */}
         <Sphere ref={bellRef} args={[1.4, 64, 64]} scale={[1, BELL_BASE_SQUASH, 1]} position={[0, 0.3, 0]}>
-          {isLowPower ? (
-            <meshPhysicalMaterial
-              color={to}
-              roughness={0.25}
-              clearcoat={1}
-              clearcoatRoughness={0.2}
-              transparent
-              opacity={0.75}
-              emissive={from}
-              emissiveIntensity={0.4}
-            />
-          ) : (
-            <MeshTransmissionMaterial
-              transmission={1}
-              resolution={320}
-              samples={5}
-              thickness={0.4}
-              roughness={0.25}
-              ior={1.2}
-              chromaticAberration={0.02}
-              distortion={0.2}
-              distortionScale={0.3}
-              temporalDistortion={0.1}
-              color={to}
-              attenuationColor={from}
-              attenuationDistance={0.5}
-              emissive={from}
-              emissiveIntensity={0.4}
-            />
-          )}
+          <MeshTransmissionMaterial
+            transmission={1}
+            resolution={320}
+            samples={5}
+            thickness={0.4}
+            roughness={0.25}
+            ior={1.2}
+            chromaticAberration={0.02}
+            distortion={0.2}
+            distortionScale={0.3}
+            temporalDistortion={0.1}
+            color={to}
+            attenuationColor={from}
+            attenuationDistance={0.5}
+            emissive={from}
+            emissiveIntensity={0.4}
+          />
         </Sphere>
         {/* Trailing tentacles hanging from the bell's rim, each swaying independently */}
         {tentacleAngles.map((angle, i) => (
@@ -415,7 +407,7 @@ function FeatureOrbitCards({ scrollYProgress }: { scrollYProgress: MotionValue<n
 }
 
 /** One-shot mount animation: camera eases down from an aerial view into its resting position. */
-function IntroCameraDescent() {
+export function IntroCameraDescent() {
   const { camera } = useThree();
   const startTime = useRef<number | null>(null);
   const START_POSITION: [number, number, number] = [0, 8, 11];
@@ -447,7 +439,7 @@ function IntroCameraDescent() {
 }
 
 /** Looping video fallback for prefers-reduced-motion / no-WebGL visitors. */
-function ReducedMotionFallback() {
+export function ReducedMotionFallback() {
   return (
     <video
       aria-hidden="true"
