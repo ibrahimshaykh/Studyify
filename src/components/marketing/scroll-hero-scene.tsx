@@ -499,18 +499,19 @@ export function ScrollHeroScene({ onPerfDecline }: { onPerfDecline: () => void }
         pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
       }}
     >
-      {/* dpr capped at 1.75, not the OS-reported device pixel ratio (up to
-          3 on high-DPI phones/laptops) -- every pixel past that is
-          fragment-shader cost with little visible benefit, and this
-          component only ever mounts on devices that passed the low-power
-          check one level up (see MarketingPage), so there's no separate
-          low-power dpr tier here anymore. antialias is off because
+      {/* dpr capped at 2, not the OS-reported device pixel ratio (up to 3 on
+          high-DPI phones/laptops) -- 2x is the established perceptual
+          ceiling: past it, extra resolution is imperceptible at normal
+          viewing distance while fragment-shader cost still scales with the
+          *square* of dpr (every shader in the scene pays for every pixel).
+          Matches LowPowerHeroScene's cap exactly, so crispness never
+          visibly differs between tiers. antialias is off because
           EffectComposer below renders through its own offscreen buffers,
           making the canvas's built-in MSAA pure waste; high-performance
           requests the discrete GPU on dual-GPU laptops. */}
       <Canvas
         camera={{ position: [0, 8, 11] }}
-        dpr={[1, 1.75]}
+        dpr={[1, 2]}
         frameloop={frameloop}
         gl={{ antialias: false, powerPreference: "high-performance" }}
       >
