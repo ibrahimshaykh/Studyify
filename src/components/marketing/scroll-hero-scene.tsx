@@ -504,8 +504,10 @@ export function ScrollHeroScene({ onPerfDecline }: { onPerfDecline: () => void }
           ceiling: past it, extra resolution is imperceptible at normal
           viewing distance while fragment-shader cost still scales with the
           *square* of dpr (every shader in the scene pays for every pixel).
-          Matches LowPowerHeroScene's cap exactly, so crispness never
-          visibly differs between tiers. antialias is off because
+          This component only ever mounts on devices that already passed
+          the static low-power check (see MarketingPage), so this cap
+          governs the capable tier specifically -- LowPowerHeroScene will
+          use the same cap for the same reason. antialias is off because
           EffectComposer below renders through its own offscreen buffers,
           making the canvas's built-in MSAA pure waste; high-performance
           requests the discrete GPU on dual-GPU laptops. */}
