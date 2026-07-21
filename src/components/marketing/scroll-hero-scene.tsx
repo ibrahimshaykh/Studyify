@@ -1,102 +1,16 @@
 "use client";
 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import {
-  Cylinder,
-  Environment,
-  Float,
-  Html,
-  Lightformer,
-  MeshTransmissionMaterial,
-  PerformanceMonitor,
-  Preload,
-  Sphere,
-} from "@react-three/drei";
+import { Environment, Html, Lightformer, Preload } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import type { MotionValue } from "framer-motion";
 import { motion, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
 import { useTheme } from "next-themes";
 import { Suspense, useRef } from "react";
-import type { RefObject } from "react";
 import type { Group, Mesh } from "three";
 import { FEATURES } from "@/components/marketing/feature-grid";
 import { BorderBeam } from "@/components/magicui/border-beam";
-import { JellyfishSwarm } from "@/components/marketing/jellyfish-swarm";
-
-const TENTACLE_COUNT = 8;
-// Subtle breathing/swimming pulse layered onto the jellyfish's scroll-driven scale.
-const BREATH_SPEED = 0.8;
-const BREATH_AMPLITUDE = 0.04;
-// Propulsion stroke: real jellyfish swim by contracting the bell, so the
-// bell rhythmically squashes (wider + flatter) and recovers (taller +
-// narrower), deliberately off-phase from BREATH_SPEED so the two cycles
-// never lock into one mechanical loop. The tentacles stretch in the same
-// rhythm, trailing the stroke like they're being pulled through water.
-const BELL_PULSE_SPEED = 1.4;
-const BELL_PULSE_SQUASH = 0.06;
-const BELL_PULSE_WIDEN = 0.05;
-const BELL_BASE_SQUASH = 0.62;
-const TENTACLE_STRETCH = 0.1;
-
-export function scrollProgressToRotation(progress: number): number {
-  return progress * Math.PI * 2;
-}
-
-const BURST_POINTS = [0.33, 0.66];
-const BURST_WIDTH = 0.06;
-const BURST_PEAK = 1.08;
-
-export function scrollProgressToBurstScale(progress: number): number {
-  let scale = 1;
-  for (const point of BURST_POINTS) {
-    const distance = Math.abs(progress - point);
-    if (distance < BURST_WIDTH) {
-      const falloff = 1 - distance / BURST_WIDTH;
-      scale = Math.max(scale, 1 + (BURST_PEAK - 1) * falloff);
-    }
-  }
-  return scale;
-}
-
-// Roughly where each feature-card handoff falls across the whole page's
-// scroll range (the marketing page is dominated by the tall FeatureGrid
-// section, so its four card-to-card boundaries land at these approximate
-// fractions of total document scroll).
-const RECEDE_POINTS = [0.35, 0.55, 0.75, 0.95];
-const RECEDE_WIDTH = 0.05;
-const RECEDE_DIP = 0.82;
-
-/**
- * The jellyfish recedes (scales down slightly) right as one feature card
- * finishes fading out and the next begins, giving a brief "stepping back"
- * beat between cards rather than staying a constant size throughout.
- */
-export function scrollProgressToRecedeScale(progress: number): number {
-  let scale = 1;
-  for (const point of RECEDE_POINTS) {
-    const distance = Math.abs(progress - point);
-    if (distance < RECEDE_WIDTH) {
-      const falloff = 1 - distance / RECEDE_WIDTH;
-      scale = Math.min(scale, 1 - (1 - RECEDE_DIP) * falloff);
-    }
-  }
-  return scale;
-}
-
-// Where the jellyfish rests: nudged down, right, and back from the origin
-// so the hero headline/subhead/CTA keep clear air instead of overlapping it.
-const JELLY_POSITION = { x: 0.2, y: -0.55, z: -1.5 } as const;
-// The finale beat: past this fraction of total scroll the jellyfish darts
-// up and off screen with an ease-in cubic (slow start, fast exit), leaving
-// the closing CTA alone on a clean stage.
-const EXIT_START_PROGRESS = 0.88;
-const EXIT_DISTANCE = 11;
-
-export function scrollProgressToExitOffset(progress: number): number {
-  if (progress <= EXIT_START_PROGRESS) return 0;
-  const t = Math.min((progress - EXIT_START_PROGRESS) / (1 - EXIT_START_PROGRESS), 1);
-  return t * t * t * EXIT_DISTANCE;
-}
+import { computeDrift, JellyfishSwarm, type Vector3Like } from "@/components/marketing/jellyfish-swarm";
 
 // Moved to its own module so non-hero consumers (auth backdrop) don't pull
 // this file's heavy import graph; re-exported here so existing imports and
@@ -125,169 +39,60 @@ export function LoadingPlaceholder() {
   );
 }
 
-export function Jellyfish({
-  scrollYProgress,
-  pointer,
-}: {
-  scrollYProgress: import("framer-motion").MotionValue<number>;
-  pointer: RefObject<{ x: number; y: number }>;
-}) {
-  const { resolvedTheme } = useTheme();
-  const { from, to } = resolveAccentColors(resolvedTheme);
-  const groupRef = useRef<Group>(null);
-  const bellRef = useRef<Mesh>(null);
-  const tentacleRefs = useRef<(Mesh | null)[]>([]);
-  const rotation = useTransform(scrollYProgress, [0, 1], [0, scrollProgressToRotation(1)]);
-  const burstScale = useTransform(scrollYProgress, (v) => scrollProgressToBurstScale(v));
-  const recedeScale = useTransform(scrollYProgress, (v) => scrollProgressToRecedeScale(v));
-
-  useFrame((state, delta) => {
-    if (!groupRef.current) return;
-    // Rest pose plus the finale exit: darts upward off-screen as the scroll
-    // reaches the closing CTA (see scrollProgressToExitOffset).
-    groupRef.current.position.set(
-      JELLY_POSITION.x,
-      JELLY_POSITION.y + scrollProgressToExitOffset(scrollYProgress.get()),
-      JELLY_POSITION.z,
-    );
-    groupRef.current.rotation.y = rotation.get();
-    groupRef.current.rotation.x = rotation.get() * 0.15;
-    // Cursor-reactive tilt: ease current tilt toward pointer position each frame.
-    const targetTiltX = pointer.current.y * 0.25;
-    const targetTiltZ = -pointer.current.x * 0.25;
-    groupRef.current.rotation.x += (targetTiltX - groupRef.current.rotation.x) * Math.min(delta * 4, 1);
-    groupRef.current.rotation.z += (targetTiltZ - groupRef.current.rotation.z) * Math.min(delta * 4, 1);
-    const t = state.clock.elapsedTime;
-    // Slow, subtle pulsing scale on top of the scroll-driven burst/recede
-    // scale, so the jellyfish reads as physically breathing/swimming rather
-    // than perfectly rigid.
-    const breathing = 1 + Math.sin(t * BREATH_SPEED) * BREATH_AMPLITUDE;
-    const scale = burstScale.get() * recedeScale.get() * breathing;
-    groupRef.current.scale.setScalar(scale);
-
-    // Propulsion stroke: alternate wider+flatter / narrower+taller on the
-    // bell so it reads as physically pushing water, not just floating.
-    const stroke = Math.sin(t * BELL_PULSE_SPEED);
-    if (bellRef.current) {
-      bellRef.current.scale.set(
-        1 + stroke * BELL_PULSE_WIDEN,
-        BELL_BASE_SQUASH - stroke * BELL_PULSE_SQUASH,
-        1 + stroke * BELL_PULSE_WIDEN,
-      );
-    }
-
-    tentacleRefs.current.forEach((tentacle, i) => {
-      if (!tentacle) return;
-      tentacle.rotation.x = Math.sin(t * 1.6 + i) * 0.18;
-      tentacle.rotation.z = Math.cos(t * 1.3 + i * 0.7) * 0.12;
-      // Stretch in the stroke's rhythm (staggered per tentacle) so they
-      // trail the bell's contraction like they're dragged through water.
-      tentacle.scale.y = 1 + Math.sin(t * BELL_PULSE_SPEED + i * 0.4) * TENTACLE_STRETCH;
-    });
-  });
-
-  const tentacleAngles = Array.from({ length: TENTACLE_COUNT }, (_, i) => (i / TENTACLE_COUNT) * Math.PI * 2);
-
-  return (
-    <group ref={groupRef}>
-      {/* Float adds a gentle independent bob/rotate on top of the scroll-driven
-          transform above, so the jellyfish never sits perfectly still. */}
-      <Float speed={1.2} rotationIntensity={0.15} floatIntensity={0.6}>
-        {/* Bell: a squashed dome rendered as premium translucent gel/glass.
-            transmission=1 re-renders the ENTIRE scene into a private
-            offscreen buffer every frame just to fake refraction -- the most
-            expensive thing in this scene, but a genuinely necessary cost:
-            the actual dominant cause of the reported scroll lag turned out
-            to be the feature cards' per-frame Html-transform DOM writes
-            (see docs/superpowers/specs/2026-07-20-low-power-static-hero-
-            design.md), not this material. Devices where that turns out not
-            to be true entirely skip this component in favor of
-            LowPowerHeroScene rather than getting a cheaper version of it in
-            place -- so there's no low-power branch here anymore. The scale
-            prop is only the first-paint pose -- useFrame overwrites it
-            every frame with the propulsion stroke. */}
-        <Sphere ref={bellRef} args={[1.4, 64, 64]} scale={[1, BELL_BASE_SQUASH, 1]} position={[0, 0.3, 0]}>
-          <MeshTransmissionMaterial
-            transmission={1}
-            resolution={320}
-            samples={5}
-            thickness={0.4}
-            roughness={0.25}
-            ior={1.2}
-            chromaticAberration={0.02}
-            distortion={0.2}
-            distortionScale={0.3}
-            temporalDistortion={0.1}
-            color={to}
-            attenuationColor={from}
-            attenuationDistance={0.5}
-            emissive={from}
-            emissiveIntensity={0.4}
-          />
-        </Sphere>
-        {/* Trailing tentacles hanging from the bell's rim, each swaying independently */}
-        {tentacleAngles.map((angle, i) => (
-          <Cylinder
-            key={angle}
-            ref={(el) => {
-              tentacleRefs.current[i] = el;
-            }}
-            args={[0.03, 0.015, 1.6, 8]}
-            position={[Math.cos(angle) * 0.9, -0.75, Math.sin(angle) * 0.9]}
-          >
-            <meshStandardMaterial color={to} emissive={from} emissiveIntensity={0.25} transparent opacity={0.55} />
-          </Cylinder>
-        ))}
-      </Float>
-    </group>
-  );
-}
-
-// Roughly where the tall feature-orbit spacer (rendered by FeatureGrid)
+// Roughly where the tall feature-grid spacer (rendered by FeatureGrid)
 // begins as a fraction of the whole document's scroll range -- the hero
-// section above it is a fixed height, so this is a stable approximation
-// (same reasoning as RECEDE_POINTS above).
+// section above it is a fixed height, so this is a stable approximation.
 const FEATURE_SECTION_START = 0.234;
-// Elliptical orbit: wide on the X-axis so cards swing far to either side, but
-// shallow on the Z-axis so the front-most point stays well clear of the
-// camera and the back-most point stays well clear of the jellyfish's bell.
-const ORBIT_RADIUS_X = 6.5;
-const ORBIT_RADIUS_Z = 1.8;
-// Bound on how far a card tilts as it swings past the sides (see the
-// per-frame tilt/flatten math in FeatureOrbitCard3D's useFrame).
-const MAX_TILT_RADIANS = 0.6;
 // Fraction of each card's local scroll window over which it fades in/out.
 const CARD_FADE_EDGE = 0.12;
 
-function easeInOut(t: number): number {
-  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+/**
+ * The [windowStart, windowStart + windowSize] scroll-progress slice a given
+ * card fades in/out over: the remaining scroll range after sectionStart is
+ * divided evenly among featureCount cards, one after another, so cards take
+ * turns rather than sharing one window (as the old shared orbit revolution did).
+ */
+export function featureCardWindow(
+  index: number,
+  featureCount: number,
+  sectionStart: number,
+): { windowStart: number; windowSize: number } {
+  const windowSize = (1 - sectionStart) / featureCount;
+  return { windowStart: sectionStart + index * windowSize, windowSize };
 }
 
-// How strongly the orbit decelerates around the front-facing midpoint (t = 0.5)
-// so the card lingers there long enough to read before speeding up again.
-const READING_PAUSE_STRENGTH = 0.65;
-
-function orbitProgress(t: number): number {
-  const eased = easeInOut(t);
-  return eased - (READING_PAUSE_STRENGTH / (2 * Math.PI)) * Math.sin(2 * Math.PI * (eased - 0.5));
-}
+// Fixed 3D anchor points for the 4 feature cards, spread across different
+// angles/depths within the galaxy field -- cards need stable, designed-for-
+// readability spots, not a position derived from any single pod.
+const CARD_ANCHORS: Vector3Like[] = [
+  { x: -4.5, y: 0.8, z: -1.5 },
+  { x: 4.8, y: -0.6, z: -2.8 },
+  { x: -3.6, y: -1.6, z: -4.2 },
+  { x: 3.9, y: 1.3, z: -3.4 },
+];
+// Per-card phase offset so their idle bob (see computeDrift) doesn't sync.
+const CARD_DRIFT_PHASES = [0, 1.7, 3.4, 5.1];
+const CARD_DRIFT_SPEED = 0.25;
+const CARD_DRIFT_RADIUS = 0.35;
 
 /**
  * One feature card, rendered as a real object inside the 3D scene via drei's
  * `Html transform` (so it rotates/skews with the camera perspective like any
- * other mesh, rather than sitting flat as a 2D overlay) and `occlude`
- * (blending mode), so the jellyfish mesh physically hides it while it's
- * behind -- true depth occlusion, not a manual z-index/backface hack.
+ * other mesh). Sits at a fixed anchor point with a small idle bob (reusing
+ * JellyfishSwarm's computeDrift) so it reads as part of the galaxy field
+ * rather than pasted on top, and fades in/out over its own scroll window.
  */
 function FeatureOrbitCard3D({
   feature,
-  phaseOffset,
+  anchor,
+  driftPhase,
   windowStart,
   windowSize,
   scrollYProgress,
 }: {
   feature: (typeof FEATURES)[number];
-  phaseOffset: number;
+  anchor: Vector3Like;
+  driftPhase: number;
   windowStart: number;
   windowSize: number;
   scrollYProgress: MotionValue<number>;
@@ -298,29 +103,13 @@ function FeatureOrbitCard3D({
     clamp: true,
   });
 
-  useFrame(() => {
+  useFrame((state) => {
     if (!groupRef.current) return;
+    const t = state.clock.elapsedTime;
+    const drifted = computeDrift(anchor, t, driftPhase, CARD_DRIFT_SPEED, CARD_DRIFT_RADIUS);
+    groupRef.current.position.set(drifted.x, drifted.y, drifted.z);
+
     const rawT = localT.get();
-    // orbitProgress reshapes linear scroll into eased motion that also slows
-    // to a near-standstill around the front-facing midpoint (t = 0.5), giving
-    // the user time to read whichever card is up front before speeding back up.
-    const t = orbitProgress(rawT);
-    // All 4 cards share the same underlying revolution, each offset by 90
-    // degrees (index * PI/2) so as one swings around the back, the next is
-    // already coming in from the right -- a continuous 4-card carousel
-    // rather than one card looping alone.
-    const angle = Math.PI + t * Math.PI * 2 + phaseOffset;
-    groupRef.current.position.x = Math.sin(angle) * ORBIT_RADIUS_X;
-    groupRef.current.position.z = Math.cos(angle) * ORBIT_RADIUS_Z;
-    groupRef.current.position.y = -0.4;
-
-    // Tilt the card as it swings past the sides (bounded well short of a full
-    // 90-degree edge-on turn, which would make it disappear to a sliver from
-    // the camera's view), then blend that tilt back to fully flat (0) as it
-    // nears the front of the orbit for maximum readability.
-    const frontCloseness = Math.max(0, Math.cos(angle));
-    groupRef.current.rotation.y = Math.sin(angle) * MAX_TILT_RADIANS * (1 - frontCloseness);
-
     if (contentRef.current) {
       const opacity =
         rawT < CARD_FADE_EDGE
@@ -336,11 +125,11 @@ function FeatureOrbitCard3D({
     <group ref={groupRef}>
       {/*
         occlude is intentionally omitted: "blending" reads the WebGL depth
-        buffer to occlude the card behind the jellyfish, but that read was
-        clipping a rectangular chunk out of the jellyfish mesh (a depth-sort
-        bug), producing a black void. Without occlusion the card just renders
-        in DOM order on top, which the group's own Z-position/rotation
-        already sells well enough.
+        buffer to occlude the card behind scene geometry, but that read was
+        clipping a rectangular chunk out of the old hero jellyfish (a depth-
+        sort bug), producing a black void. Without occlusion the card just
+        renders in DOM order on top, which its Z-position already sells well
+        enough against the galaxy field.
 
         scale is 4x smaller than the card's actual CSS size (0.1 instead of
         0.4) while every CSS dimension below (width/padding/rounding/font
@@ -375,26 +164,27 @@ function FeatureOrbitCard3D({
 }
 
 /**
- * All four feature cards as a single carousel: they share the same scroll
- * window and revolution, each spaced 90 degrees apart (see phaseOffset in
- * FeatureOrbitCard3D) so they orbit the jellyfish together rather than
- * taking turns in separate scroll slices.
+ * All four feature cards, each fixed to its own point in the galaxy field
+ * and given a sequential slice of the remaining scroll range to fade in and
+ * back out over, one after another as the user scrolls through the section.
  */
 function FeatureOrbitCards({ scrollYProgress }: { scrollYProgress: MotionValue<number> }) {
-  const windowSize = 1 - FEATURE_SECTION_START;
-
   return (
     <>
-      {FEATURES.map((feature, index) => (
-        <FeatureOrbitCard3D
-          key={feature.title}
-          feature={feature}
-          phaseOffset={index * (Math.PI / 2)}
-          windowStart={FEATURE_SECTION_START}
-          windowSize={windowSize}
-          scrollYProgress={scrollYProgress}
-        />
-      ))}
+      {FEATURES.map((feature, index) => {
+        const { windowStart, windowSize } = featureCardWindow(index, FEATURES.length, FEATURE_SECTION_START);
+        return (
+          <FeatureOrbitCard3D
+            key={feature.title}
+            feature={feature}
+            anchor={CARD_ANCHORS[index]}
+            driftPhase={CARD_DRIFT_PHASES[index]}
+            windowStart={windowStart}
+            windowSize={windowSize}
+            scrollYProgress={scrollYProgress}
+          />
+        );
+      })}
     </>
   );
 }
@@ -447,28 +237,34 @@ export function ReducedMotionFallback() {
   );
 }
 
+// Past this fraction of scroll the whole galaxy fades out, leaving the
+// closing CTA alone on a clean stage -- replaces the old single-jellyfish
+// "dart offscreen" exit now that there's no single hero instance to dart.
+const GALAXY_FADE_START = 0.88;
+
+export function scrollProgressToGalaxyOpacity(progress: number): number {
+  if (progress <= GALAXY_FADE_START) return 1;
+  const t = Math.min((progress - GALAXY_FADE_START) / (1 - GALAXY_FADE_START), 1);
+  return 1 - t;
+}
+
 import { useCanvasFrameloop } from "@/components/marketing/use-canvas-frameloop";
 
-export function ScrollHeroScene({ onPerfDecline }: { onPerfDecline: () => void }) {
+export function ScrollHeroScene() {
   const { scrollYProgress } = useScroll();
   // The single biggest smoothness fix: mouse wheels (and trackpad flicks at
   // the end of their momentum) deliver scroll position in discrete jumps,
   // so anything bound 1:1 to raw scrollYProgress visibly "steps" no matter
   // how fast the GPU is. This spring re-times those jumps into a continuous
-  // curve -- every scroll-driven animation (card revolution, jellyfish
-  // rotation/burst) reads the sprung value and glides between wheel ticks
+  // curve -- every scroll-driven animation (card fade windows, the closing
+  // galaxy fade-out) reads the sprung value and glides between wheel ticks
   // instead of teleporting.
   const smoothScrollProgress = useSpring(scrollYProgress, {
     stiffness: 100,
     damping: 30,
     restDelta: 0.0001,
   });
-  // A ref instead of state: mousemove fires far faster than React should
-  // re-render for, and setState here was re-rendering the whole Canvas tree
-  // on every pointer move -- a real source of the reported stutter. useFrame
-  // reads pointer.current directly every frame instead, bypassing React's
-  // render lifecycle entirely for this value.
-  const pointer = useRef({ x: 0, y: 0 });
+  const galaxyOpacity = useTransform(smoothScrollProgress, (v) => scrollProgressToGalaxyOpacity(v));
   const prefersReducedMotion = useReducedMotion();
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
@@ -480,88 +276,72 @@ export function ScrollHeroScene({ onPerfDecline }: { onPerfDecline: () => void }
 
   return (
     // The whole canvas fades in on mount so nothing in the scene "pops"
-    // into existence -- any late asset swap happens behind the fade.
+    // into existence -- any late asset swap happens behind the fade. The
+    // inner div layers a second, scroll-driven fade-OUT on top as the user
+    // nears the closing CTA (see scrollProgressToGalaxyOpacity).
     <motion.div
       aria-hidden="true"
       className="fixed inset-0 -z-10"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 1.6, ease: "easeOut" }}
-      onPointerMove={(e) => {
-        pointer.current.x = (e.clientX / window.innerWidth) * 2 - 1;
-        pointer.current.y = (e.clientY / window.innerHeight) * 2 - 1;
-      }}
     >
-      {/* dpr capped at 2, not the OS-reported device pixel ratio (up to 3 on
-          high-DPI phones/laptops) -- 2x is the established perceptual
-          ceiling: past it, extra resolution is imperceptible at normal
-          viewing distance while fragment-shader cost still scales with the
-          *square* of dpr (every shader in the scene pays for every pixel).
-          This component only ever mounts on devices that already passed
-          the static low-power check (see MarketingPage), so this cap
-          governs the capable tier specifically -- LowPowerHeroScene will
-          use the same cap for the same reason. antialias is off because
-          EffectComposer below renders through its own offscreen buffers,
-          making the canvas's built-in MSAA pure waste; high-performance
-          requests the discrete GPU on dual-GPU laptops. */}
-      <Canvas
-        camera={{ position: [0, 8, 11] }}
-        dpr={[1, 2]}
-        frameloop={frameloop}
-        gl={{ antialias: false, powerPreference: "high-performance" }}
-      >
-        {/* Watches actually-measured frame time (not device specs) and
-            fires onDecline if it stays below the lower bound for most of a
-            rolling ~2.5s window (default iterations=10 @ ms=250,
-            threshold=0.75) -- this is what catches integrated-GPU laptops
-            the static device-tier check (in MarketingPage) misses. Bounds
-            are set low (24fps floor, not drei's 40/60 default) deliberately:
-            this scene's own transient heavy frames (the swarm's burst
-            window, the intro camera descent) shouldn't be mistaken for
-            sustained struggle. onDecline reports up to MarketingPage, which
-            swaps this whole scene out for LowPowerHeroScene -- there's
-            nothing left to downgrade in place here once that happens, so
-            this component holds no low-power state of its own. */}
-        <PerformanceMonitor bounds={() => [24, 60]} onDecline={onPerfDecline} />
-        <IntroCameraDescent />
-        {/* Kept dim on purpose: the jellyfish swarm below should mostly read
-            as dark silhouettes, lighting up only near the cursor's point
-            light (see JellyfishSwarm). The main jellyfish stays visible via
-            its own MeshTransmissionMaterial emissive glow. */}
-        <ambientLight intensity={0.15} />
-        <pointLight position={[5, 5, 5]} intensity={0.35} color={to} />
-        <pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
-        <Suspense fallback={<LoadingPlaceholder />}>
-          <Jellyfish scrollYProgress={smoothScrollProgress} pointer={pointer} />
-          <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower={false} />
-          <FeatureOrbitCards scrollYProgress={smoothScrollProgress} />
-          {/* Environment generated LOCALLY from light panels instead of
-              preset="city": the preset downloads an HDRI from a CDN at load
-              time, and a slow or cold fetch left the whole scene stuck on
-              the wireframe placeholder after a refresh. Lightformers cost
-              one tiny offscreen render at startup, need zero network, and
-              tint the glass reflections in the theme's own accents. */}
-          <Environment resolution={256}>
-            <Lightformer intensity={2} position={[5, 6, 4]} scale={[6, 4, 1]} color={to} />
-            <Lightformer intensity={1.2} position={[-6, -2, 3]} scale={[5, 3, 1]} color={from} />
-            <Lightformer intensity={0.6} position={[0, 4, -6]} scale={[8, 5, 1]} color="#ffffff" />
-          </Environment>
-          {/* Compile every shader and upload every texture DURING the
-              suspense phase instead of on the first visible frame -- the
-              synchronous first-frame compile was the visible "stops for a
-              moment then resumes" hitch right after the scene swapped in. */}
-          <Preload all />
-        </Suspense>
-        {/* Soft bioluminescent glow: only bright emissive/highlight areas
-            (the jellyfish's emissive bell/tentacles) bloom, giving a
-            deep-sea aesthetic without washing out the feature cards.
-            multisampling=0 disables the composer's default 8x MSAA offscreen
-            buffers -- with a soft-glass hero, tiny swarm dots, and mipmap-
-            blurred bloom, 8x MSAA is nearly invisible but far from free. */}
-        <EffectComposer multisampling={0}>
-          <Bloom intensity={0.95} luminanceThreshold={0.18} luminanceSmoothing={0.3} mipmapBlur />
-        </EffectComposer>
-      </Canvas>
+      <motion.div style={{ opacity: galaxyOpacity, height: "100%" }}>
+        {/* dpr capped at 2, not the OS-reported device pixel ratio (up to 3 on
+            high-DPI phones/laptops) -- 2x is the established perceptual
+            ceiling: past it, extra resolution is imperceptible at normal
+            viewing distance while fragment-shader cost still scales with the
+            *square* of dpr. This is now the only hero tier -- there is no
+            separate low-power scene to swap to -- so `isLowPower` is passed
+            as `true` to JellyfishSwarm unconditionally, keeping material
+            settings at the cheap end (no clearcoat, no DoubleSide) for every
+            device rather than tuning for high-end first. antialias is off
+            because EffectComposer below renders through its own offscreen
+            buffers, making the canvas's built-in MSAA pure waste;
+            high-performance requests the discrete GPU on dual-GPU laptops. */}
+        <Canvas
+          camera={{ position: [0, 8, 11] }}
+          dpr={[1, 2]}
+          frameloop={frameloop}
+          gl={{ antialias: false, powerPreference: "high-performance" }}
+        >
+          <IntroCameraDescent />
+          {/* Kept dim on purpose: the jellyfish field below should mostly read
+              as dark silhouettes, lighting up only near the cursor's point
+              light (see JellyfishSwarm). */}
+          <ambientLight intensity={0.15} />
+          <pointLight position={[5, 5, 5]} intensity={0.35} color={to} />
+          <pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
+          <Suspense fallback={<LoadingPlaceholder />}>
+            <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower layout="galaxy" />
+            <FeatureOrbitCards scrollYProgress={smoothScrollProgress} />
+            {/* Environment generated LOCALLY from light panels instead of
+                preset="city": the preset downloads an HDRI from a CDN at load
+                time, and a slow or cold fetch left the whole scene stuck on
+                the wireframe placeholder after a refresh. Lightformers cost
+                one tiny offscreen render at startup, need zero network, and
+                tint reflections in the theme's own accents. */}
+            <Environment resolution={256}>
+              <Lightformer intensity={2} position={[5, 6, 4]} scale={[6, 4, 1]} color={to} />
+              <Lightformer intensity={1.2} position={[-6, -2, 3]} scale={[5, 3, 1]} color={from} />
+              <Lightformer intensity={0.6} position={[0, 4, -6]} scale={[8, 5, 1]} color="#ffffff" />
+            </Environment>
+            {/* Compile every shader and upload every texture DURING the
+                suspense phase instead of on the first visible frame -- the
+                synchronous first-frame compile was the visible "stops for a
+                moment then resumes" hitch right after the scene swapped in. */}
+            <Preload all />
+          </Suspense>
+          {/* Soft bioluminescent glow: only bright emissive/highlight areas
+              bloom, giving a deep-sea aesthetic without washing out the
+              feature cards. multisampling=0 disables the composer's default
+              8x MSAA offscreen buffers -- with tiny swarm dots and mipmap-
+              blurred bloom, 8x MSAA is nearly invisible but far from free. */}
+          <EffectComposer multisampling={0}>
+            <Bloom intensity={0.95} luminanceThreshold={0.18} luminanceSmoothing={0.3} mipmapBlur />
+          </EffectComposer>
+        </Canvas>
+      </motion.div>
     </motion.div>
   );
 }
