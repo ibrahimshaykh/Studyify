@@ -4,19 +4,14 @@ import { useEffect, useState } from "react";
 
 /**
  * Coarse device-tier check: narrow (phone-width) viewports and machines
- * reporting few logical cores get the lighter quality tier immediately, on
- * the very first frame -- before anything has had a chance to actually run
- * slow. Deliberately cheap and imperfect: it catches phones and old
- * hardware, but a normal-width laptop with an integrated (non-dedicated) GPU
- * and a modern multi-core CPU sails straight through it, since neither
- * signal says anything about GPU capability. ScrollHeroScene covers that gap
- * separately with a runtime PerformanceMonitor that reacts to actually-
- * measured frame time instead of guessing from static specs.
+ * reporting few logical cores are flagged as low-power. The marketing hero
+ * no longer branches on this -- it renders one galaxy scene, tuned to the
+ * cheaper end of its settings, for every device. The auth screens'
+ * background swarm (see AuthBackdrop) is the remaining consumer: it still
+ * drops pricier material settings (clearcoat, DoubleSide) on weaker devices.
  *
- * Lives in its own module (rather than scroll-hero-scene.tsx, which
- * re-exports it) so consumers outside the hero -- e.g. the auth backdrop --
- * don't pull the whole 3D scene module graph into their bundle just for this
- * one boolean.
+ * Lives in its own module so that one remaining consumer doesn't pull in
+ * the marketing hero's heavier module graph just for this one boolean.
  */
 export function useIsLowPowerDevice(): boolean {
   const [isLowPower, setIsLowPower] = useState(false);

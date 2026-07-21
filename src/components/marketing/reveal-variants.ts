@@ -3,9 +3,7 @@ import type { Variants } from "framer-motion";
 /**
  * Shared "rises into view" stagger pair for whileInView sections: a
  * container that staggers its children in, and an item that lifts + scales
- * + dissolves from blur. Originally FinalCta's closing-beat animation;
- * shared with LowPowerFeatureGrid so both of the marketing page's
- * reveal-on-scroll sections read as the same system.
+ * + dissolves from blur. Used by FinalCta's closing-beat animation.
  */
 export const revealContainer: Variants = {
   hidden: {},
