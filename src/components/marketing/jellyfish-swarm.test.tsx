@@ -6,7 +6,10 @@ import {
   computeRayRepulsion,
   computeRepulsion,
   flowParameter,
+  galaxyCoreBoost,
+  galaxyHomePosition,
   introScale,
+  spiralArmAngle,
   waveHomePosition,
 } from "./jellyfish-swarm";
 
@@ -257,5 +260,54 @@ describe("computeRepulsion", () => {
     const near = computeRepulsion({ x: 0.5, y: 0, z: 0 }, cursor, 2, 3);
     const far = computeRepulsion({ x: 1.5, y: 0, z: 0 }, cursor, 2, 3);
     expect(near.x).toBeGreaterThan(far.x);
+  });
+});
+
+describe("spiralArmAngle", () => {
+  it("starts each arm evenly spaced at radiusFraction 0", () => {
+    expect(spiralArmAngle(0, 0, 3, 2.4)).toBeCloseTo(0);
+    expect(spiralArmAngle(0, 1, 3, 2.4)).toBeCloseTo((Math.PI * 2) / 3);
+    expect(spiralArmAngle(0, 2, 3, 2.4)).toBeCloseTo((Math.PI * 4) / 3);
+  });
+
+  it("winds by the full twist amount from radiusFraction 0 to 1", () => {
+    const start = spiralArmAngle(0, 0, 3, 2.4);
+    const end = spiralArmAngle(1, 0, 3, 2.4);
+    expect(end - start).toBeCloseTo(2.4);
+  });
+});
+
+describe("galaxyHomePosition", () => {
+  it("places a point at the given polar radius/angle in x/z", () => {
+    const point = galaxyHomePosition(4, 0, 0, 1);
+    expect(point.x).toBeCloseTo(4);
+    expect(point.z).toBeCloseTo(0);
+  });
+
+  it("flattens z by the depthFlatten factor", () => {
+    const point = galaxyHomePosition(4, Math.PI / 2, 0, 0.4);
+    expect(point.x).toBeCloseTo(0);
+    expect(point.z).toBeCloseTo(4 * 0.4);
+  });
+
+  it("applies the vertical offset to y exactly", () => {
+    const point = galaxyHomePosition(4, 0, 1.5, 0.4);
+    expect(point.y).toBeCloseTo(1.5);
+  });
+});
+
+describe("galaxyCoreBoost", () => {
+  it("returns 1 + the full boost right at the core", () => {
+    expect(galaxyCoreBoost(0, 1.6)).toBeCloseTo(2.6);
+  });
+
+  it("returns 1 (no boost) at the outer edge", () => {
+    expect(galaxyCoreBoost(1, 1.6)).toBeCloseTo(1);
+  });
+
+  it("decreases monotonically from core to edge", () => {
+    const near = galaxyCoreBoost(0.2, 1.6);
+    const far = galaxyCoreBoost(0.8, 1.6);
+    expect(near).toBeGreaterThan(far);
   });
 });

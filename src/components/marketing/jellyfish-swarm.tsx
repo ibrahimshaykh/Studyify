@@ -179,6 +179,61 @@ export function introScale(t: number, stagger: number, duration: number): number
   return 1 - Math.pow(1 - local, 3);
 }
 
+// Galaxy layout: how many spiral arms, how tightly they wind (extra radians
+// of angle per unit of radius fraction), and the radius/depth/height bounds
+// the whole field spans. Kept shallow in Z (depthFlatten) so the far edge of
+// the spiral never pushes so deep it's lost in the dark and the near edge
+// never reaches close enough to clip the camera.
+const GALAXY_ARM_COUNT = 3;
+const GALAXY_ARM_TWIST = 2.4;
+const GALAXY_RADIUS_MIN = 1.2;
+const GALAXY_RADIUS_MAX = 9;
+const GALAXY_DEPTH_FLATTEN = 0.4;
+const GALAXY_VERTICAL_SPREAD = 2.2;
+// How much brighter/bigger a pod at the very core renders versus the outer
+// edge -- this, not a separate "hero" instance, is what sells core vs edge.
+const GALAXY_CORE_SCALE_BOOST = 1.6;
+const GALAXY_CORE_LIGHTNESS_BOOST = 0.22;
+
+/**
+ * The angle (radians) of a point on one spiral arm at a given fraction of
+ * the field's radius: arms start GALAXY_ARM_COUNT-evenly-spaced apart and
+ * wind by `twist` extra radians as radiusFraction grows from 0 to 1, so the
+ * field reads as a handful of curling arms rather than a uniform disc.
+ */
+export function spiralArmAngle(radiusFraction: number, armIndex: number, armCount: number, twist: number): number {
+  return (armIndex / armCount) * Math.PI * 2 + radiusFraction * twist;
+}
+
+/**
+ * A pod's fixed "home" position on the galaxy field: polar coordinates
+ * (radius, angle) flattened in Z like the removed card orbit so depth stays
+ * bounded, with a vertical offset giving the field a thin disc's worth of
+ * thickness instead of a flat plane.
+ */
+export function galaxyHomePosition(
+  radius: number,
+  angle: number,
+  verticalOffset: number,
+  depthFlatten: number,
+  out?: Vector3Like,
+): Vector3Like {
+  const result = out ?? { x: 0, y: 0, z: 0 };
+  result.x = radius * Math.cos(angle);
+  result.y = verticalOffset;
+  result.z = radius * Math.sin(angle) * depthFlatten;
+  return result;
+}
+
+/**
+ * Multiplier applied to both scale and color lightness so pods near the
+ * galaxy's core (distanceFromCore near 0) render bigger and brighter than
+ * pods toward the outer edge (distanceFromCore near 1).
+ */
+export function galaxyCoreBoost(distanceFromCore: number, maxBoost: number): number {
+  return 1 + (1 - distanceFromCore) * maxBoost;
+}
+
 // Fraction of the journey where the burst begins, how fast the shards pop
 // (as a fraction of the burst window), and over what tail fraction they
 // shrink away before the pod wraps back to the far origin — so nothing
