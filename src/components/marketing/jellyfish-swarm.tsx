@@ -357,11 +357,18 @@ type PodColorMix = {
   lightnessJitter: number;
 };
 
+export type SwarmLayout = "river" | "galaxy";
+
 type SwarmPod = {
-  u0: number;
-  flowDuration: number;
+  // River-layout fields (unused when layout === "galaxy"):
   lateral: number;
   vertical: number;
+  // Galaxy-layout fields (unused when layout === "river"):
+  home: Vector3Like;
+  distanceFromCore: number;
+  // Shared fields:
+  u0: number;
+  flowDuration: number;
   baseScale: number;
   phase: number;
   speed: number;
@@ -437,51 +444,82 @@ function createSwarmJellyGeometry(): BufferGeometry {
   return mergeGeometries(parts);
 }
 
-function createSwarmPods(): SwarmPod[] {
-  return Array.from({ length: POD_COUNT }, (_, podIndex) => ({
-    u0: clusterParameter(Math.random(), WAVE_CLUMPS, WAVE_CLUMP_STRENGTH),
-    flowDuration: FLOW_LANES[podIndex % FLOW_LANES.length],
-    lateral: triangularOffset(WAVE_LATERAL_SPREAD),
-    vertical: triangularOffset(WAVE_VERTICAL_SPREAD),
-    baseScale: randomInRange(SWARM_SCALE_MIN, SWARM_SCALE_MAX),
-    phase: randomInRange(0, Math.PI * 2),
-    speed: randomInRange(DRIFT_SPEED_MIN, DRIFT_SPEED_MAX),
-    driftRadius: randomInRange(DRIFT_RADIUS_MIN, DRIFT_RADIUS_MAX),
-    rotation: randomAngles(),
-    tumbleSpeed: randomTumble(TUMBLE_SPEED_MAX),
-    shards: Array.from({ length: POD_SIZE - 1 }, () => ({
-      direction: randomUnitDirection(),
-      scaleRatio: randomInRange(SHARD_SCALE_MIN, SHARD_SCALE_MAX),
+function createSwarmPods(layout: SwarmLayout): SwarmPod[] {
+  return Array.from({ length: POD_COUNT }, (_, podIndex) => {
+    const shared = {
+      u0: clusterParameter(Math.random(), WAVE_CLUMPS, WAVE_CLUMP_STRENGTH),
+      flowDuration: FLOW_LANES[podIndex % FLOW_LANES.length],
+      baseScale: randomInRange(SWARM_SCALE_MIN, SWARM_SCALE_MAX),
+      phase: randomInRange(0, Math.PI * 2),
+      speed: randomInRange(DRIFT_SPEED_MIN, DRIFT_SPEED_MAX),
+      driftRadius: randomInRange(DRIFT_RADIUS_MIN, DRIFT_RADIUS_MAX),
       rotation: randomAngles(),
-      tumbleSpeed: randomTumble(SHARD_TUMBLE_SPEED_MAX),
-    })),
-  }));
+      tumbleSpeed: randomTumble(TUMBLE_SPEED_MAX),
+      shards: Array.from({ length: POD_SIZE - 1 }, () => ({
+        direction: randomUnitDirection(),
+        scaleRatio: randomInRange(SHARD_SCALE_MIN, SHARD_SCALE_MAX),
+        rotation: randomAngles(),
+        tumbleSpeed: randomTumble(SHARD_TUMBLE_SPEED_MAX),
+      })),
+    };
+
+    if (layout === "galaxy") {
+      // Squaring a uniform sample clusters more pods at small radii -- same
+      // "cluster toward one end" idea as triangularOffset, one-sided -- so
+      // the core reads as genuinely denser, not just brighter/bigger.
+      const radiusFraction = Math.random() ** 2;
+      const radius = GALAXY_RADIUS_MIN + (GALAXY_RADIUS_MAX - GALAXY_RADIUS_MIN) * radiusFraction;
+      const armIndex = podIndex % GALAXY_ARM_COUNT;
+      const angle =
+        spiralArmAngle(radiusFraction, armIndex, GALAXY_ARM_COUNT, GALAXY_ARM_TWIST) + randomInRange(-0.15, 0.15);
+      const verticalOffset = triangularOffset(GALAXY_VERTICAL_SPREAD) * (1 - radiusFraction * 0.6);
+      return {
+        ...shared,
+        lateral: 0,
+        vertical: 0,
+        home: galaxyHomePosition(radius, angle, verticalOffset, GALAXY_DEPTH_FLATTEN),
+        distanceFromCore: radiusFraction,
+      };
+    }
+
+    return {
+      ...shared,
+      lateral: triangularOffset(WAVE_LATERAL_SPREAD),
+      vertical: triangularOffset(WAVE_VERTICAL_SPREAD),
+      home: { x: 0, y: 0, z: 0 },
+      distanceFromCore: 0,
+    };
+  });
 }
 
 /**
- * A dense, flowing river of tiny gel jellyfish sweeping diagonally through
- * the scene behind the hero — clustered into knots with dark gaps between
- * them, spanning extreme depth, each one tumbling slowly as it swims the
- * whole length of the band. When a jellyfish reaches the near end of the
- * river it bursts into smaller shards that scatter, tumble faster, fade
- * out, and regroup back at the far origin. Hovering the cursor anywhere
- * over the swarm pushes nearby instances away (measured against the
- * cursor's ray, so it works at every depth), and a point light rides the
- * cursor so instances glint as it passes — the surrounding scene lighting
- * is intentionally very dim (see ScrollHeroScene's light intensities).
+ * A dense field of tiny gel jellyfish behind the hero, in one of two spatial
+ * layouts (see `SwarmLayout`): `"river"` (default) sweeps diagonally through
+ * the scene as a flowing band -- used by the auth screens' background and,
+ * historically, the marketing hero. `"galaxy"` arranges pods along a
+ * handful of spiral arms with a denser, brighter core and a sparser, dimmer
+ * edge -- used by the marketing hero. Both layouts share the same
+ * instancing engine, drift/tumble, burst-into-shards cycle, per-pod color
+ * mixing, and cursor interaction: hovering anywhere over the swarm pushes
+ * nearby instances away (measured against the cursor's ray, so it works at
+ * every depth), and a point light rides the cursor so instances glint as it
+ * passes -- the surrounding scene lighting is intentionally very dim (see
+ * ScrollHeroScene's / AuthBackdrop's light intensities).
  */
 export function JellyfishSwarm({
   accentFrom,
   accentTo,
   isLowPower,
+  layout = "river",
 }: {
   accentFrom: string;
   accentTo: string;
   isLowPower: boolean;
+  layout?: SwarmLayout;
 }) {
   const meshRef = useRef<InstancedMesh>(null);
   const lightRef = useRef<PointLight>(null);
-  const pods = useMemo(createSwarmPods, []);
+  const pods = useMemo(() => createSwarmPods(layout), [layout]);
   const jellyGeometry = useMemo(createSwarmJellyGeometry, []);
   const dummy = useMemo(() => new Object3D(), []);
   const raycaster = useMemo(() => new Raycaster(), []);
@@ -553,7 +591,12 @@ export function JellyfishSwarm({
     const shardColor = new Color();
     for (let p = 0; p < pods.length; p++) {
       const identity = podColorMixes[p];
-      podColor.copy(from).lerp(to, identity.mix).offsetHSL(identity.hueJitter, 0, identity.lightnessJitter);
+      const coreLightness =
+        layout === "galaxy" ? (1 - pods[p].distanceFromCore) * GALAXY_CORE_LIGHTNESS_BOOST : 0;
+      podColor
+        .copy(from)
+        .lerp(to, identity.mix)
+        .offsetHSL(identity.hueJitter, 0, identity.lightnessJitter + coreLightness);
       mesh.setColorAt(p * POD_SIZE, podColor);
       shardColor.copy(podColor).offsetHSL(0, 0, 0.08);
       for (let s = 1; s < POD_SIZE; s++) {
@@ -563,7 +606,7 @@ export function JellyfishSwarm({
     if (mesh.instanceColor) {
       mesh.instanceColor.needsUpdate = true;
     }
-  }, [accentFrom, accentTo, pods, podColorMixes]);
+  }, [accentFrom, accentTo, pods, podColorMixes, layout]);
 
   useFrame((state) => {
     if (!meshRef.current) return;
@@ -581,14 +624,27 @@ export function JellyfishSwarm({
     for (let p = 0; p < pods.length; p++) {
       const pod = pods[p];
       const u = flowParameter(t, pod.u0, pod.flowDuration);
-      const center = waveHomePosition(u, pod.lateral, pod.vertical, scratchCenter);
+      let center: Vector3Like;
+      let podScale: number;
+      if (layout === "galaxy") {
+        // Fixed spiral-arm home; only the intro ramp and core-vs-edge boost
+        // (not river-style "closeness to camera") shape the scale.
+        center = pod.home;
+        const boost = galaxyCoreBoost(pod.distanceFromCore, GALAXY_CORE_SCALE_BOOST);
+        podScale = pod.baseScale * boost * introScale(t, p * INTRO_STAGGER_S, INTRO_DURATION_S);
+      } else {
+        // u doubles as "closeness to camera" along the river, so intrinsic
+        // scale grows toward the near end on top of perspective itself.
+        center = waveHomePosition(u, pod.lateral, pod.vertical, scratchCenter);
+        podScale =
+          pod.baseScale * (1 + u * NEAR_SCALE_BOOST) * introScale(t, p * INTRO_STAGGER_S, INTRO_DURATION_S);
+      }
       const drifted = computeDrift(center, t, pod.phase, pod.speed, pod.driftRadius, scratchDrifted);
+      // The burst-into-shards cycle stays a pure function of each pod's own
+      // elapsed-time progress (`u`) regardless of layout -- in river mode
+      // that's "reaching the end of the river"; in galaxy mode it's simply
+      // this pod's own periodic cycle, since there's no journey to finish.
       const { leaderScale, childScale, childTravel } = burstState(u, BURST_START_U, scratchBurst);
-      // u doubles as "closeness to camera" along the river, so intrinsic
-      // scale grows toward the near end on top of perspective itself. The
-      // introScale factor is the mount-time birth ramp (1 forever after).
-      const podScale =
-        pod.baseScale * (1 + u * NEAR_SCALE_BOOST) * introScale(t, p * INTRO_STAGGER_S, INTRO_DURATION_S);
       const leaderIndex = p * POD_SIZE;
 
       const finalLeaderScale = podScale * leaderScale;
