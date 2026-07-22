@@ -27,12 +27,22 @@ export default function MarketingPage() {
               therefore can't drag the headline off centre. */}
           <div className="relative flex flex-col items-center">
             {/* The one main warm "galaxy core" glow, centred on the headline
-                (both axes) and theme-aware via the accent CSS vars -- visible in
-                both light and dark. It's the dominant glow (the 3D scene's
-                bloom/environment are dialled down to neutral). */}
+                (both axes). Two theme-specific versions: a stronger, more
+                saturated gradient in light mode (a soft accent tint reads far
+                weaker over a light page than a dark one), and the softer one in
+                dark. It's the dominant glow (the 3D scene's bloom/environment
+                are dialled down to neutral). */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-1/2 h-[80vh] w-[80vh] max-w-[120vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-90 blur-2xl"
+              className="pointer-events-none absolute left-1/2 top-1/2 h-[80vh] w-[80vh] max-w-[120vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-100 blur-2xl dark:hidden"
+              style={{
+                background:
+                  "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 82%, transparent), color-mix(in oklch, var(--color-accent-from) 60%, transparent) 45%, transparent 78%)",
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-1/2 top-1/2 hidden h-[80vh] w-[80vh] max-w-[120vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-90 blur-2xl dark:block"
               style={{
                 background:
                   "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 50%, transparent), color-mix(in oklch, var(--color-accent-from) 28%, transparent) 45%, transparent 72%)",
@@ -66,9 +76,18 @@ export default function MarketingPage() {
             has faded toward black (see scrollProgressToGalaxyOpacity), so it
             lands alone on a clean stage. */}
         <div className="relative flex min-h-screen w-full items-center justify-center">
+          {/* CTA glow, theme-aware like the hero's: stronger in light mode. */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute left-1/2 top-1/2 h-[70vh] w-[70vh] max-w-[110vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-80 blur-2xl"
+            className="pointer-events-none absolute left-1/2 top-1/2 h-[70vh] w-[70vh] max-w-[110vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-100 blur-2xl dark:hidden"
+            style={{
+              background:
+                "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 80%, transparent), color-mix(in oklch, var(--color-accent-from) 55%, transparent) 45%, transparent 78%)",
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-1/2 hidden h-[70vh] w-[70vh] max-w-[110vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-80 blur-2xl dark:block"
             style={{
               background:
                 "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 45%, transparent), color-mix(in oklch, var(--color-accent-from) 25%, transparent) 45%, transparent 72%)",
