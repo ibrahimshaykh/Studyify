@@ -36,7 +36,7 @@ export function FinalCta() {
 
   if (prefersReducedMotion) {
     return (
-      <section className="relative flex flex-col items-center gap-6 pb-24 text-center">
+      <section className="relative flex flex-col items-center gap-6 text-center">
         {scrim}
         <Spotlight className="left-1/2 top-1/2 h-160 w-160 -translate-x-1/2 -translate-y-1/2 opacity-30" />
         <h2 className="text-4xl font-bold tracking-tight sm:text-5xl">{headline}</h2>
@@ -48,7 +48,7 @@ export function FinalCta() {
 
   return (
     <motion.section
-      className="relative flex flex-col items-center gap-6 pb-24 text-center"
+      className="relative flex flex-col items-center gap-6 text-center"
       initial="hidden"
       whileInView="visible"
       viewport={{ once: true, amount: 0.4 }}

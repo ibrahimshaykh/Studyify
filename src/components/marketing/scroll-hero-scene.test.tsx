@@ -5,21 +5,22 @@ describe("scrollProgressToGalaxyOpacity", () => {
   it("stays fully opaque through the main scroll journey", () => {
     expect(scrollProgressToGalaxyOpacity(0)).toBe(1);
     expect(scrollProgressToGalaxyOpacity(0.5)).toBe(1);
-    expect(scrollProgressToGalaxyOpacity(0.88)).toBe(1);
+    expect(scrollProgressToGalaxyOpacity(0.72)).toBe(1);
   });
 
   it("starts fading once the closing stretch begins", () => {
-    expect(scrollProgressToGalaxyOpacity(0.92)).toBeLessThan(1);
-    expect(scrollProgressToGalaxyOpacity(0.92)).toBeGreaterThan(0);
+    expect(scrollProgressToGalaxyOpacity(0.8)).toBeLessThan(1);
+    expect(scrollProgressToGalaxyOpacity(0.8)).toBeGreaterThan(0);
   });
 
-  it("reaches fully transparent at the end of the scroll", () => {
+  it("reaches fully transparent before the very end so the CTA lands on black", () => {
+    expect(scrollProgressToGalaxyOpacity(0.92)).toBeCloseTo(0);
     expect(scrollProgressToGalaxyOpacity(1)).toBeCloseTo(0);
   });
 
   it("fades monotonically through the closing stretch", () => {
-    const earlier = scrollProgressToGalaxyOpacity(0.9);
-    const later = scrollProgressToGalaxyOpacity(0.97);
+    const earlier = scrollProgressToGalaxyOpacity(0.76);
+    const later = scrollProgressToGalaxyOpacity(0.88);
     expect(later).toBeLessThan(earlier);
   });
 });

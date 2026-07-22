@@ -38,21 +38,36 @@ function FeatureCard({ feature, index }: { feature: (typeof FEATURES)[number]; i
  * text is always crisp and the scroll stays smooth on every device.
  */
 export function FeatureGrid() {
+  // Two rows of two. Each row is its own screenful-tall band that reveals
+  // (staggered rise) as it scrolls into view -- so the first pair appears,
+  // then the next pair as you keep scrolling, an even-paced scroll story
+  // rather than all four landing at once.
+  const rows = [FEATURES.slice(0, 2), FEATURES.slice(2, 4)];
+
   return (
-    <section className="w-full py-24 sm:py-32">
-      <motion.div
-        className="grid grid-cols-1 gap-5 sm:grid-cols-2"
-        initial="hidden"
-        whileInView="visible"
-        viewport={{ once: true, amount: 0.3 }}
-        variants={revealContainer}
-      >
-        {FEATURES.map((feature, index) => (
-          <motion.div key={feature.title} variants={revealItem}>
-            <FeatureCard feature={feature} index={index} />
-          </motion.div>
-        ))}
-      </motion.div>
+    // Pulled up (-mt) so the cards sit closer to the hero instead of far below
+    // it; each row is a modest band that reveals as it scrolls in.
+    <section className="-mt-[14vh] w-full">
+      {rows.map((rowFeatures, rowIndex) => (
+        <motion.div
+          key={rowIndex}
+          className="flex min-h-[42vh] w-full items-center"
+          initial="hidden"
+          whileInView="visible"
+          viewport={{ once: false, amount: 0.5 }}
+          variants={revealContainer}
+        >
+          {/* Wider horizontal gap (gap-x-16) so the two cards sit further
+              apart; vertical gap stays tighter for the mobile 1-column stack. */}
+          <div className="grid w-full grid-cols-1 gap-y-8 sm:grid-cols-2 sm:gap-x-16">
+            {rowFeatures.map((feature, index) => (
+              <motion.div key={feature.title} variants={revealItem}>
+                <FeatureCard feature={feature} index={rowIndex * 2 + index} />
+              </motion.div>
+            ))}
+          </div>
+        </motion.div>
+      ))}
     </section>
   );
 }

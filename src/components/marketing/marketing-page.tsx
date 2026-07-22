@@ -14,32 +14,63 @@ export default function MarketingPage() {
       <ScrollHeroScene />
       <Spotlight className="left-1/2 top-[-10rem] -translate-x-1/2" />
       <MarketingNav />
-      <main className="mx-auto flex max-w-4xl flex-col items-center px-6 pb-32 pt-4 text-center">
-        {/* Hero: headline centred over the galaxy background (both axes), so
-            the copy sits in the visual middle of the field. */}
-        <div className="relative flex min-h-[85vh] flex-col items-center justify-center">
-          {/* Soft page-background scrim so the hero copy stays readable
-              over whatever the 3D scene puts behind it, in both themes,
-              without drawing a visible box. */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -inset-x-24 -inset-y-16 -z-10 rounded-full bg-[radial-gradient(closest-side,color-mix(in_oklch,var(--color-background)_82%,transparent),transparent_75%)] blur-2xl"
-          />
-          <ArchitectureReveal>
-            <h1 className="text-4xl font-bold tracking-tight sm:text-6xl">
-              Study smarter with{" "}
-              <AnimatedGradientText>your own notes, powered by AI</AnimatedGradientText>
-            </h1>
-          </ArchitectureReveal>
-          <ArchitectureReveal className="mt-6">
-            <p className="max-w-2xl text-base text-muted-foreground sm:text-lg">
-              Studify turns the notes you already have into grounded answers, summaries, and quizzes —
-              so you spend your time studying, not organizing.
-            </p>
-          </ArchitectureReveal>
+      <main className="mx-auto flex max-w-4xl flex-col items-center px-6 text-center">
+        {/* Hero: the copy block is centred in the first screen, and the glow is
+            centred on the copy block itself (absolute, translate-centred within
+            the copy wrapper) -- so the headline sits exactly in the middle of
+            the glow, both axes. */}
+        <div className="relative flex min-h-screen w-full flex-col items-center justify-center">
+          <div className="relative flex flex-col items-center">
+            {/* The one main warm "galaxy core" glow, centred on this copy block
+                and theme-aware via the accent CSS vars -- visible in both light
+                and dark. It's the dominant glow now (the 3D scene's
+                bloom/environment were dialled down). */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-1/2 top-1/2 h-[80vh] w-[80vh] max-w-[120vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-90 blur-2xl"
+              style={{
+                background:
+                  "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 50%, transparent), color-mix(in oklch, var(--color-accent-from) 28%, transparent) 45%, transparent 72%)",
+              }}
+            />
+            {/* A small, soft readability scrim hugging just the copy -- light
+                and tight enough that it doesn't darken the middle of the warm
+                glow (which would push the glow's bright area off the text), but
+                still lifts contrast right behind the words. */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-x-6 -inset-y-3 -z-10 rounded-[2rem] bg-[radial-gradient(closest-side,color-mix(in_oklch,var(--color-background)_55%,transparent),transparent_80%)] blur-xl"
+            />
+            <ArchitectureReveal>
+              <h1 className="text-4xl font-bold tracking-tight sm:text-6xl">
+                Study smarter with{" "}
+                <AnimatedGradientText>your own notes, powered by AI</AnimatedGradientText>
+              </h1>
+            </ArchitectureReveal>
+            <ArchitectureReveal className="mt-6">
+              <p className="max-w-2xl text-base text-muted-foreground sm:text-lg">
+                Studify turns the notes you already have into grounded answers, summaries, and quizzes —
+                so you spend your time studying, not organizing.
+              </p>
+            </ArchitectureReveal>
+          </div>
         </div>
         <FeatureGrid />
-        <FinalCta />
+        {/* Closing beat: the CTA is perfectly centred in its own full screen,
+            with its own warm glow directly behind it. By this point the galaxy
+            has faded toward black (see scrollProgressToGalaxyOpacity), so it
+            lands alone on a clean stage. */}
+        <div className="relative flex min-h-screen w-full items-center justify-center">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-1/2 h-[70vh] w-[70vh] max-w-[110vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-80 blur-2xl"
+            style={{
+              background:
+                "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 45%, transparent), color-mix(in oklch, var(--color-accent-from) 25%, transparent) 45%, transparent 72%)",
+            }}
+          />
+          <FinalCta />
+        </div>
       </main>
     </div>
   );

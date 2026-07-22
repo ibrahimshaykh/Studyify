@@ -29,15 +29,15 @@ type Cluster = {
   colorIndex: number;
 };
 
-// Spread to the four corners (and well apart in depth) so the little
-// galaxies span the whole viewport rather than bunching together -- each kept
-// clear of the centre where the hero copy and main glow sit. Distinct colour
-// each, so they read as four separate galaxies.
+// Scattered at varied, asymmetric spots (not a neat rectangle) and different
+// depths, well clear of the centre where the hero copy + main glow sit -- so
+// the little galaxies feel randomly strewn across deep space. Distinct colour
+// each, so they read as separate galaxies.
 const CLUSTERS: Cluster[] = [
-  { position: [-13, 6, -21], radius: 1.8, spin: 0.09, tilt: [0.6, 0.2, 0.35], count: 58, colorIndex: 4 },
-  { position: [13.5, 5, -23], radius: 2.1, spin: -0.07, tilt: [-0.5, 0.35, -0.2], count: 66, colorIndex: 7 },
-  { position: [-12, -6, -20], radius: 1.6, spin: 0.06, tilt: [0.35, -0.5, 0.15], count: 50, colorIndex: 2 },
-  { position: [13, -5.5, -24], radius: 1.9, spin: -0.05, tilt: [-0.35, -0.3, 0.25], count: 60, colorIndex: 5 },
+  { position: [-14, 7, -22], radius: 1.9, spin: 0.09, tilt: [0.6, 0.2, 0.35], count: 62, colorIndex: 4 },
+  { position: [15, -3.5, -19], radius: 1.5, spin: -0.08, tilt: [-0.5, 0.35, -0.2], count: 48, colorIndex: 7 },
+  { position: [8.5, 7, -26], radius: 2.2, spin: 0.05, tilt: [0.35, -0.5, 0.15], count: 70, colorIndex: 2 },
+  { position: [-10.5, -7, -20], radius: 1.6, spin: -0.06, tilt: [-0.35, -0.3, 0.25], count: 52, colorIndex: 5 },
 ];
 
 const ARMS = 2;

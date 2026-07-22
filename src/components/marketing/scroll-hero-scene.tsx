@@ -33,13 +33,15 @@ export function ReducedMotionFallback() {
   );
 }
 
-// Past this fraction of scroll the whole galaxy fades out, leaving the
-// closing CTA alone on a clean stage.
-const GALAXY_FADE_START = 0.88;
+// Across this stretch of scroll the whole galaxy fades out, so it's fully
+// black by the time the closing CTA scrolls to centre -- the CTA lands alone
+// on a clean stage.
+const GALAXY_FADE_START = 0.72;
+const GALAXY_FADE_END = 0.92;
 
 export function scrollProgressToGalaxyOpacity(progress: number): number {
   if (progress <= GALAXY_FADE_START) return 1;
-  const t = Math.min((progress - GALAXY_FADE_START) / (1 - GALAXY_FADE_START), 1);
+  const t = Math.min((progress - GALAXY_FADE_START) / (GALAXY_FADE_END - GALAXY_FADE_START), 1);
   return 1 - t;
 }
 
@@ -99,22 +101,24 @@ export function ScrollHeroScene() {
             <ShootingJellyfish accentFrom={from} accentTo={to} palette={jellyPalette} />
             {/* Environment generated LOCALLY from light panels (no CDN HDRI
                 fetch that can stall the scene on a cold load). */}
+            {/* Dim, symmetric, mostly-neutral panels: they light the bells for
+                reflections without casting a big off-centre warm wash -- the
+                centred CSS glow behind the hero copy is the one main glow now. */}
             <Environment resolution={256}>
-              <Lightformer intensity={2} position={[5, 6, 4]} scale={[6, 4, 1]} color={to} />
-              <Lightformer intensity={1.2} position={[-6, -2, 3]} scale={[5, 3, 1]} color={from} />
-              <Lightformer intensity={0.6} position={[0, 4, -6]} scale={[8, 5, 1]} color="#ffffff" />
+              <Lightformer intensity={0.5} position={[5, 3, 4]} scale={[6, 4, 1]} color="#ffffff" />
+              <Lightformer intensity={0.5} position={[-5, -3, 3]} scale={[5, 3, 1]} color="#ffffff" />
+              <Lightformer intensity={0.4} position={[0, 0, -6]} scale={[8, 5, 1]} color="#ffffff" />
             </Environment>
             <Preload all />
           </Suspense>
           {/* Soft bioluminescent bloom on the brightest bells; multisampling=0
               disables the composer's default 8x MSAA (near-invisible here, not
               free). */}
-          {/* Tighter bloom (higher threshold, lower intensity) so only the
-              brightest bells halo softly, rather than the whole centre washing
-              into one big warm glow -- the scattered NebulaGlows now provide
-              the ambient coloured light instead. */}
+          {/* Tight bloom: only the brightest bells get a soft halo, so the
+              scene never builds a big off-centre warm wash that competes with
+              the centred CSS main glow behind the hero copy. */}
           <EffectComposer multisampling={0}>
-            <Bloom intensity={0.55} luminanceThreshold={0.5} luminanceSmoothing={0.3} mipmapBlur />
+            <Bloom intensity={0.4} luminanceThreshold={0.65} luminanceSmoothing={0.3} mipmapBlur />
           </EffectComposer>
         </Canvas>
       </motion.div>
