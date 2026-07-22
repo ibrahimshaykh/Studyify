@@ -1,8 +1,9 @@
 "use client";
 
 import { useFrame } from "@react-three/fiber";
-import { useMemo, useRef } from "react";
-import { AdditiveBlending, Color, DoubleSide, type Group } from "three";
+import { Trail } from "@react-three/drei";
+import { useMemo, useRef, useState } from "react";
+import { Color, DoubleSide, type Group } from "three";
 
 // "Shooting jellyfish": the sea's answer to a shooting star. Every so often
 // one streaks across the field on a fast arc, trailing a glowing ribbon, then
@@ -53,6 +54,10 @@ function makeShooter(): Shooter {
 function OneShooter({ shooter, colors }: { shooter: Shooter; colors: Color[] }) {
   const groupRef = useRef<Group>(null);
   const bellRef = useRef<Group>(null);
+  // Remounting the Trail each pass clears its position history, so it never
+  // draws a hard line across the screen when the shooter teleports back to
+  // its start for the next run.
+  const [pass, setPass] = useState(0);
   const color = useMemo(
     () => colors[Math.floor(shooter.colorMix * colors.length) % colors.length],
     [colors, shooter.colorMix],
@@ -62,8 +67,11 @@ function OneShooter({ shooter, colors }: { shooter: Shooter; colors: Color[] }) 
     const g = groupRef.current;
     if (!g) return;
     const t = state.clock.elapsedTime;
+    const raw = t / shooter.cycle + shooter.phase;
+    const currentPass = Math.floor(raw);
+    if (currentPass !== pass) setPass(currentPass);
     // Local 0..1 progress within this shooter's own cycle.
-    const local = ((t / shooter.cycle + shooter.phase) % 1) / STREAK_FRACTION;
+    const local = (((raw % 1) + 1) % 1) / STREAK_FRACTION;
     if (local > 1) {
       // Between runs: parked far off-screen and invisible so the Trail has
       // nothing to draw.
@@ -96,33 +104,30 @@ function OneShooter({ shooter, colors }: { shooter: Shooter; colors: Color[] }) 
   });
 
   return (
-    // No ribbon trail: a drei Trail streaks a hard line across the screen the
-    // instant the shooter teleports to respawn. A bright gliding jellyfish
-    // with a soft additive halo reads as "a jellyfish shooting past" without
-    // that comet artefact -- and matches "feel like a jellyfish, not a star".
-    <group ref={groupRef} visible={false}>
-      <group ref={bellRef} scale={[1, 0.6, 1]}>
-        {/* Soft halo behind the bell so it glows as it glides. */}
-        <mesh scale={[2.4, 2.4, 2.4]}>
-          <sphereGeometry args={[1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
-          <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.14} blending={AdditiveBlending} depthWrite={false} />
-        </mesh>
-        {/* Bright bell -- the head of the gliding jellyfish. DoubleSide so
-            the open dome's inner surface is filled too, never showing a
-            hollow black underside as it turns. */}
-        <mesh>
-          <sphereGeometry args={[1, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2]} />
-          <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.95} side={DoubleSide} />
-        </mesh>
+    // The trailing ribbon is the "fast light" that streaks ahead of the
+    // gliding jellyfish. Keyed by `pass` so each run gets a fresh trail with
+    // no history carried across the respawn teleport (which otherwise draws a
+    // line clear across the screen).
+    <Trail key={pass} width={1.6} length={4} color={color} attenuation={(x) => x * x} decay={1.6}>
+      <group ref={groupRef} visible={false}>
+        <group ref={bellRef} scale={[1, 0.6, 1]}>
+          {/* Bright bell -- the head of the gliding jellyfish. DoubleSide so
+              the open dome's inner surface is filled too, never showing a
+              hollow black underside as it turns. */}
+          <mesh>
+            <sphereGeometry args={[1, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2]} />
+            <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.95} side={DoubleSide} />
+          </mesh>
+        </group>
+        {/* Trailing tentacle wisps under the bell. */}
+        {[0, 1, 2, 3].map((i) => (
+          <mesh key={i} position={[(i - 1.5) * 0.32, -0.75, 0]} rotation={[0, 0, (i - 1.5) * 0.12]}>
+            <cylinderGeometry args={[0.05, 0.008, 1.3, 6]} />
+            <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.7} side={DoubleSide} />
+          </mesh>
+        ))}
       </group>
-      {/* Trailing tentacle wisps under the bell. */}
-      {[0, 1, 2, 3].map((i) => (
-        <mesh key={i} position={[(i - 1.5) * 0.32, -0.75, 0]} rotation={[0, 0, (i - 1.5) * 0.12]}>
-          <cylinderGeometry args={[0.05, 0.008, 1.3, 6]} />
-          <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.7} side={DoubleSide} />
-        </mesh>
-      ))}
-    </group>
+    </Trail>
   );
 }
 

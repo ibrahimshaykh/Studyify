@@ -1,0 +1,175 @@
+"use client";
+
+import { useFrame } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
+import {
+  AdditiveBlending,
+  CanvasTexture,
+  Color,
+  DoubleSide,
+  type Group,
+  type InstancedMesh,
+  Object3D,
+  SphereGeometry,
+} from "three";
+
+// A few tiny "galaxies" made of jellyfish, far behind the main swarm: each is
+// a small two-armed spiral of minuscule bells in one coherent colour, with a
+// glowing core, slowly rotating -- so from a distance it reads as a whole
+// other jellyfish galaxy turning in deep space. Cheap: one InstancedMesh +
+// one glow sprite per cluster, positions fixed, only the parent group spins.
+type Cluster = {
+  position: [number, number, number];
+  radius: number;
+  spin: number;
+  tilt: [number, number, number];
+  count: number;
+  // Which palette hue this whole galaxy is built from -- one colour family
+  // each, so the three galaxies read as distinct.
+  colorIndex: number;
+};
+
+const CLUSTERS: Cluster[] = [
+  { position: [-9, 4.5, -20], radius: 1.7, spin: 0.09, tilt: [0.6, 0.2, 0.35], count: 54, colorIndex: 4 },
+  { position: [10.5, -2, -22], radius: 2.1, spin: -0.07, tilt: [-0.5, 0.35, -0.2], count: 66, colorIndex: 7 },
+  { position: [2.5, 6, -24], radius: 1.5, spin: 0.06, tilt: [0.35, -0.5, 0.15], count: 46, colorIndex: 2 },
+];
+
+const ARMS = 2;
+const ARM_TWIST = 3;
+
+function makeBellGeometry(): SphereGeometry {
+  return new SphereGeometry(1, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+}
+
+function makeGlowTexture(): CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, "rgba(255,255,255,0.9)");
+  g.addColorStop(0.4, "rgba(255,255,255,0.22)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return new CanvasTexture(canvas);
+}
+
+/** Per-instance local positions along a small two-armed spiral. */
+function spiralPositions(cluster: Cluster): { x: number; y: number; z: number; scale: number; shade: number }[] {
+  return Array.from({ length: cluster.count }, (_, i) => {
+    const rf = Math.sqrt((i + 1) / cluster.count);
+    const arm = i % ARMS;
+    const angle = (arm / ARMS) * Math.PI * 2 + rf * ARM_TWIST + (Math.random() - 0.5) * 0.4;
+    const r = rf * cluster.radius;
+    return {
+      x: Math.cos(angle) * r + (Math.random() - 0.5) * 0.1,
+      y: (Math.random() - 0.5) * 0.16 * cluster.radius,
+      z: Math.sin(angle) * r + (Math.random() - 0.5) * 0.1,
+      scale: (0.05 + (1 - rf) * 0.07) * cluster.radius,
+      // Brighter toward the core, dimmer at the rim -> depth within the arm.
+      shade: (1 - rf) * 0.28 - 0.08,
+    };
+  });
+}
+
+function OneMiniGalaxy({
+  cluster,
+  geometry,
+  glowTexture,
+  palette,
+  isDark,
+}: {
+  cluster: Cluster;
+  geometry: SphereGeometry;
+  glowTexture: CanvasTexture;
+  palette: readonly string[];
+  isDark: boolean;
+}) {
+  const groupRef = useRef<Group>(null);
+  const meshRef = useRef<InstancedMesh>(null);
+  const dummy = useMemo(() => new Object3D(), []);
+  const points = useMemo(() => spiralPositions(cluster), [cluster]);
+  const baseColor = useMemo(() => {
+    const hexes = palette.length > 0 ? palette : ["#f472b6"];
+    return new Color(hexes[cluster.colorIndex % hexes.length]);
+  }, [palette, cluster.colorIndex]);
+
+  useEffect(() => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    const color = new Color();
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.scale.set(p.scale, p.scale * 0.6, p.scale);
+      dummy.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      // Shades of the one galaxy colour + a touch of hue jitter, so it reads
+      // as a coherent coloured galaxy rather than confetti.
+      color.copy(baseColor).offsetHSL((Math.random() - 0.5) * 0.04, 0, p.shade + (Math.random() - 0.5) * 0.08);
+      mesh.setColorAt(i, color);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [points, baseColor, dummy]);
+
+  useFrame((_state, delta) => {
+    if (groupRef.current) groupRef.current.rotation.y += delta * cluster.spin;
+  });
+
+  return (
+    <group position={cluster.position} rotation={cluster.tilt}>
+      {/* Faint glowing core so the cluster reads as a luminous galaxy, kept
+          dim so the main swarm stays the focus. */}
+      <sprite scale={[cluster.radius * 2.2, cluster.radius * 2.2, 1]}>
+        <spriteMaterial
+          map={glowTexture}
+          color={baseColor}
+          transparent
+          opacity={isDark ? 0.18 : 0.16}
+          depthWrite={false}
+          blending={isDark ? AdditiveBlending : undefined}
+        />
+      </sprite>
+      <group ref={groupRef}>
+        <instancedMesh ref={meshRef} args={[geometry, undefined, cluster.count]}>
+          <meshBasicMaterial
+            transparent
+            opacity={isDark ? 0.5 : 0.6}
+            side={DoubleSide}
+            toneMapped={false}
+            depthWrite={false}
+          />
+        </instancedMesh>
+      </group>
+    </group>
+  );
+}
+
+/**
+ * Small, far-off spiral galaxies each built from tiny jellyfish in one
+ * coherent colour with a glowing core, turning slowly in the deep background
+ * behind the main swarm.
+ */
+export function MiniGalaxies({ palette, isDark }: { palette: readonly string[]; isDark: boolean }) {
+  const geometry = useMemo(makeBellGeometry, []);
+  const glowTexture = useMemo(makeGlowTexture, []);
+  return (
+    <>
+      {CLUSTERS.map((cluster, i) => (
+        <OneMiniGalaxy
+          key={i}
+          cluster={cluster}
+          geometry={geometry}
+          glowTexture={glowTexture}
+          palette={palette}
+          isDark={isDark}
+        />
+      ))}
+    </>
+  );
+}
