@@ -50,3 +50,4 @@ mds/
 
 .vercel
 .env*
+galaxy-*.png
