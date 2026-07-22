@@ -11,12 +11,13 @@ import type { Group, Mesh } from "three";
 import { FEATURES } from "@/components/marketing/feature-grid";
 import { BorderBeam } from "@/components/magicui/border-beam";
 import { computeDrift, JellyfishSwarm, type Vector3Like } from "@/components/marketing/jellyfish-swarm";
+import { ShootingJellyfish } from "@/components/marketing/shooting-jellyfish";
 
 // Moved to its own module so non-hero consumers (auth backdrop) don't pull
 // this file's heavy import graph; re-exported here so existing imports and
 // tests keep working unchanged.
 export { resolveAccentColors } from "@/components/marketing/accent-colors";
-import { resolveAccentColors } from "@/components/marketing/accent-colors";
+import { resolveAccentColors, resolveJellyPalette } from "@/components/marketing/accent-colors";
 
 /** Wireframe placeholder shown while the lit scene (materials/HDRI) is
     still loading — slowly turning so the load-in reads as the scene
@@ -61,14 +62,17 @@ export function featureCardWindow(
   return { windowStart: sectionStart + index * windowSize, windowSize };
 }
 
-// Fixed 3D anchor points for the 4 feature cards, spread across different
-// angles/depths within the galaxy field -- cards need stable, designed-for-
-// readability spots, not a position derived from any single pod.
+// Fixed 3D anchor points for the 4 feature cards, spread across the field
+// but kept at a shallow, near-camera depth (small |z|): drei's `Html
+// transform` shrinks with distance, so parking cards deep in the galaxy
+// (the earlier far-back anchors) rendered their text microscopically. These
+// near-plane spots keep the copy crisp and readable while still letting the
+// jellyfish drift in front of and behind them.
 const CARD_ANCHORS: Vector3Like[] = [
-  { x: -4.5, y: 0.8, z: -1.5 },
-  { x: 4.8, y: -0.6, z: -2.8 },
-  { x: -3.6, y: -1.6, z: -4.2 },
-  { x: 3.9, y: 1.3, z: -3.4 },
+  { x: -3.1, y: 1.3, z: 0.4 },
+  { x: 3.3, y: -0.5, z: 0.1 },
+  { x: -2.9, y: -1.7, z: -0.4 },
+  { x: 3.0, y: 1.6, z: -0.2 },
 ];
 // Per-card phase offset so their idle bob (see computeDrift) doesn't sync.
 const CARD_DRIFT_PHASES = [0, 1.7, 3.4, 5.1];
@@ -268,6 +272,7 @@ export function ScrollHeroScene() {
   const prefersReducedMotion = useReducedMotion();
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
+  const jellyPalette = resolveJellyPalette(resolvedTheme);
   const frameloop = useCanvasFrameloop();
 
   if (prefersReducedMotion) {
@@ -284,7 +289,7 @@ export function ScrollHeroScene() {
       className="fixed inset-0 -z-10"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      transition={{ duration: 1.6, ease: "easeOut" }}
+      transition={{ duration: 0.5, ease: "easeOut" }}
     >
       <motion.div style={{ opacity: galaxyOpacity, height: "100%" }}>
         {/* dpr capped at 2, not the OS-reported device pixel ratio (up to 3 on
@@ -298,22 +303,27 @@ export function ScrollHeroScene() {
             device rather than tuning for high-end first. antialias is off
             because EffectComposer below renders through its own offscreen
             buffers, making the canvas's built-in MSAA pure waste;
-            high-performance requests the discrete GPU on dual-GPU laptops. */}
+            high-performance requests the discrete GPU on dual-GPU laptops.
+            The camera starts at its resting position -- no aerial descent --
+            so the field is fully framed on the very first frame and the page
+            reads as fast-loading rather than playing a ~2s intro. */}
         <Canvas
-          camera={{ position: [0, 8, 11] }}
+          camera={{ position: [0, 0, 5.5] }}
           dpr={[1, 2]}
           frameloop={frameloop}
           gl={{ antialias: false, powerPreference: "high-performance" }}
         >
-          <IntroCameraDescent />
-          {/* Kept dim on purpose: the jellyfish field below should mostly read
-              as dark silhouettes, lighting up only near the cursor's point
-              light (see JellyfishSwarm). */}
-          <ambientLight intensity={0.15} />
-          <pointLight position={[5, 5, 5]} intensity={0.35} color={to} />
-          <pointLight position={[-5, -3, 2]} intensity={0.25} color={from} />
-          <Suspense fallback={<LoadingPlaceholder />}>
-            <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower layout="galaxy" />
+          {/* Bright, WHITE ambient so every galaxy bell shows its own true
+              palette colour (the bells are diffuse-coloured via instanceColor,
+              not emissive) instead of reading as dark silhouettes. Warm/cool
+              accent point lights add depth on top without tinting the base
+              colours away. */}
+          <ambientLight intensity={1.1} />
+          <pointLight position={[5, 5, 5]} intensity={0.5} color={to} />
+          <pointLight position={[-5, -3, 2]} intensity={0.4} color={from} />
+          <Suspense fallback={null}>
+            <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower layout="galaxy" palette={jellyPalette} />
+            <ShootingJellyfish accentFrom={from} accentTo={to} palette={jellyPalette} />
             <FeatureOrbitCards scrollYProgress={smoothScrollProgress} />
             {/* Environment generated LOCALLY from light panels instead of
                 preset="city": the preset downloads an HDRI from a CDN at load

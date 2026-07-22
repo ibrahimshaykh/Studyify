@@ -2,7 +2,13 @@
 
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import type { BufferGeometry, InstancedMesh, PointLight, WebGLProgramParametersWithUniforms } from "three";
+import type {
+  BufferGeometry,
+  InstancedMesh,
+  MeshPhysicalMaterial as MeshPhysicalMaterialType,
+  PointLight,
+  WebGLProgramParametersWithUniforms,
+} from "three";
 import {
   Color,
   CylinderGeometry,
@@ -184,16 +190,22 @@ export function introScale(t: number, stagger: number, duration: number): number
 // the whole field spans. Kept shallow in Z (depthFlatten) so the far edge of
 // the spiral never pushes so deep it's lost in the dark and the near edge
 // never reaches close enough to clip the camera.
-const GALAXY_ARM_COUNT = 3;
-const GALAXY_ARM_TWIST = 2.4;
-const GALAXY_RADIUS_MIN = 1.2;
-const GALAXY_RADIUS_MAX = 9;
-const GALAXY_DEPTH_FLATTEN = 0.4;
-const GALAXY_VERTICAL_SPREAD = 2.2;
-// How much brighter/bigger a pod at the very core renders versus the outer
-// edge -- this, not a separate "hero" instance, is what sells core vs edge.
-const GALAXY_CORE_SCALE_BOOST = 1.6;
-const GALAXY_CORE_LIGHTNESS_BOOST = 0.22;
+const GALAXY_ARM_COUNT = 4;
+const GALAXY_ARM_TWIST = 3.2;
+const GALAXY_RADIUS_MIN = 0.6;
+// Wide enough that the outermost jellyfish spill past every edge of the
+// viewport, so the field reads as scattered across the whole page rather
+// than pooled in the centre.
+const GALAXY_RADIUS_MAX = 12;
+const GALAXY_DEPTH_FLATTEN = 0.5;
+// A generous vertical spread (independent of radius) keeps jellyfish filling
+// the top and bottom of the screen too, not just a thin central band.
+const GALAXY_VERTICAL_SPREAD = 4.5;
+// A gentle core boost: sizes already vary widely (GALAXY_SCALE_MIN..MAX), so
+// the core needs only a modest extra nudge to read as denser+bigger without
+// producing a few oversized bells that break the "small, filled" look.
+const GALAXY_CORE_SCALE_BOOST = 0.45;
+const GALAXY_CORE_LIGHTNESS_BOOST = 0.28;
 
 /**
  * The angle (radians) of a point on one spiral arm at a given fraction of
@@ -279,8 +291,16 @@ const POD_SIZE = 4;
 // contributor to reported scroll lag on top of the swarm's own math cost.
 // 48 still reads as a dense, flowing river (see the clustering/burst
 // behavior below) at a meaningfully lighter GPU/CPU cost.
-const POD_COUNT = 48;
-const SWARM_COUNT = POD_SIZE * POD_COUNT;
+// Layout-dependent pod count: the auth backdrop's river stays at its
+// original 48 (its look must not change), while the marketing hero's galaxy
+// packs many more, smaller jellyfish so the field reads as densely "filled"
+// rather than scattered. Both still live in one InstancedMesh / one draw
+// call, so the extra count is cheap.
+const RIVER_POD_COUNT = 48;
+const GALAXY_POD_COUNT = 175;
+function podCountFor(layout: SwarmLayout): number {
+  return layout === "galaxy" ? GALAXY_POD_COUNT : RIVER_POD_COUNT;
+}
 // Three shared traversal speeds ("lanes") instead of fully random ones:
 // pods within a lane keep their relative spacing forever, so the dense
 // knots created by clusterParameter stay coherent while flowing instead of
@@ -316,6 +336,23 @@ const DRIFT_SPEED_MIN = 0.15;
 const DRIFT_SPEED_MAX = 0.4;
 const SWARM_SCALE_MIN = 0.07;
 const SWARM_SCALE_MAX = 0.21;
+// Galaxy jellyfish run smaller than the river's, with a wider min:max ratio
+// so sizes vary noticeably across the field (tiny specks up to small bells),
+// reading as depth in a packed galaxy rather than one uniform size.
+const GALAXY_SCALE_MIN = 0.03;
+const GALAXY_SCALE_MAX = 0.11;
+// Galaxy bells glow harder than the river's dim silhouettes -- the hero
+// field should read as vibrant, crisp bioluminescence, not murk. Applied
+// only to the galaxy layout so the auth river stays exactly as it was.
+const GALAXY_EMISSIVE_INTENSITY = 0.8;
+const RIVER_EMISSIVE_INTENSITY = 0.25;
+// A slow, per-jelly hue drift applied to a minority of galaxy pods so a few
+// jellyfish visibly shift colour over time (radians of hue per second is
+// small -> a full colour wheel takes ~40s). Zero for the rest, which keep
+// their fixed palette colour.
+const GALAXY_COLOR_SHIFT_FRACTION = 0.12;
+const GALAXY_COLOR_SHIFT_SPEED_MIN = 0.1;
+const GALAXY_COLOR_SHIFT_SPEED_MAX = 0.22;
 // The tiny tentacles ("feet") merged into each bell: count, where they hang
 // from the rim, and their proportions relative to the unit bell.
 const SWARM_TENTACLE_COUNT = 5;
@@ -355,6 +392,8 @@ type PodColorMix = {
   mix: number;
   hueJitter: number;
   lightnessJitter: number;
+  // Radians of hue drift per second; 0 for the fixed-colour majority.
+  shiftSpeed: number;
 };
 
 export type SwarmLayout = "river" | "galaxy";
@@ -430,7 +469,7 @@ function randomUnitDirection(): Vector3Like {
  * feasible with instancing and isn't missed under the tumble + drift.
  */
 function createSwarmJellyGeometry(): BufferGeometry {
-  const parts: BufferGeometry[] = [new SphereGeometry(1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2)];
+  const parts: BufferGeometry[] = [new SphereGeometry(1, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2)];
   for (let i = 0; i < SWARM_TENTACLE_COUNT; i++) {
     const angle = (i / SWARM_TENTACLE_COUNT) * Math.PI * 2;
     const tentacle = new CylinderGeometry(0.05, 0.02, SWARM_TENTACLE_LENGTH, 5);
@@ -445,11 +484,14 @@ function createSwarmJellyGeometry(): BufferGeometry {
 }
 
 function createSwarmPods(layout: SwarmLayout): SwarmPod[] {
-  return Array.from({ length: POD_COUNT }, (_, podIndex) => {
+  const isGalaxy = layout === "galaxy";
+  return Array.from({ length: podCountFor(layout) }, (_, podIndex) => {
     const shared = {
       u0: clusterParameter(Math.random(), WAVE_CLUMPS, WAVE_CLUMP_STRENGTH),
       flowDuration: FLOW_LANES[podIndex % FLOW_LANES.length],
-      baseScale: randomInRange(SWARM_SCALE_MIN, SWARM_SCALE_MAX),
+      baseScale: isGalaxy
+        ? randomInRange(GALAXY_SCALE_MIN, GALAXY_SCALE_MAX)
+        : randomInRange(SWARM_SCALE_MIN, SWARM_SCALE_MAX),
       phase: randomInRange(0, Math.PI * 2),
       speed: randomInRange(DRIFT_SPEED_MIN, DRIFT_SPEED_MAX),
       driftRadius: randomInRange(DRIFT_RADIUS_MIN, DRIFT_RADIUS_MAX),
@@ -464,15 +506,18 @@ function createSwarmPods(layout: SwarmLayout): SwarmPod[] {
     };
 
     if (layout === "galaxy") {
-      // Squaring a uniform sample clusters more pods at small radii -- same
-      // "cluster toward one end" idea as triangularOffset, one-sided -- so
-      // the core reads as genuinely denser, not just brighter/bigger.
-      const radiusFraction = Math.random() ** 2;
+      // sqrt(uniform) spreads pods with even AREAL density across the disc
+      // (equal jellyfish-per-square-unit at every radius) instead of piling
+      // them in the middle -- so the field scatters evenly across the whole
+      // viewport rather than accumulating in one central clump. A wider
+      // angular jitter loosens the spiral arms so they read as a scattered
+      // swirl, not tight rigid lanes.
+      const radiusFraction = Math.sqrt(Math.random());
       const radius = GALAXY_RADIUS_MIN + (GALAXY_RADIUS_MAX - GALAXY_RADIUS_MIN) * radiusFraction;
       const armIndex = podIndex % GALAXY_ARM_COUNT;
       const angle =
-        spiralArmAngle(radiusFraction, armIndex, GALAXY_ARM_COUNT, GALAXY_ARM_TWIST) + randomInRange(-0.15, 0.15);
-      const verticalOffset = triangularOffset(GALAXY_VERTICAL_SPREAD) * (1 - radiusFraction * 0.6);
+        spiralArmAngle(radiusFraction, armIndex, GALAXY_ARM_COUNT, GALAXY_ARM_TWIST) + randomInRange(-0.5, 0.5);
+      const verticalOffset = triangularOffset(GALAXY_VERTICAL_SPREAD);
       return {
         ...shared,
         lateral: 0,
@@ -511,29 +556,56 @@ export function JellyfishSwarm({
   accentTo,
   isLowPower,
   layout = "river",
+  palette,
 }: {
   accentFrom: string;
   accentTo: string;
   isLowPower: boolean;
   layout?: SwarmLayout;
+  // Optional multi-hue palette (galaxy hero passes the 4-colour jelly
+  // palette); when given, galaxy pods draw their base colour from it instead
+  // of lerping the accent pair, for a richer, on-brand colourful field. The
+  // river ignores it, preserving the auth backdrop's look.
+  palette?: readonly string[];
 }) {
   const meshRef = useRef<InstancedMesh>(null);
+  const materialRef = useRef<MeshPhysicalMaterialType>(null);
   const lightRef = useRef<PointLight>(null);
   const pods = useMemo(() => createSwarmPods(layout), [layout]);
+  const swarmCount = POD_SIZE * podCountFor(layout);
   const jellyGeometry = useMemo(createSwarmJellyGeometry, []);
   const dummy = useMemo(() => new Object3D(), []);
   const raycaster = useMemo(() => new Raycaster(), []);
   const cursorPlane = useMemo(() => new Plane(new Vector3(0, 0, 1), -CURSOR_PLANE_Z), []);
   const cursorPoint = useMemo(() => new Vector3(0, 0, CURSOR_PLANE_Z), []);
+  // The galaxy leans into a richer, more colorful spread than the river:
+  // a wider hue jitter fans each pod further around the accent pair (still
+  // anchored to the theme's from->to family, never off-brand), and a wider
+  // lightness jitter gives brighter jewels amongst dimmer ones.
+  const isGalaxy = layout === "galaxy";
+  // Galaxy keeps only a whisper of hue jitter so each palette colour stays
+  // true and distinct (a pink stays pink, an orange stays orange) instead of
+  // all four smearing toward the same muddy magenta; a modest lightness
+  // jitter still gives brighter and dimmer jewels.
+  const hueJitterRange = isGalaxy ? 0.02 : 0.035;
+  const lightnessJitterRange = isGalaxy ? 0.1 : 0.1;
   const podColorMixes = useMemo<PodColorMix[]>(
     () =>
       pods.map(() => ({
         mix: Math.random(),
-        hueJitter: (Math.random() * 2 - 1) * 0.035,
-        lightnessJitter: (Math.random() * 2 - 1) * 0.1,
+        hueJitter: (Math.random() * 2 - 1) * hueJitterRange,
+        lightnessJitter: (Math.random() * 2 - 1) * lightnessJitterRange,
+        shiftSpeed:
+          isGalaxy && Math.random() < GALAXY_COLOR_SHIFT_FRACTION
+            ? randomInRange(GALAXY_COLOR_SHIFT_SPEED_MIN, GALAXY_COLOR_SHIFT_SPEED_MAX)
+            : 0,
       })),
-    [pods],
+    [pods, hueJitterRange, lightnessJitterRange, isGalaxy],
   );
+  // Each pod's resolved base colour, captured so the per-frame hue-shift can
+  // drift the colour-cycling pods away from it without re-deriving the whole
+  // palette every frame.
+  const podBaseColors = useRef<Color[]>([]);
   const wiggleShaderRef = useRef<WebGLProgramParametersWithUniforms | null>(null);
   // Reused every frame instead of allocated fresh per pod/shard: at 70 pods x
   // ~4 instances, the previous allocating versions of waveHomePosition /
@@ -546,6 +618,10 @@ export function JellyfishSwarm({
   const scratchRepulsion = useMemo<Vector3Like>(() => ({ x: 0, y: 0, z: 0 }), []);
   const scratchShardPos = useMemo<Vector3Like>(() => ({ x: 0, y: 0, z: 0 }), []);
   const scratchBurst = useMemo(() => ({ leaderScale: 1, childScale: 0, childTravel: 0 }), []);
+  const scratchShiftColor = useMemo(() => new Color(), []);
+  // True once any pod has a non-zero shiftSpeed, so the per-frame colour
+  // update (and its buffer re-upload) is skipped entirely when nothing cycles.
+  const hasColorShifters = useMemo(() => podColorMixes.some((m) => m.shiftSpeed !== 0), [podColorMixes]);
 
   // Tentacle wiggle: a minimal vertex-stage injection into the stock
   // physical material (user-requested; supersedes the earlier "no custom
@@ -575,7 +651,7 @@ export function JellyfishSwarm({
         );
       wiggleShaderRef.current = shader;
     },
-    [],
+    [isGalaxy],
   );
 
   // Per-instance colors: each pod picks its own spot on the accent blend
@@ -587,16 +663,23 @@ export function JellyfishSwarm({
     if (!mesh) return;
     const from = new Color(accentFrom);
     const to = new Color(accentTo);
+    // Galaxy with a palette: each pod claims one of the palette's hues, so
+    // the field mixes pink, orange, teal and indigo jellyfish rather than a
+    // single gradient. River (and galaxy without a palette) keeps the
+    // accent-pair lerp untouched.
+    const paletteColors = isGalaxy && palette && palette.length > 0 ? palette.map((hex) => new Color(hex)) : null;
     const podColor = new Color();
     const shardColor = new Color();
     for (let p = 0; p < pods.length; p++) {
       const identity = podColorMixes[p];
-      const coreLightness =
-        layout === "galaxy" ? (1 - pods[p].distanceFromCore) * GALAXY_CORE_LIGHTNESS_BOOST : 0;
-      podColor
-        .copy(from)
-        .lerp(to, identity.mix)
-        .offsetHSL(identity.hueJitter, 0, identity.lightnessJitter + coreLightness);
+      const coreLightness = isGalaxy ? (1 - pods[p].distanceFromCore) * GALAXY_CORE_LIGHTNESS_BOOST : 0;
+      if (paletteColors) {
+        podColor.copy(paletteColors[Math.floor(identity.mix * paletteColors.length) % paletteColors.length]);
+      } else {
+        podColor.copy(from).lerp(to, identity.mix);
+      }
+      podColor.offsetHSL(identity.hueJitter, 0, identity.lightnessJitter + coreLightness);
+      podBaseColors.current[p] = podColor.clone();
       mesh.setColorAt(p * POD_SIZE, podColor);
       shardColor.copy(podColor).offsetHSL(0, 0, 0.08);
       for (let s = 1; s < POD_SIZE; s++) {
@@ -606,7 +689,16 @@ export function JellyfishSwarm({
     if (mesh.instanceColor) {
       mesh.instanceColor.needsUpdate = true;
     }
-  }, [accentFrom, accentTo, pods, podColorMixes, layout]);
+    // The per-instance emissive tint (see handleBeforeCompile) only compiles
+    // in when the shader sees USE_INSTANCING_COLOR -- which requires
+    // instanceColor to already exist. On first mount the material compiles
+    // before this effect sets any colour, so force one recompile now that
+    // instanceColor is populated, otherwise every galaxy bell falls back to
+    // the uniform accent glow (all pink).
+    if (isGalaxy && materialRef.current) {
+      materialRef.current.needsUpdate = true;
+    }
+  }, [accentFrom, accentTo, pods, podColorMixes, isGalaxy, palette]);
 
   useFrame((state) => {
     if (!meshRef.current) return;
@@ -627,11 +719,13 @@ export function JellyfishSwarm({
       let center: Vector3Like;
       let podScale: number;
       if (layout === "galaxy") {
-        // Fixed spiral-arm home; only the intro ramp and core-vs-edge boost
-        // (not river-style "closeness to camera") shape the scale.
+        // Fixed spiral-arm home; core-vs-edge boost (not river-style
+        // "closeness to camera") shapes the scale. No intro ramp here: the
+        // hero should paint its full field instantly rather than growing in
+        // over ~2s, so the page reads as fast-loading.
         center = pod.home;
         const boost = galaxyCoreBoost(pod.distanceFromCore, GALAXY_CORE_SCALE_BOOST);
-        podScale = pod.baseScale * boost * introScale(t, p * INTRO_STAGGER_S, INTRO_DURATION_S);
+        podScale = pod.baseScale * boost;
       } else {
         // u doubles as "closeness to camera" along the river, so intrinsic
         // scale grows toward the near end on top of perspective itself.
@@ -716,6 +810,25 @@ export function JellyfishSwarm({
     }
     meshRef.current.instanceMatrix.needsUpdate = true;
 
+    // Slowly drift the hue of the colour-cycling pods around the wheel. Only
+    // their instances are rewritten; the buffer is re-uploaded once per frame
+    // and skipped entirely when no pod cycles.
+    if (hasColorShifters && meshRef.current.instanceColor) {
+      for (let p = 0; p < pods.length; p++) {
+        const speed = podColorMixes[p].shiftSpeed;
+        if (speed === 0) continue;
+        const base = podBaseColors.current[p];
+        if (!base) continue;
+        scratchShiftColor.copy(base).offsetHSL((t * speed) % 1, 0, 0);
+        const leaderIndex = p * POD_SIZE;
+        meshRef.current.setColorAt(leaderIndex, scratchShiftColor);
+        for (let s = 1; s < POD_SIZE; s++) {
+          meshRef.current.setColorAt(leaderIndex + s, scratchShiftColor);
+        }
+      }
+      meshRef.current.instanceColor.needsUpdate = true;
+    }
+
     if (wiggleShaderRef.current) {
       wiggleShaderRef.current.uniforms.uTime.value = t;
     }
@@ -727,7 +840,7 @@ export function JellyfishSwarm({
 
   return (
     <>
-      <instancedMesh ref={meshRef} args={[undefined, undefined, SWARM_COUNT]}>
+      <instancedMesh ref={meshRef} args={[undefined, undefined, swarmCount]}>
         {/* Open bell dome + merged tentacle ring (see
             createSwarmJellyGeometry), one geometry for the whole swarm. */}
         <primitive object={jellyGeometry} attach="geometry" />
@@ -746,15 +859,27 @@ export function JellyfishSwarm({
             rendering are subtle at this size/dimness and not worth paying
             for on weaker GPUs. */}
         <meshPhysicalMaterial
+          ref={materialRef}
+          // White diffuse so the per-instance colour (setColorAt) shows as
+          // each bell's actual surface colour under the scene's light -- the
+          // same, reliable mechanism the river uses. Galaxy runs emissive-free
+          // (its colour comes from the bright white fill light in the scene,
+          // then blooms), so nothing tints every bell toward one accent hue.
           color="#ffffff"
           roughness={0.15}
           clearcoat={isLowPower ? 0 : 1}
           clearcoatRoughness={0.2}
           transparent
-          opacity={0.65}
+          opacity={isGalaxy ? 0.95 : 0.65}
           emissive={accentFrom}
-          emissiveIntensity={0.25}
-          side={isLowPower ? undefined : DoubleSide}
+          emissiveIntensity={isGalaxy ? 0 : RIVER_EMISSIVE_INTENSITY}
+          // Galaxy bells always render both faces: their geometry is an open
+          // dome, so front-face-only rendering shows a hollow black interior
+          // whenever a bell tumbles to face the camera from below. DoubleSide
+          // makes the inner surface glow its colour too, so every jellyfish
+          // reads as one solid colour from any angle. The river keeps its
+          // cheaper low-power sidedness.
+          side={isGalaxy || !isLowPower ? DoubleSide : undefined}
           onBeforeCompile={handleBeforeCompile}
         />
       </instancedMesh>
