@@ -138,11 +138,14 @@ function OneMiniGalaxy({
       {/* Faint glowing core so the cluster reads as a luminous galaxy, kept
           dim so the main swarm stays the focus. */}
       <sprite scale={[cluster.radius * 2.2, cluster.radius * 2.2, 1]}>
+        {/* Light mode needs a much higher opacity than dark mode: without
+            additive blending to make it glow, the same faint alpha that reads
+            as a soft halo over black is nearly invisible over white. */}
         <spriteMaterial
           map={glowTexture}
           color={baseColor}
           transparent
-          opacity={isDark ? 0.18 : 0.16}
+          opacity={isDark ? 0.18 : 0.6}
           depthWrite={false}
           blending={isDark ? AdditiveBlending : undefined}
         />
