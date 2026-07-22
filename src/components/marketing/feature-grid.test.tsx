@@ -1,12 +1,20 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { FeatureGrid } from "./feature-grid";
+import { FEATURES, FeatureGrid } from "./feature-grid";
 
 describe("FeatureGrid", () => {
-  it("renders a spacer providing scroll distance for the 3D orbit", () => {
+  it("renders every feature's title and body as readable 2D cards", () => {
+    render(<FeatureGrid />);
+    for (const feature of FEATURES) {
+      expect(screen.getByRole("heading", { name: feature.title })).toBeInTheDocument();
+      expect(screen.getByText(feature.body)).toBeInTheDocument();
+    }
+  });
+
+  it("lays the cards out one column on phones and two from sm up", () => {
     const { container } = render(<FeatureGrid />);
-    const spacer = container.firstElementChild as HTMLElement;
-    expect(spacer).not.toBeNull();
-    expect(spacer.style.height).toBe("720vh");
+    const grid = container.querySelector(".grid") as HTMLElement;
+    expect(grid).toHaveClass("grid-cols-1");
+    expect(grid).toHaveClass("sm:grid-cols-2");
   });
 });

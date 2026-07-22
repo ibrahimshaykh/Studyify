@@ -11,11 +11,10 @@ vi.mock("@/components/marketing/scroll-hero-scene", () => ({
 }));
 
 describe("MarketingPage", () => {
-  it("renders the hero scene and the feature-grid scroll spacer for every device", () => {
-    const { container } = render(<MarketingPage />);
+  it("renders the hero scene and the feature cards for every device", () => {
+    render(<MarketingPage />);
     expect(screen.getByTestId("scroll-hero-scene")).toBeInTheDocument();
-    const spacer = container.querySelector('[style*="720vh"]');
-    expect(spacer).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "AI-grounded chat" })).toBeInTheDocument();
   });
 
   it("renders the hero heading", () => {

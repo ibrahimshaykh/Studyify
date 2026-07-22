@@ -1,29 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { featureCardWindow, resolveAccentColors, scrollProgressToGalaxyOpacity } from "./scroll-hero-scene";
-
-describe("featureCardWindow", () => {
-  it("gives each card an equal slice of the remaining scroll range", () => {
-    const first = featureCardWindow(0, 4, 0.2);
-    const second = featureCardWindow(1, 4, 0.2);
-    expect(first.windowSize).toBeCloseTo(0.2);
-    expect(second.windowSize).toBeCloseTo(0.2);
-  });
-
-  it("starts the first card's window exactly at sectionStart", () => {
-    expect(featureCardWindow(0, 4, 0.2).windowStart).toBeCloseTo(0.2);
-  });
-
-  it("places each successive card's window right after the previous one's", () => {
-    const first = featureCardWindow(0, 4, 0.2);
-    const second = featureCardWindow(1, 4, 0.2);
-    expect(second.windowStart).toBeCloseTo(first.windowStart + first.windowSize);
-  });
-
-  it("ends the last card's window at scroll progress 1", () => {
-    const last = featureCardWindow(3, 4, 0.2);
-    expect(last.windowStart + last.windowSize).toBeCloseTo(1);
-  });
-});
+import { resolveAccentColors, scrollProgressToGalaxyOpacity } from "./scroll-hero-scene";
 
 describe("scrollProgressToGalaxyOpacity", () => {
   it("stays fully opaque through the main scroll journey", () => {
