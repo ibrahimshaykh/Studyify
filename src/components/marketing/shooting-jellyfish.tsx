@@ -1,9 +1,8 @@
 "use client";
 
 import { useFrame } from "@react-three/fiber";
-import { Trail } from "@react-three/drei";
 import { useMemo, useRef } from "react";
-import { Color, DoubleSide, type Group } from "three";
+import { AdditiveBlending, Color, DoubleSide, type Group } from "three";
 
 // "Shooting jellyfish": the sea's answer to a shooting star. Every so often
 // one streaks across the field on a fast arc, trailing a glowing ribbon, then
@@ -97,28 +96,33 @@ function OneShooter({ shooter, colors }: { shooter: Shooter; colors: Color[] }) 
   });
 
   return (
-    // Softer, shorter ribbon than a comet streak: it reads as the faint wake
-    // of a gliding jellyfish, not a shooting-star tail.
-    <Trail width={1.3} length={3.5} color={color} attenuation={(x) => x * x * x} decay={2.2}>
-      <group ref={groupRef} visible={false}>
-        <group ref={bellRef} scale={[1, 0.6, 1]}>
-          {/* Bright bell -- the head of the gliding jellyfish. DoubleSide so
-              the open dome's inner surface is filled too, never showing a
-              hollow black underside as it turns. */}
-          <mesh>
-            <sphereGeometry args={[1, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2]} />
-            <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.95} side={DoubleSide} />
-          </mesh>
-        </group>
-        {/* Trailing tentacle wisps under the bell. */}
-        {[0, 1, 2, 3].map((i) => (
-          <mesh key={i} position={[(i - 1.5) * 0.32, -0.75, 0]} rotation={[0, 0, (i - 1.5) * 0.12]}>
-            <cylinderGeometry args={[0.05, 0.008, 1.3, 6]} />
-            <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.7} side={DoubleSide} />
-          </mesh>
-        ))}
+    // No ribbon trail: a drei Trail streaks a hard line across the screen the
+    // instant the shooter teleports to respawn. A bright gliding jellyfish
+    // with a soft additive halo reads as "a jellyfish shooting past" without
+    // that comet artefact -- and matches "feel like a jellyfish, not a star".
+    <group ref={groupRef} visible={false}>
+      <group ref={bellRef} scale={[1, 0.6, 1]}>
+        {/* Soft halo behind the bell so it glows as it glides. */}
+        <mesh scale={[2.4, 2.4, 2.4]}>
+          <sphereGeometry args={[1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.14} blending={AdditiveBlending} depthWrite={false} />
+        </mesh>
+        {/* Bright bell -- the head of the gliding jellyfish. DoubleSide so
+            the open dome's inner surface is filled too, never showing a
+            hollow black underside as it turns. */}
+        <mesh>
+          <sphereGeometry args={[1, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.95} side={DoubleSide} />
+        </mesh>
       </group>
-    </Trail>
+      {/* Trailing tentacle wisps under the bell. */}
+      {[0, 1, 2, 3].map((i) => (
+        <mesh key={i} position={[(i - 1.5) * 0.32, -0.75, 0]} rotation={[0, 0, (i - 1.5) * 0.12]}>
+          <cylinderGeometry args={[0.05, 0.008, 1.3, 6]} />
+          <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.7} side={DoubleSide} />
+        </mesh>
+      ))}
+    </group>
   );
 }
 

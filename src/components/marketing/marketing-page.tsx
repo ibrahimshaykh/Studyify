@@ -15,9 +15,9 @@ export default function MarketingPage() {
       <Spotlight className="left-1/2 top-[-10rem] -translate-x-1/2" />
       <MarketingNav />
       <main className="mx-auto flex max-w-4xl flex-col items-center px-6 pb-32 pt-4 text-center">
-        {/* Hero: headline over the galaxy, holding most of the first screen so
-            the jellyfish field reads before any content scrolls in. */}
-        <div className="relative flex min-h-[80vh] flex-col items-center justify-center">
+        {/* Hero: headline centred over the galaxy background (both axes), so
+            the copy sits in the visual middle of the field. */}
+        <div className="relative flex min-h-[85vh] flex-col items-center justify-center">
           {/* Soft page-background scrim so the hero copy stays readable
               over whatever the 3D scene puts behind it, in both themes,
               without drawing a visible box. */}

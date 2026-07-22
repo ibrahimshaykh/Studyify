@@ -51,3 +51,12 @@ mds/
 .vercel
 .env*
 galaxy-*.png
+
+# scratch design-iteration screenshots
+*-hero.png
+*-desktop*.png
+nebula-*.png
+check-*.png
+fixed-*.png
+cards-*.png
+mobile-*.png

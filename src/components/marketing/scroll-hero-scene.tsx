@@ -7,6 +7,7 @@ import { motion, useReducedMotion, useScroll, useSpring, useTransform } from "fr
 import { useTheme } from "next-themes";
 import { Suspense } from "react";
 import { JellyfishSwarm } from "@/components/marketing/jellyfish-swarm";
+import { NebulaGlows } from "@/components/marketing/nebula-glows";
 import { ShootingJellyfish } from "@/components/marketing/shooting-jellyfish";
 import { useCanvasFrameloop } from "@/components/marketing/use-canvas-frameloop";
 
@@ -93,6 +94,7 @@ export function ScrollHeroScene() {
           <pointLight position={[5, 5, 5]} intensity={0.5} color={to} />
           <pointLight position={[-5, -3, 2]} intensity={0.4} color={from} />
           <Suspense fallback={null}>
+            <NebulaGlows palette={jellyPalette} isDark={resolvedTheme !== "light"} />
             <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower layout="galaxy" palette={jellyPalette} />
             <ShootingJellyfish accentFrom={from} accentTo={to} palette={jellyPalette} />
             {/* Environment generated LOCALLY from light panels (no CDN HDRI
@@ -107,8 +109,12 @@ export function ScrollHeroScene() {
           {/* Soft bioluminescent bloom on the brightest bells; multisampling=0
               disables the composer's default 8x MSAA (near-invisible here, not
               free). */}
+          {/* Tighter bloom (higher threshold, lower intensity) so only the
+              brightest bells halo softly, rather than the whole centre washing
+              into one big warm glow -- the scattered NebulaGlows now provide
+              the ambient coloured light instead. */}
           <EffectComposer multisampling={0}>
-            <Bloom intensity={0.85} luminanceThreshold={0.2} luminanceSmoothing={0.3} mipmapBlur />
+            <Bloom intensity={0.55} luminanceThreshold={0.5} luminanceSmoothing={0.3} mipmapBlur />
           </EffectComposer>
         </Canvas>
       </motion.div>
