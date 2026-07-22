@@ -29,10 +29,15 @@ type Cluster = {
   colorIndex: number;
 };
 
+// Spread to the four corners (and well apart in depth) so the little
+// galaxies span the whole viewport rather than bunching together -- each kept
+// clear of the centre where the hero copy and main glow sit. Distinct colour
+// each, so they read as four separate galaxies.
 const CLUSTERS: Cluster[] = [
-  { position: [-9, 4.5, -20], radius: 1.7, spin: 0.09, tilt: [0.6, 0.2, 0.35], count: 54, colorIndex: 4 },
-  { position: [10.5, -2, -22], radius: 2.1, spin: -0.07, tilt: [-0.5, 0.35, -0.2], count: 66, colorIndex: 7 },
-  { position: [2.5, 6, -24], radius: 1.5, spin: 0.06, tilt: [0.35, -0.5, 0.15], count: 46, colorIndex: 2 },
+  { position: [-13, 6, -21], radius: 1.8, spin: 0.09, tilt: [0.6, 0.2, 0.35], count: 58, colorIndex: 4 },
+  { position: [13.5, 5, -23], radius: 2.1, spin: -0.07, tilt: [-0.5, 0.35, -0.2], count: 66, colorIndex: 7 },
+  { position: [-12, -6, -20], radius: 1.6, spin: 0.06, tilt: [0.35, -0.5, 0.15], count: 50, colorIndex: 2 },
+  { position: [13, -5.5, -24], radius: 1.9, spin: -0.05, tilt: [-0.35, -0.3, 0.25], count: 60, colorIndex: 5 },
 ];
 
 const ARMS = 2;
@@ -137,9 +142,11 @@ function OneMiniGalaxy({
       </sprite>
       <group ref={groupRef}>
         <instancedMesh ref={meshRef} args={[geometry, undefined, cluster.count]}>
+          {/* Nearly opaque in light mode so the small coloured bells read on a
+              light background (translucent ones washed out). */}
           <meshBasicMaterial
             transparent
-            opacity={isDark ? 0.5 : 0.6}
+            opacity={isDark ? 0.5 : 0.92}
             side={DoubleSide}
             toneMapped={false}
             depthWrite={false}
