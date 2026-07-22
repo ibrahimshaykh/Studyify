@@ -29,15 +29,22 @@ type Cluster = {
   colorIndex: number;
 };
 
-// Scattered at varied, asymmetric spots (not a neat rectangle) and different
-// depths, well clear of the centre where the hero copy + main glow sit -- so
-// the little galaxies feel randomly strewn across deep space. Distinct colour
-// each, so they read as separate galaxies.
+// Strewn at irregular, deliberately un-mirrored spots and different depths --
+// one anchored up in the top-left corner, the rest at odd positions around the
+// field (never paired off symmetrically), all kept clear of the centre where
+// the hero copy and main glow sit. Distinct colour each, so they read as
+// separate galaxies.
 const CLUSTERS: Cluster[] = [
-  { position: [-14, 7, -22], radius: 1.9, spin: 0.09, tilt: [0.6, 0.2, 0.35], count: 62, colorIndex: 4 },
-  { position: [15, -3.5, -19], radius: 1.5, spin: -0.08, tilt: [-0.5, 0.35, -0.2], count: 48, colorIndex: 7 },
-  { position: [8.5, 7, -26], radius: 2.2, spin: 0.05, tilt: [0.35, -0.5, 0.15], count: 70, colorIndex: 2 },
-  { position: [-10.5, -7, -20], radius: 1.6, spin: -0.06, tilt: [-0.35, -0.3, 0.25], count: 52, colorIndex: 5 },
+  // Top-left corner.
+  { position: [-15.5, 8.5, -21], radius: 2, spin: 0.09, tilt: [0.6, 0.2, 0.35], count: 64, colorIndex: 4 },
+  // Off to the right, near the vertical middle but pushed deep.
+  { position: [13.5, 1.5, -26], radius: 1.5, spin: -0.08, tilt: [-0.5, 0.35, -0.2], count: 48, colorIndex: 7 },
+  // Low and right-of-centre, closer in.
+  { position: [4.5, -8.5, -18], radius: 1.7, spin: 0.06, tilt: [0.35, -0.5, 0.15], count: 54, colorIndex: 2 },
+  // Far upper-right, furthest away and smallest-feeling.
+  { position: [16.5, 6.5, -29], radius: 2.3, spin: -0.05, tilt: [-0.35, -0.3, 0.25], count: 72, colorIndex: 5 },
+  // Lower-left, well away from the top-left one.
+  { position: [-11, -6, -24], radius: 1.4, spin: 0.07, tilt: [0.2, 0.45, -0.3], count: 44, colorIndex: 1 },
 ];
 
 const ARMS = 2;

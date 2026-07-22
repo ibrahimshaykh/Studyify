@@ -20,11 +20,16 @@ export default function MarketingPage() {
             the copy wrapper) -- so the headline sits exactly in the middle of
             the glow, both axes. */}
         <div className="relative flex min-h-screen w-full flex-col items-center justify-center">
+          {/* This wrapper contains ONLY the headline, so flex-centring puts the
+              headline itself at the exact viewport centre -- which is also
+              where the 3D galaxy's core sits. The subheading is positioned
+              absolutely below it (top-full) so it adds no height here and
+              therefore can't drag the headline off centre. */}
           <div className="relative flex flex-col items-center">
-            {/* The one main warm "galaxy core" glow, centred on this copy block
-                and theme-aware via the accent CSS vars -- visible in both light
-                and dark. It's the dominant glow now (the 3D scene's
-                bloom/environment were dialled down). */}
+            {/* The one main warm "galaxy core" glow, centred on the headline
+                (both axes) and theme-aware via the accent CSS vars -- visible in
+                both light and dark. It's the dominant glow (the 3D scene's
+                bloom/environment are dialled down to neutral). */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute left-1/2 top-1/2 h-[80vh] w-[80vh] max-w-[120vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-90 blur-2xl"
@@ -47,8 +52,8 @@ export default function MarketingPage() {
                 <AnimatedGradientText>your own notes, powered by AI</AnimatedGradientText>
               </h1>
             </ArchitectureReveal>
-            <ArchitectureReveal className="mt-6">
-              <p className="max-w-2xl text-base text-muted-foreground sm:text-lg">
+            <ArchitectureReveal className="absolute left-1/2 top-full mt-6 w-screen max-w-2xl -translate-x-1/2 px-6">
+              <p className="text-base text-muted-foreground sm:text-lg">
                 Studify turns the notes you already have into grounded answers, summaries, and quizzes —
                 so you spend your time studying, not organizing.
               </p>
