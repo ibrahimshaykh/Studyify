@@ -40,6 +40,7 @@ next-env.d.ts
 # Internal design docs, plans, and agent notes — kept local only
 docs/
 *.md
+!README.md
 
 # Local test artifacts (Playwright traces/screenshots, audit captures)
 .playwright-mcp/
