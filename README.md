@@ -6,7 +6,7 @@
 
 Upload a PDF, slide deck, doc, or even a photo of your notes. Studify reads it, indexes it, and lets you chat with it, summarize it, quiz yourself on it, and track your progress — with every answer cited back to the exact note it came from.
 
-[**🌐 Live demo →**](https://studify-mu.vercel.app)
+[**🌐 Live demo →**](https://studyify-mu.vercel.app)
 
 </div>
 
