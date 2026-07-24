@@ -4,6 +4,7 @@ type Message = {
   role: "user" | "assistant";
   content: string;
   sources?: { noteId: string; noteName: string }[];
+  noNotesMatched?: boolean;
   isError?: boolean;
 };
 
@@ -32,6 +33,15 @@ export function ChatMessage({ message }: { message: Message }) {
               </span>
             ))}
           </div>
+        )}
+        {/* Distinguishes "grounded in your notes" (source chips above) from
+            "your notes exist but nothing matched this question" -- without
+            this, both looked identical and there was no way to tell whether
+            an answer actually used your notes at all. */}
+        {message.noNotesMatched && (
+          <p className="mt-2 text-xs italic text-muted-foreground">
+            No closely matching notes found — answered from general knowledge.
+          </p>
         )}
       </div>
     </div>

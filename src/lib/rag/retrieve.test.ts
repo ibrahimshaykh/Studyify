@@ -59,6 +59,35 @@ describe("retrieve", () => {
   });
 });
 
+describe("listNoteTitles", () => {
+  it("returns every ready note's id and title, regardless of query relevance", async () => {
+    const { Note } = await import("@/models/note.model");
+    vi.mocked(Note.find).mockReturnValue({
+      select: vi.fn().mockResolvedValue([
+        { _id: "note1", title: "Biology Lecture 1" },
+        { _id: "note2", title: "Chemistry Basics" },
+      ]),
+    } as never);
+
+    const { listNoteTitles } = await import("./retrieve");
+    const titles = await listNoteTitles("user_123");
+
+    expect(Note.find).toHaveBeenCalledWith({ userId: "user_123", status: "ready" });
+    expect(titles).toEqual([
+      { noteId: "note1", title: "Biology Lecture 1" },
+      { noteId: "note2", title: "Chemistry Basics" },
+    ]);
+  });
+
+  it("returns an empty array when the user has no ready notes", async () => {
+    const { Note } = await import("@/models/note.model");
+    vi.mocked(Note.find).mockReturnValue({ select: vi.fn().mockResolvedValue([]) } as never);
+
+    const { listNoteTitles } = await import("./retrieve");
+    expect(await listNoteTitles("user_123")).toEqual([]);
+  });
+});
+
 describe("sourcesFromHits", () => {
   it("returns unique note titles, looked up from Note, preserving best-first order", async () => {
     const { Note } = await import("@/models/note.model");

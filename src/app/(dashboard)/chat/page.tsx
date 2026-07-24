@@ -10,6 +10,7 @@ type Message = {
   role: "user" | "assistant";
   content: string;
   sources?: { noteId: string; noteName: string }[];
+  noNotesMatched?: boolean;
   isError?: boolean;
 };
 type ConversationSummary = { _id: string; title: string; updatedAt: string };
@@ -110,6 +111,7 @@ export default function ChatPage() {
     let buffer = "";
     let assistantText = "";
     let sources: { noteId: string; noteName: string }[] = [];
+    let noNotesMatched = false;
 
     setMessages((prev) => [...prev, { role: "assistant", content: "" }]);
 
@@ -125,12 +127,13 @@ export default function ChatPage() {
         const event = JSON.parse(line);
         if (event.type === "start") {
           sources = event.sources ?? [];
+          noNotesMatched = event.noNotesMatched ?? false;
           setActiveId(event.conversationId);
         } else if (event.type === "delta") {
           assistantText += event.text;
           setMessages((prev) => {
             const next = [...prev];
-            next[next.length - 1] = { role: "assistant", content: assistantText, sources };
+            next[next.length - 1] = { role: "assistant", content: assistantText, sources, noNotesMatched };
             return next;
           });
         } else if (event.type === "done") {

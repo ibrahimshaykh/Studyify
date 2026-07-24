@@ -79,6 +79,16 @@ async function retrieveInMemory(userId: string, qVec: number[], k: number) {
   return scored.filter((s) => s.score >= MIN_SCORE).slice(0, k);
 }
 
+// Lightweight corpus awareness: unlike retrieve() (top-k passages matching a
+// specific query), this gives the model the full list of the user's ready
+// notes regardless of what was asked, so it can answer meta-questions
+// ("what notes do I have?", "which one covers X?") that a narrow chunk
+// match wouldn't surface anything for.
+export async function listNoteTitles(userId: string): Promise<{ noteId: string; title: string }[]> {
+  const notes = await Note.find({ userId, status: "ready" }).select("title");
+  return notes.map((n) => ({ noteId: String(n._id), title: n.title }));
+}
+
 export async function sourcesFromHits(
   hits: RetrievedChunk[]
 ): Promise<{ noteId: string; noteName: string }[]> {

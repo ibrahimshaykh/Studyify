@@ -2,7 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
 import { Conversation } from "@/models/conversation.model";
 import { chatRatelimit } from "@/lib/rate-limit";
-import { retrieve, sourcesFromHits } from "@/lib/rag/retrieve";
+import { retrieve, sourcesFromHits, listNoteTitles } from "@/lib/rag/retrieve";
 import { chatStream, type ChatMessage } from "@/lib/ai-providers";
 import { conversationIdParamSchema } from "@/lib/validators/chat.schema";
 
@@ -12,19 +12,52 @@ const PERSONA =
   "and concrete examples. Format answers with Markdown — short paragraphs, **bold** for " +
   "key terms, bullet or numbered lists, and fenced code blocks for code.";
 
-function buildRagSystem(hits: { text: string; noteId: string }[], sources: { noteId: string; noteName: string }[]) {
+// A plain title index, independent of what was asked -- included in every
+// grounded system prompt so the model always knows the shape of the user's
+// whole corpus, not just the passages that happened to match this one
+// message. Without it, "which of my notes covers X?" or "what have I
+// uploaded?" has nothing to answer from even when excerpts are attached for
+// a different, narrower part of the same message.
+function titleIndex(noteTitles: { noteId: string; title: string }[]): string {
+  return noteTitles.map((t) => `- ${t.title}`).join("\n");
+}
+
+function buildRagSystem(
+  hits: { text: string; noteId: string }[],
+  sources: { noteId: string; noteName: string }[],
+  noteTitles: { noteId: string; title: string }[]
+) {
   const nameById = new Map(sources.map((s) => [s.noteId, s.noteName]));
   const context = hits
     .map((h, i) => `[${i + 1}] (from "${nameById.get(h.noteId) ?? "a note"}")\n${h.text}`)
     .join("\n\n");
   return (
     `${PERSONA}\n\n` +
-    "The student has uploaded study notes. Relevant excerpts are below. " +
+    "The student has uploaded these notes:\n" +
+    titleIndex(noteTitles) +
+    "\n\nRelevant excerpts for this specific question are below. " +
     "Answer using this context first and cite the sources inline like [1], [2] where you use them. " +
-    "If the excerpts don't fully cover the question, say so briefly and then answer from general knowledge.\n\n" +
+    "If the excerpts don't fully cover the question, say so briefly, then answer from general knowledge " +
+    "or from what the note titles above suggest.\n\n" +
     "=== NOTE EXCERPTS ===\n" +
     context +
     "\n=== END EXCERPTS ==="
+  );
+}
+
+// Used when no passage scored above the retrieval threshold for this
+// specific message -- common for broad/meta questions ("what notes do I
+// have?", "summarize everything") that don't resemble any single narrow
+// chunk. Without this, the model previously fell back to a bare generic
+// persona with zero awareness that any notes existed at all.
+function buildNoMatchSystem(noteTitles: { noteId: string; title: string }[]) {
+  return (
+    `${PERSONA}\n\n` +
+    "The student has uploaded these notes:\n" +
+    titleIndex(noteTitles) +
+    "\n\nNo passage closely matching this specific question was found in them. Briefly say so, " +
+    "then answer helpfully from general knowledge. If the question is ambiguous and could relate to " +
+    "one of the notes above, you may ask which one they mean."
   );
 }
 
@@ -86,11 +119,20 @@ export async function POST(request: Request) {
 
   let systemPrompt: string | undefined;
   let sources: { noteId: string; noteName: string }[] = [];
+  let noNotesMatched = false;
   try {
-    const hits = await retrieve(userId, content.trim(), 5);
+    const [hits, noteTitles] = await Promise.all([
+      retrieve(userId, content.trim(), 5),
+      listNoteTitles(userId),
+    ]);
     if (hits.length) {
       sources = await sourcesFromHits(hits);
-      systemPrompt = buildRagSystem(hits, sources);
+      systemPrompt = buildRagSystem(hits, sources, noteTitles);
+    } else if (noteTitles.length) {
+      // Notes exist, just none matched this specific question -- still tell
+      // the model they exist rather than leaving it fully blind.
+      noNotesMatched = true;
+      systemPrompt = buildNoMatchSystem(noteTitles);
     }
   } catch (err) {
     console.error("rag retrieve error:", err);
@@ -110,7 +152,13 @@ export async function POST(request: Request) {
         }
       };
 
-      send({ type: "start", conversationId: conversation._id, title: conversation.title, sources });
+      send({
+        type: "start",
+        conversationId: conversation._id,
+        title: conversation.title,
+        sources,
+        noNotesMatched,
+      });
 
       let full = "";
       try {
