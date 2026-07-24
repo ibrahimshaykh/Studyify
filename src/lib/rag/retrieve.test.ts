@@ -42,6 +42,32 @@ describe("retrieve", () => {
     expect(hits.length).toBeGreaterThan(0);
   });
 
+  it("cross-checks with in-memory search when Atlas succeeds but returns zero results, and uses those hits if real matches exist", async () => {
+    // This is the exact failure mode of a missing/misconfigured Atlas index
+    // (e.g. userId not declared as a filter field): $vectorSearch resolves
+    // successfully with an empty array instead of throwing, so the
+    // exception-based fallback never engages.
+    aggregateMock.mockResolvedValue([]);
+    findMock.mockReturnValue({
+      select: vi.fn().mockResolvedValue([{ text: "real match", noteId: "note1", embedding: [1, 0, 0] }]),
+    });
+
+    const { retrieve } = await import("./retrieve");
+    const hits = await retrieve("user_123", "relevant query", 5);
+
+    expect(aggregateMock).toHaveBeenCalled();
+    expect(findMock).toHaveBeenCalledWith({ userId: "user_123" });
+    expect(hits[0].text).toBe("real match");
+  });
+
+  it("returns no hits when both Atlas and the in-memory cross-check genuinely find nothing", async () => {
+    aggregateMock.mockResolvedValue([]);
+    findMock.mockReturnValue({ select: vi.fn().mockResolvedValue([]) });
+
+    const { retrieve } = await import("./retrieve");
+    expect(await retrieve("user_123", "anything", 5)).toEqual([]);
+  });
+
   it("falls back to in-memory scoring when Atlas $vectorSearch throws", async () => {
     aggregateMock.mockRejectedValue(new Error("$vectorSearch index not found"));
     findMock.mockReturnValue({

@@ -13,6 +13,7 @@ export type RetrievedChunk = {
 };
 
 let warnedVectorFallback = false;
+let warnedSilentEmptyAtlas = false;
 
 export async function retrieve(
   userId: string,
@@ -23,7 +24,30 @@ export async function retrieve(
   const qVec = await embed(query);
 
   try {
-    return await retrieveAtlas(userId, qVec, k);
+    const atlasHits = await retrieveAtlas(userId, qVec, k);
+    // A missing or misconfigured Atlas index (e.g. `userId` not declared as
+    // a filterable field) doesn't throw -- $vectorSearch against it just
+    // returns zero results, silently and indistinguishably from a genuine
+    // "nothing relevant" answer. That's exactly what happened here: chat
+    // context was empty for every message until this was caught. Whenever
+    // Atlas comes back empty, cross-check with the in-memory path (cheap --
+    // bounded by one user's own chunk count) before trusting it; if THAT
+    // finds real matches, Atlas is silently broken and every previous
+    // "empty" result was a lie, so this is worth a loud, visible warning
+    // rather than failing the same invisible way forever.
+    if (atlasHits.length === 0) {
+      const fallbackHits = await retrieveInMemory(userId, qVec, k);
+      if (fallbackHits.length > 0 && !warnedSilentEmptyAtlas) {
+        warnedSilentEmptyAtlas = true;
+        console.warn(
+          `Atlas Vector Search on "${VECTOR_INDEX}" returned 0 results but matching chunks exist ` +
+            `(found via in-memory fallback) -- the index is likely missing or misconfigured ` +
+            `(check that "userId" is declared as a filter field). Using in-memory results for now.`
+        );
+      }
+      return fallbackHits;
+    }
+    return atlasHits;
   } catch (err) {
     if (!warnedVectorFallback) {
       warnedVectorFallback = true;
