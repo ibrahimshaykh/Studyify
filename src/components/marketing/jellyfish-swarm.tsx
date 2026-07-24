@@ -675,10 +675,16 @@ export function JellyfishSwarm({
       const coreLightness = isGalaxy ? (1 - pods[p].distanceFromCore) * GALAXY_CORE_LIGHTNESS_BOOST : 0;
       if (paletteColors) {
         podColor.copy(paletteColors[Math.floor(identity.mix * paletteColors.length) % paletteColors.length]);
-      } else {
+      } else if (isGalaxy) {
         podColor.copy(from).lerp(to, identity.mix);
+      } else {
+        // River: one uniform colour (accentFrom) for the whole swarm, not a
+        // blend toward accentTo -- was mixing pink through orange per pod,
+        // which read as inconsistent rather than "the same jellyfish, many
+        // of them". Lightness still varies a touch below for subtle depth.
+        podColor.copy(from);
       }
-      podColor.offsetHSL(identity.hueJitter, 0, identity.lightnessJitter + coreLightness);
+      podColor.offsetHSL(isGalaxy ? identity.hueJitter : 0, 0, identity.lightnessJitter + coreLightness);
       podBaseColors.current[p] = podColor.clone();
       mesh.setColorAt(p * POD_SIZE, podColor);
       shardColor.copy(podColor).offsetHSL(0, 0, 0.08);
@@ -867,19 +873,31 @@ export function JellyfishSwarm({
           // then blooms), so nothing tints every bell toward one accent hue.
           color="#ffffff"
           roughness={0.15}
-          clearcoat={isLowPower ? 0 : 1}
-          clearcoatRoughness={0.2}
+          // Was clearcoat=1 / clearcoatRoughness=0.2 -- a strong, tightly
+          // concentrated specular lobe that, wherever it caught a point
+          // light, overpowered the per-instance tint and read as a solid
+          // white patch rather than a subtle wet highlight (most visible on
+          // the auth backdrop's river, the one river-mode consumer with
+          // clearcoat actually enabled -- the hero galaxy always runs with
+          // isLowPower=true so clearcoat is already off there). Softer and
+          // dimmer here keeps the "wet gel" look without ever outshining
+          // the bell's own colour.
+          clearcoat={isLowPower ? 0 : 0.35}
+          clearcoatRoughness={0.5}
           transparent
           opacity={isGalaxy ? 0.95 : 0.65}
           emissive={accentFrom}
           emissiveIntensity={isGalaxy ? 0 : RIVER_EMISSIVE_INTENSITY}
-          // Galaxy bells always render both faces: their geometry is an open
-          // dome, so front-face-only rendering shows a hollow black interior
-          // whenever a bell tumbles to face the camera from below. DoubleSide
-          // makes the inner surface glow its colour too, so every jellyfish
-          // reads as one solid colour from any angle. The river keeps its
-          // cheaper low-power sidedness.
-          side={isGalaxy || !isLowPower ? DoubleSide : undefined}
+          // Always render both faces: the geometry is an open dome, so
+          // front-face-only rendering shows a hollow black interior
+          // whenever a bell tumbles (or is simply viewed from below, as on
+          // the auth backdrop) enough to expose its concave underside.
+          // DoubleSide makes the inner surface glow its colour too, so every
+          // jellyfish reads as one solid colour from any angle, on any
+          // device -- was gated off on low-power devices for a small perf
+          // saving, but that traded a highly visible black-hollow artefact
+          // for it, which isn't a fair trade at this instance count.
+          side={DoubleSide}
           onBeforeCompile={handleBeforeCompile}
         />
       </instancedMesh>
