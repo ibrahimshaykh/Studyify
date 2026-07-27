@@ -9,6 +9,7 @@ vi.mock("@/lib/rag/retrieve", () => ({
   retrieve: vi.fn().mockResolvedValue([]),
   sourcesFromHits: vi.fn().mockResolvedValue([]),
   listNoteTitles: vi.fn().mockResolvedValue([]),
+  getFullNotesContext: vi.fn().mockResolvedValue(null),
 }));
 vi.mock("@/lib/ai-providers", () => ({
   chatStream: vi.fn(async (_model, _messages, onChunk) => {
@@ -123,7 +124,25 @@ describe("POST /api/chat/send", () => {
     expect(res.status).toBe(403);
   });
 
-  it("flags noNotesMatched and still gives the model the note title list when nothing matched but notes exist", async () => {
+  it("hands the model full note contents (and skips similarity search) when the corpus fits", async () => {
+    const { getFullNotesContext, retrieve } = await import("@/lib/rag/retrieve");
+    const { chatStream } = await import("@/lib/ai-providers");
+    vi.mocked(getFullNotesContext).mockResolvedValueOnce([
+      { noteId: "n1", title: "1.pdf", text: "Page 1 content. Page 2 content." },
+    ]);
+
+    const res = await POST(
+      makeRequest({ model: "llama-3.1-8b-instant", content: "read me page 1 of my notes" })
+    );
+    const events = await readNdjson(res);
+
+    expect(events[0].sources).toEqual([{ noteId: "n1", noteName: "1.pdf" }]);
+    const [, , , , options] = vi.mocked(chatStream).mock.calls[0];
+    expect((options as { system?: string }).system).toContain("Page 1 content. Page 2 content.");
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it("still gives the model the note title list when nothing matched but notes exist", async () => {
     const { listNoteTitles } = await import("@/lib/rag/retrieve");
     const { chatStream } = await import("@/lib/ai-providers");
     vi.mocked(listNoteTitles).mockResolvedValueOnce([{ noteId: "n1", title: "Biology Lecture 1" }]);
@@ -132,18 +151,16 @@ describe("POST /api/chat/send", () => {
     const events = await readNdjson(res);
 
     expect(events[0].type).toBe("start");
-    expect(events[0].noNotesMatched).toBe(true);
     const [, , , , options] = vi.mocked(chatStream).mock.calls[0];
     expect((options as { system?: string }).system).toContain("Biology Lecture 1");
   });
 
-  it("does not flag noNotesMatched, and sends no system prompt, when the user has no notes at all", async () => {
+  it("sends no system prompt when the user has no notes at all", async () => {
     const { chatStream } = await import("@/lib/ai-providers");
 
     const res = await POST(makeRequest({ model: "llama-3.1-8b-instant", content: "hi" }));
-    const events = await readNdjson(res);
+    await readNdjson(res);
 
-    expect(events[0].noNotesMatched).toBe(false);
     const [, , , , options] = vi.mocked(chatStream).mock.calls[0];
     expect((options as { system?: string }).system).toBeUndefined();
   });

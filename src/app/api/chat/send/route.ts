@@ -2,7 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
 import { Conversation } from "@/models/conversation.model";
 import { chatRatelimit } from "@/lib/rate-limit";
-import { retrieve, sourcesFromHits, listNoteTitles } from "@/lib/rag/retrieve";
+import { retrieve, sourcesFromHits, listNoteTitles, getFullNotesContext, type FullNoteContext } from "@/lib/rag/retrieve";
 import { chatStream, type ChatMessage } from "@/lib/ai-providers";
 import { conversationIdParamSchema } from "@/lib/validators/chat.schema";
 
@@ -42,6 +42,24 @@ function buildRagSystem(
     "=== NOTE EXCERPTS ===\n" +
     context +
     "\n=== END EXCERPTS ==="
+  );
+}
+
+// Preferred over similarity search whenever the whole corpus is small enough
+// to fit (see getFullNotesContext): the model gets everything verbatim, so it
+// can answer "read me page 1" or questions about a note named "1.pdf" just as
+// well as ones that happen to match a chunk's wording.
+function buildFullContextSystem(notes: FullNoteContext[]): string {
+  const context = notes.map((n, i) => `[${i + 1}] (from "${n.title}")\n${n.text}`).join("\n\n");
+  return (
+    `${PERSONA}\n\n` +
+    "The student has uploaded these notes. Their full contents -- not just a search-matched " +
+    "excerpt -- are included below, so you have complete access to everything in them, including " +
+    "specific pages, sections, or details. Answer using this content and cite sources inline like " +
+    "[1], [2] where you use them.\n\n" +
+    "=== FULL NOTE CONTENTS ===\n" +
+    context +
+    "\n=== END NOTE CONTENTS ==="
   );
 }
 
@@ -119,20 +137,24 @@ export async function POST(request: Request) {
 
   let systemPrompt: string | undefined;
   let sources: { noteId: string; noteName: string }[] = [];
-  let noNotesMatched = false;
   try {
-    const [hits, noteTitles] = await Promise.all([
-      retrieve(userId, content.trim(), 5),
-      listNoteTitles(userId),
-    ]);
-    if (hits.length) {
-      sources = await sourcesFromHits(hits);
-      systemPrompt = buildRagSystem(hits, sources, noteTitles);
-    } else if (noteTitles.length) {
-      // Notes exist, just none matched this specific question -- still tell
-      // the model they exist rather than leaving it fully blind.
-      noNotesMatched = true;
-      systemPrompt = buildNoMatchSystem(noteTitles);
+    const fullNotes = await getFullNotesContext(userId);
+    if (fullNotes) {
+      sources = fullNotes.map((n) => ({ noteId: n.noteId, noteName: n.title }));
+      systemPrompt = buildFullContextSystem(fullNotes);
+    } else {
+      const [hits, noteTitles] = await Promise.all([
+        retrieve(userId, content.trim(), 5),
+        listNoteTitles(userId),
+      ]);
+      if (hits.length) {
+        sources = await sourcesFromHits(hits);
+        systemPrompt = buildRagSystem(hits, sources, noteTitles);
+      } else if (noteTitles.length) {
+        // Notes exist, just none matched this specific question -- still tell
+        // the model they exist rather than leaving it fully blind.
+        systemPrompt = buildNoMatchSystem(noteTitles);
+      }
     }
   } catch (err) {
     console.error("rag retrieve error:", err);
@@ -157,7 +179,6 @@ export async function POST(request: Request) {
         conversationId: conversation._id,
         title: conversation.title,
         sources,
-        noNotesMatched,
       });
 
       let full = "";

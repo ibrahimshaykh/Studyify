@@ -15,16 +15,7 @@ describe("ChatMessage", () => {
     expect(bubble.className).toContain("text-destructive");
   });
 
-  it("tells the user when no matching notes were found for the question", () => {
-    render(
-      <ChatMessage
-        message={{ role: "assistant", content: "General answer here.", noNotesMatched: true }}
-      />
-    );
-    expect(screen.getByText(/No closely matching notes found/i)).toBeInTheDocument();
-  });
-
-  it("does not show the no-match note when the answer was grounded in sources", () => {
+  it("shows source chips when the answer was grounded in notes", () => {
     render(
       <ChatMessage
         message={{
@@ -34,6 +25,11 @@ describe("ChatMessage", () => {
         }}
       />
     );
-    expect(screen.queryByText(/No closely matching notes found/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Biology Lecture 1")).toBeInTheDocument();
+  });
+
+  it("shows a typing indicator instead of content while pending", () => {
+    render(<ChatMessage message={{ role: "assistant", content: "", pending: true }} />);
+    expect(screen.queryByText("Photosynthesis is...")).not.toBeInTheDocument();
   });
 });

@@ -113,6 +113,28 @@ export async function listNoteTitles(userId: string): Promise<{ noteId: string; 
   return notes.map((n) => ({ noteId: String(n._id), title: n.title }));
 }
 
+// Similarity search only surfaces passages that resemble the wording of the
+// question, so it silently fails "read me page 1", "summarize the whole
+// note", or anything about a note's structure rather than its content -- and
+// a generic filename like "1.pdf" gives it nothing to go on either. When a
+// user's whole corpus is small enough to just hand to the model outright, do
+// that instead of gambling on retrieval: real, guaranteed access beats a
+// best-effort excerpt search every time. Only bypassed for corpora too large
+// to fit in context, where retrieve()'s narrower search is the fallback.
+const MAX_FULL_CONTEXT_CHARS = 60_000;
+
+export type FullNoteContext = { noteId: string; title: string; text: string };
+
+export async function getFullNotesContext(userId: string): Promise<FullNoteContext[] | null> {
+  const notes = await Note.find({ userId, status: "ready" }).select("title extractedText");
+  if (!notes.length) return null;
+
+  const totalChars = notes.reduce((sum, n) => sum + (n.extractedText?.length ?? 0), 0);
+  if (totalChars > MAX_FULL_CONTEXT_CHARS) return null;
+
+  return notes.map((n) => ({ noteId: String(n._id), title: n.title, text: n.extractedText ?? "" }));
+}
+
 export async function sourcesFromHits(
   hits: RetrievedChunk[]
 ): Promise<{ noteId: string; noteName: string }[]> {

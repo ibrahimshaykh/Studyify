@@ -4,8 +4,8 @@ type Message = {
   role: "user" | "assistant";
   content: string;
   sources?: { noteId: string; noteName: string }[];
-  noNotesMatched?: boolean;
   isError?: boolean;
+  pending?: boolean;
 };
 
 export function ChatMessage({ message }: { message: Message }) {
@@ -21,27 +21,28 @@ export function ChatMessage({ message }: { message: Message }) {
               : "rounded-bl-md border border-border bg-card/70 backdrop-blur-sm",
         )}
       >
-        {message.content}
-        {message.sources && message.sources.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1">
-            {message.sources.map((s) => (
-              <span
-                key={s.noteId}
-                className="rounded-md border border-border bg-background/60 px-2 py-0.5 text-xs text-muted-foreground"
-              >
-                {s.noteName}
-              </span>
-            ))}
-          </div>
-        )}
-        {/* Distinguishes "grounded in your notes" (source chips above) from
-            "your notes exist but nothing matched this question" -- without
-            this, both looked identical and there was no way to tell whether
-            an answer actually used your notes at all. */}
-        {message.noNotesMatched && (
-          <p className="mt-2 text-xs italic text-muted-foreground">
-            No closely matching notes found — answered from general knowledge.
-          </p>
+        {message.role === "assistant" && message.pending ? (
+          <span className="flex items-center gap-1 py-1">
+            <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.3s]" />
+            <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.15s]" />
+            <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground" />
+          </span>
+        ) : (
+          <>
+            {message.content}
+            {message.sources && message.sources.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {message.sources.map((s) => (
+                  <span
+                    key={s.noteId}
+                    className="rounded-md border border-border bg-background/60 px-2 py-0.5 text-xs text-muted-foreground"
+                  >
+                    {s.noteName}
+                  </span>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

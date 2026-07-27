@@ -114,6 +114,45 @@ describe("listNoteTitles", () => {
   });
 });
 
+describe("getFullNotesContext", () => {
+  it("returns full extracted text for every ready note when the corpus is small enough", async () => {
+    const { Note } = await import("@/models/note.model");
+    vi.mocked(Note.find).mockReturnValue({
+      select: vi.fn().mockResolvedValue([
+        { _id: "note1", title: "1.pdf", extractedText: "Page 1 content. Page 2 content." },
+        { _id: "note2", title: "Chemistry Basics", extractedText: "Atoms and molecules." },
+      ]),
+    } as never);
+
+    const { getFullNotesContext } = await import("./retrieve");
+    const context = await getFullNotesContext("user_123");
+
+    expect(Note.find).toHaveBeenCalledWith({ userId: "user_123", status: "ready" });
+    expect(context).toEqual([
+      { noteId: "note1", title: "1.pdf", text: "Page 1 content. Page 2 content." },
+      { noteId: "note2", title: "Chemistry Basics", text: "Atoms and molecules." },
+    ]);
+  });
+
+  it("returns null when the user has no ready notes", async () => {
+    const { Note } = await import("@/models/note.model");
+    vi.mocked(Note.find).mockReturnValue({ select: vi.fn().mockResolvedValue([]) } as never);
+
+    const { getFullNotesContext } = await import("./retrieve");
+    expect(await getFullNotesContext("user_123")).toBeNull();
+  });
+
+  it("returns null when the combined corpus is too large to fit in context", async () => {
+    const { Note } = await import("@/models/note.model");
+    vi.mocked(Note.find).mockReturnValue({
+      select: vi.fn().mockResolvedValue([{ _id: "note1", title: "Huge.pdf", extractedText: "x".repeat(70_000) }]),
+    } as never);
+
+    const { getFullNotesContext } = await import("./retrieve");
+    expect(await getFullNotesContext("user_123")).toBeNull();
+  });
+});
+
 describe("sourcesFromHits", () => {
   it("returns unique note titles, looked up from Note, preserving best-first order", async () => {
     const { Note } = await import("@/models/note.model");
