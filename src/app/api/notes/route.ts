@@ -1,108 +1,134 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { z } from "zod";
 import { connectDB } from "@/lib/db";
 import { Note } from "@/models/note.model";
-import { validateNoteFile } from "@/lib/validators/note.schema";
+import { createNoteFromBlobSchema, validateNoteFile } from "@/lib/validators/note.schema";
 import { notesRatelimit } from "@/lib/rate-limit";
-import { uploadNoteFile } from "@/lib/blob";
-import { inngest, NOTE_UPLOADED_EVENT } from "@/inngest/client";
+import { inngest, NOTE_INGEST_REQUESTED } from "@/inngest/client";
 import { MAX_USER_STORAGE_BYTES } from "@/lib/constants";
+import { INGEST_ERROR_MESSAGES } from "@/lib/rag/types";
 
-const CONTENT_TYPE_BY_FILE_TYPE: Record<string, string> = {
-  pdf: "application/pdf",
-  txt: "text/plain",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  image: "application/octet-stream", // exact image subtype isn't load-bearing for this app's usage
-};
+function errorJson(code: string, message: string, status: number) {
+  return NextResponse.json({ error: { code, message } }, { status });
+}
+
+/** Filename without its final extension, trimmed and capped for the Note title. */
+function titleFromName(name: string): string {
+  const i = name.lastIndexOf(".");
+  const base = i > 0 ? name.slice(0, i) : name;
+  return base.trim().slice(0, 200) || name.trim().slice(0, 200);
+}
+
+/** The pathname component of a blob URL, decoded, without the leading slash. */
+function blobUrlPathname(blobUrl: string): string | null {
+  try {
+    return decodeURIComponent(new URL(blobUrl).pathname.replace(/^\//, ""));
+  } catch {
+    return null;
+  }
+}
 
 export async function POST(request: Request) {
   const { userId } = await auth();
-  if (!userId) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  if (!userId) return errorJson("UNAUTHORIZED", "Unauthorized", 401);
 
   const { success } = await notesRatelimit.limit(userId);
   if (!success) {
-    return NextResponse.json(
-      { message: "Too many uploads. Please wait a few minutes and try again." },
-      { status: 429 }
-    );
+    return errorJson("RATE_LIMITED", "Too many uploads. Please wait a few minutes and try again.", 429);
   }
 
-  const formData = await request.formData();
-  const file = formData.get("file");
-  if (!(file instanceof File)) {
-    return NextResponse.json({ message: "No file provided." }, { status: 400 });
+  let raw: unknown;
+  try {
+    raw = await request.json();
+  } catch {
+    return errorJson("INVALID_JSON", "Request body must be valid JSON.", 400);
   }
 
-  const validation = validateNoteFile({ name: file.name, type: file.type, size: file.size });
-  if (!validation.valid) {
-    return NextResponse.json({ message: validation.error }, { status: 400 });
+  const parsed = createNoteFromBlobSchema.safeParse(raw);
+  if (!parsed.success) {
+    return errorJson("INVALID_BODY", "Invalid upload details.", 400);
   }
+  const { blobUrl, pathname, name, size, contentType } = parsed.data;
+
+  // The blob must live under the caller's own prefix, and the URL must really
+  // point at that pathname, so nobody can register another user's blob.
+  if (!pathname.startsWith(`notes/${userId}/`) || blobUrlPathname(blobUrl) !== pathname) {
+    return errorJson("FORBIDDEN", "That file doesn't belong to you.", 403);
+  }
+
+  // The extension of the name is authoritative; the client MIME is not trusted.
+  const validation = validateNoteFile({ name, type: "", size });
+  if (!validation.valid) return errorJson("UNSUPPORTED_FILE", validation.error, 400);
+  void contentType;
 
   await connectDB();
 
   const existing = await Note.find({ userId }).select("sizeBytes");
   const used = existing.reduce((sum, n) => sum + n.sizeBytes, 0);
-  if (used + file.size > MAX_USER_STORAGE_BYTES) {
+  if (used + size > MAX_USER_STORAGE_BYTES) {
     const limitMb = Math.round(MAX_USER_STORAGE_BYTES / (1024 * 1024));
-    return NextResponse.json(
-      { message: `You've reached your ${limitMb}MB storage limit. Delete some files and try again.` },
-      { status: 413 }
+    return errorJson(
+      "STORAGE_LIMIT",
+      `You've reached your ${limitMb}MB storage limit. Delete some files and try again.`,
+      413
     );
   }
-
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const { url } = await uploadNoteFile(
-    userId,
-    file.name,
-    buffer,
-    CONTENT_TYPE_BY_FILE_TYPE[validation.fileType]
-  );
 
   const note = await Note.create({
     userId,
-    title: file.name,
-    storageKey: url,
+    title: titleFromName(name),
+    storageKey: blobUrl,
     fileType: validation.fileType,
-    sizeBytes: file.size,
+    sizeBytes: size,
+    sourceType: "file",
     status: "processing",
+    stage: "queued",
   });
 
   try {
-    await inngest.send({ name: NOTE_UPLOADED_EVENT, data: { noteId: note._id.toString() } });
+    await inngest.send({
+      name: NOTE_INGEST_REQUESTED,
+      data: { noteId: note._id.toString(), userId, reason: "created" },
+    });
   } catch {
     note.status = "failed";
+    note.errorCode = "INTERNAL";
+    note.errorMessage = INGEST_ERROR_MESSAGES.INTERNAL;
     await note.save();
-    return NextResponse.json(
-      { message: "Failed to queue note processing. Please try uploading again." },
-      { status: 500 }
-    );
+    return errorJson("QUEUE_FAILED", "Failed to queue note processing. Please try uploading again.", 500);
   }
 
-  return NextResponse.json({ note }, { status: 201 });
+  const { extractedText: _omit, ...safeNote } =
+    typeof note.toObject === "function" ? note.toObject() : (note as unknown as Record<string, unknown>);
+  void _omit;
+  return NextResponse.json({ note: safeNote }, { status: 201 });
 }
 
-const DEFAULT_PAGE_SIZE = 20;
+const DEFAULT_LIMIT = 20;
+const listQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).catch(1),
+  limit: z.coerce.number().int().min(1).max(50).catch(DEFAULT_LIMIT),
+});
 
 export async function GET(request: Request) {
   const { userId } = await auth();
-  if (!userId) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  if (!userId) return errorJson("UNAUTHORIZED", "Unauthorized", 401);
 
   await connectDB();
 
   const { searchParams } = new URL(request.url);
-  const page = Math.max(1, Number(searchParams.get("page")) || 1);
-  const pageSize = Math.min(100, Math.max(1, Number(searchParams.get("pageSize")) || DEFAULT_PAGE_SIZE));
+  const { page, limit } = listQuerySchema.parse({
+    page: searchParams.get("page") ?? undefined,
+    limit: searchParams.get("limit") ?? undefined,
+  });
 
-  const notes = await Note.find({ userId })
+  // Fetch one extra row to learn whether another page exists.
+  const rows = await Note.find({ userId })
     .select("-extractedText")
     .sort({ createdAt: -1 })
-    .skip((page - 1) * pageSize)
-    .limit(pageSize);
+    .skip((page - 1) * limit)
+    .limit(limit + 1);
 
-  return NextResponse.json({ notes });
+  return NextResponse.json({ notes: rows.slice(0, limit), page, hasMore: rows.length > limit });
 }
