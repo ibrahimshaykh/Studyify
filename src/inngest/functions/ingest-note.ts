@@ -8,6 +8,8 @@ import { splitSegments } from "@/lib/rag/split";
 import { embedDocuments, EMBEDDING_MODEL_ID } from "@/lib/ai/embeddings";
 import { extractSegments } from "@/lib/text-extraction";
 import { IngestError } from "@/lib/rag/errors";
+import { isBlobStoreUrl } from "@/lib/blob-path";
+import { MAX_FILE_SIZE } from "@/lib/constants";
 import {
   INGEST_ERROR_MESSAGES,
   type ChunkDraft,
@@ -163,6 +165,38 @@ export async function prepareStep(ctx: Ctx): Promise<{ version: number } | null>
   return { version };
 }
 
+/** Download a note file; only the Vercel Blob store is allowed, no redirects, size-capped. */
+async function downloadBlob(url: string): Promise<Buffer> {
+  if (!isBlobStoreUrl(url)) {
+    throw new IngestError("EXTRACTION_FAILED", "file URL is not on the blob store");
+  }
+  const res = await fetch(url, { redirect: "error" });
+  if (!res.ok) throw new IngestError("EXTRACTION_FAILED", `file download returned HTTP ${res.status}`);
+  const declared = Number(res.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_FILE_SIZE) {
+    throw new IngestError("EXTRACTION_FAILED", "file exceeds size cap");
+  }
+  if (!res.body) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > MAX_FILE_SIZE) throw new IngestError("EXTRACTION_FAILED", "file exceeds size cap");
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_FILE_SIZE) {
+      await reader.cancel();
+      throw new IngestError("EXTRACTION_FAILED", "file exceeds size cap");
+    }
+    parts.push(value);
+  }
+  return Buffer.concat(parts);
+}
+
 export async function extractStep(
   ctx: Ctx,
   version: number,
@@ -181,9 +215,7 @@ export async function extractStep(
       $set.title = (page.title.trim() || hostnameOf(page.finalUrl)).slice(0, TITLE_CAP);
       $set.sourceUrl = page.finalUrl;
     } else {
-      const res = await fetch(note.storageKey);
-      if (!res.ok) throw new IngestError("EXTRACTION_FAILED", `file download returned HTTP ${res.status}`);
-      const buffer = Buffer.from(await res.arrayBuffer());
+      const buffer = await downloadBlob(note.storageKey);
       if (note.fileType === "csv") {
         const { extractCsvSegments } = await import("@/lib/text-extraction/csv");
         ({ segments, truncated } = await extractCsvSegments(buffer));

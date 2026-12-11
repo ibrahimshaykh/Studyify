@@ -14,6 +14,13 @@ vi.mock("@/inngest/client", () => ({
   NOTE_INGEST_REQUESTED: "note/ingest.requested",
 }));
 
+const headMock = vi.fn();
+const delMock = vi.fn().mockResolvedValue(undefined);
+vi.mock("@vercel/blob", () => {
+  class BlobNotFoundError extends Error {}
+  return { head: (...a: unknown[]) => headMock(...a), del: (...a: unknown[]) => delMock(...a), BlobNotFoundError };
+});
+
 const createMock = vi.fn();
 const findMock = vi.fn();
 const noteSaveMock = vi.fn().mockResolvedValue(undefined);
@@ -23,6 +30,7 @@ vi.mock("@/models/note.model", () => ({
 
 import { auth } from "@clerk/nextjs/server";
 import { notesRatelimit } from "@/lib/rate-limit";
+import { BlobNotFoundError } from "@vercel/blob";
 import { POST, GET } from "./route";
 
 const BLOB_URL = "https://abc.public.blob.vercel-storage.com/notes/user_123/lecture-Xy12.pdf";
@@ -64,6 +72,10 @@ describe("POST /api/notes", () => {
     noteSaveMock.mockReset();
     noteSaveMock.mockResolvedValue(undefined);
     createMock.mockResolvedValue(makeNote());
+    headMock.mockReset();
+    headMock.mockResolvedValue({ url: BLOB_URL, pathname: goodBody.pathname, size: 1000 });
+    delMock.mockReset();
+    delMock.mockResolvedValue(undefined);
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -90,45 +102,75 @@ describe("POST /api/notes", () => {
     expect((await res.json()).error.code).toBe("INVALID_BODY");
   });
 
-  it("returns 403 when pathname is outside the caller's prefix", async () => {
-    const res = await POST(
-      makeRequest({ ...goodBody, pathname: "notes/user_999/lecture.pdf", blobUrl: "https://x.blob.vercel-storage.com/notes/user_999/lecture.pdf" })
-    );
+  it.each([
+    "notes/user_999/lecture.pdf",
+    "notes/user_123/..%2Fuser_999%2Fx.pdf",
+    "notes/user_123/../user_999/x.pdf",
+    "notes/user_123/sub/x.pdf",
+    "notes/user_123/a%2Fb.pdf",
+    "notes/user_123/",
+    "notes/user_123//x.pdf",
+    "notes/user_123/a\\b.pdf",
+  ])("returns 403 for pathname %s without calling head", async (pathname) => {
+    const res = await POST(makeRequest({ ...goodBody, pathname }));
     expect(res.status).toBe(403);
+    expect(headMock).not.toHaveBeenCalled();
     expect(createMock).not.toHaveBeenCalled();
   });
 
-  it("returns 403 when blobUrl does not match pathname", async () => {
-    const res = await POST(
-      makeRequest({ ...goodBody, blobUrl: "https://x.blob.vercel-storage.com/notes/user_999/other.pdf" })
-    );
-    expect(res.status).toBe(403);
-    expect(createMock).not.toHaveBeenCalled();
-  });
-
-  it("returns 400 for an unsupported extension", async () => {
-    const res = await POST(
-      makeRequest({
-        ...goodBody,
-        name: "virus.exe",
-        pathname: "notes/user_123/virus-Ab.exe",
-        blobUrl: "https://x.blob.vercel-storage.com/notes/user_123/virus-Ab.exe",
-      })
-    );
+  it("returns 400 for an unsupported extension and does not call head", async () => {
+    const res = await POST(makeRequest({ ...goodBody, name: "virus.exe", pathname: "notes/user_123/virus-Ab.exe" }));
     expect(res.status).toBe(400);
+    expect(headMock).not.toHaveBeenCalled();
     expect(createMock).not.toHaveBeenCalled();
   });
 
-  it("returns 413 when the storage quota would be exceeded", async () => {
-    findMock.mockReturnValue({
-      select: vi.fn().mockResolvedValue([{ sizeBytes: MAX_USER_STORAGE_BYTES - 500 }]),
-    });
+  it("returns 400 BLOB_NOT_FOUND when head says the blob is missing", async () => {
+    headMock.mockRejectedValueOnce(new BlobNotFoundError());
     const res = await POST(makeRequest(goodBody));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("BLOB_NOT_FOUND");
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a head result whose host is not the blob store", async () => {
+    headMock.mockResolvedValueOnce({ url: "https://evil.example/x.pdf", pathname: goodBody.pathname, size: 10 });
+    const res = await POST(makeRequest(goodBody));
+    expect(res.status).toBe(403);
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "http://169.254.169.254/notes/user_123/lecture-Xy12.pdf",
+    "https://evil.example/notes/user_123/lecture-Xy12.pdf",
+    "file:///etc/passwd",
+  ])("never stores the client blobUrl %s; uses head.url", async (blobUrl) => {
+    const res = await POST(makeRequest({ ...goodBody, blobUrl }));
+    expect(res.status).toBe(201);
+    expect(headMock).toHaveBeenCalledWith(goodBody.pathname);
+    expect(createMock.mock.calls[0][0].storageKey).toBe(BLOB_URL);
+  });
+
+  it("uses head.size for the quota, not the client's size (and deletes the blob on 413)", async () => {
+    headMock.mockResolvedValueOnce({ url: BLOB_URL, pathname: goodBody.pathname, size: 5000 });
+    findMock.mockReturnValue({
+      select: vi.fn().mockResolvedValue([{ sizeBytes: MAX_USER_STORAGE_BYTES - 2000 }]),
+    });
+    const res = await POST(makeRequest({ ...goodBody, size: 1 }));
     expect(res.status).toBe(413);
     expect(createMock).not.toHaveBeenCalled();
+    expect(delMock).toHaveBeenCalledWith(BLOB_URL);
   });
 
-  it("creates a queued Note (title without extension), sends the event, returns 201", async () => {
+  it("a del() failure on rejection does not change the response", async () => {
+    headMock.mockResolvedValueOnce({ url: BLOB_URL, pathname: goodBody.pathname, size: MAX_USER_STORAGE_BYTES });
+    findMock.mockReturnValue({ select: vi.fn().mockResolvedValue([{ sizeBytes: 1 }]) });
+    delMock.mockRejectedValueOnce(new Error("blob down"));
+    const res = await POST(makeRequest(goodBody));
+    expect(res.status).toBe(413);
+  });
+
+  it("creates a queued Note from head's url/size, sends the event, returns 201", async () => {
     const res = await POST(makeRequest(goodBody));
     expect(res.status).toBe(201);
     expect(createMock).toHaveBeenCalledWith({
@@ -148,22 +190,17 @@ describe("POST /api/notes", () => {
     const body = await res.json();
     expect(body.note.stage).toBe("queued");
     expect(body.note.extractedText).toBeUndefined();
+    expect(delMock).not.toHaveBeenCalled();
   });
 
-  it("derives csv from the extension regardless of client MIME", async () => {
-    await POST(
-      makeRequest({
-        ...goodBody,
-        name: "data.csv",
-        contentType: "application/vnd.ms-excel",
-        pathname: "notes/user_123/data-Ab.csv",
-        blobUrl: "https://x.blob.vercel-storage.com/notes/user_123/data-Ab.csv",
-      })
-    );
+  it("derives fileType from the pathname extension, not name or MIME", async () => {
+    const pathname = "notes/user_123/data-Ab.csv";
+    headMock.mockResolvedValueOnce({ url: "https://abc.public.blob.vercel-storage.com/" + pathname, pathname, size: 10 });
+    await POST(makeRequest({ ...goodBody, name: "data.pdf", contentType: "application/pdf", pathname }));
     expect(createMock.mock.calls[0][0].fileType).toBe("csv");
   });
 
-  it("marks the note failed and returns 500 when inngest.send fails", async () => {
+  it("marks the note failed, deletes the blob and returns 500 when inngest.send fails", async () => {
     const createdNote = makeNote() as Record<string, unknown>;
     createMock.mockResolvedValueOnce(createdNote);
     sendMock.mockRejectedValueOnce(new Error("event key missing"));
@@ -175,6 +212,7 @@ describe("POST /api/notes", () => {
     expect(createdNote.status).toBe("failed");
     expect(createdNote.errorCode).toBe("INTERNAL");
     expect(createdNote.errorMessage).toBe(INGEST_ERROR_MESSAGES.INTERNAL);
+    expect(delMock).toHaveBeenCalledWith(BLOB_URL);
   });
 });
 

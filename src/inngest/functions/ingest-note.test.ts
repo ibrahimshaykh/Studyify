@@ -129,7 +129,7 @@ function seedNote(over: Rec = {}) {
     _id: NOTE_ID,
     userId: USER,
     title: "Biology.pdf",
-    storageKey: "https://blob.example/notes/bio.pdf",
+    storageKey: "https://abc.public.blob.vercel-storage.com/notes/bio.pdf",
     fileType: "pdf",
     sourceType: "file",
     sizeBytes: 10,
@@ -196,7 +196,7 @@ describe("ingest-note", () => {
     expect(n.stage).toBeUndefined();
     expect(n.errorCode).toBeUndefined();
     expect(n.extractedText).toBe(`${page(1).text}\n\n${page(2).text}`);
-    expect(fetchMock).toHaveBeenCalledWith("https://blob.example/notes/bio.pdf");
+    expect(fetchMock).toHaveBeenCalledWith("https://abc.public.blob.vercel-storage.com/notes/bio.pdf", { redirect: "error" });
     expect(extractSegments).toHaveBeenCalledWith("pdf", expect.any(Buffer));
 
     const stored = [...chunks.values()];
@@ -441,7 +441,7 @@ describe("ingest-note", () => {
   });
 
   it("CSV truncated flag propagates to note.truncated", async () => {
-    seedNote({ fileType: "csv", title: "grades.csv", storageKey: "https://blob.example/grades.csv" });
+    seedNote({ fileType: "csv", title: "grades.csv", storageKey: "https://abc.public.blob.vercel-storage.com/grades.csv" });
     extractCsvSegments.mockResolvedValue({
       segments: [{ text: "Name: Ali; Grade: A ".repeat(20), loc: { kind: "rows", start: 1, end: 20, label: "Rows 1–20" } }],
       truncated: true,
@@ -458,6 +458,46 @@ describe("ingest-note", () => {
     fetchMock.mockResolvedValue({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) });
     const err = await extractStep(ctx, 1).catch((e) => e);
     expect(err).toBeInstanceOf(IngestError);
+    expect((err as IngestError).code).toBe("EXTRACTION_FAILED");
+  });
+
+  it("refuses to download from a non-blob host without fetching", async () => {
+    for (const key of ["http://169.254.169.254/notes/u/x.pdf", "https://evil.example/x.pdf", "file:///etc/passwd"]) {
+      seedNote({ storageKey: key });
+      fetchMock.mockClear();
+      const err = await extractStep(ctx, 1).catch((e) => e);
+      expect((err as IngestError).code).toBe("EXTRACTION_FAILED");
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("maps a refused redirect to EXTRACTION_FAILED", async () => {
+    seedNote();
+    fetchMock.mockRejectedValue(new TypeError("fetch failed: redirect"));
+    const err = await extractStep(ctx, 1).catch((e) => e);
+    expect((err as IngestError).code).toBe("EXTRACTION_FAILED");
+  });
+
+  it("aborts when the streamed body exceeds the size cap", async () => {
+    seedNote();
+    const cancel = vi.fn();
+    const chunk = new Uint8Array(30 * 1024 * 1024);
+    let n = 0;
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      body: { getReader: () => ({ read: async () => (n++ < 3 ? { done: false, value: chunk } : { done: true }), cancel }) },
+    });
+    const err = await extractStep(ctx, 1).catch((e) => e);
+    expect((err as IngestError).code).toBe("EXTRACTION_FAILED");
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("rejects an oversized content-length before reading", async () => {
+    seedNote();
+    fetchMock.mockResolvedValue({ ok: true, status: 200, headers: { get: () => String(60 * 1024 * 1024) }, arrayBuffer: async () => new ArrayBuffer(8) });
+    const err = await extractStep(ctx, 1).catch((e) => e);
     expect((err as IngestError).code).toBe("EXTRACTION_FAILED");
   });
 

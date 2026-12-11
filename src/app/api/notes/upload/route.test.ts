@@ -82,6 +82,14 @@ describe("POST /api/notes/upload", () => {
     expect(res.status).toBe(403);
   });
 
+  it.each(["notes/user_123/../user_999/a.pdf", "notes/user_123/%2e%2e/a.pdf", "notes/user_123/a/b.pdf", "notes/user_123/a.exe"])(
+    "rejects pathname %s",
+    async (pathname) => {
+      const res = await POST(req({ ...TOKEN_BODY, payload: { ...TOKEN_BODY.payload, pathname } }));
+      expect([400, 403]).toContain(res.status);
+    }
+  );
+
   it("returns 413 when the user's storage quota is full", async () => {
     findMock.mockReturnValue({
       select: vi.fn().mockResolvedValue([{ sizeBytes: MAX_USER_STORAGE_BYTES }]),
@@ -96,6 +104,8 @@ describe("POST /api/notes/upload", () => {
     const { cfg } = await res.json();
     expect(cfg.maximumSizeInBytes).toBe(MAX_FILE_SIZE);
     expect(cfg.addRandomSuffix).toBe(true);
+    expect(cfg.validUntil).toBeGreaterThan(Date.now());
+    expect(cfg.validUntil).toBeLessThanOrEqual(Date.now() + 10 * 60 * 1000);
     expect(cfg.allowedContentTypes).toEqual(
       expect.arrayContaining(["text/csv", "application/vnd.ms-excel", "application/pdf", "text/plain"])
     );

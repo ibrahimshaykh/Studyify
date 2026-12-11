@@ -4,6 +4,7 @@ import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { connectDB } from "@/lib/db";
 import { Note } from "@/models/note.model";
 import { notesRatelimit } from "@/lib/rate-limit";
+import { checkNotePathname } from "@/lib/blob-path";
 import { MAX_FILE_SIZE, MAX_USER_STORAGE_BYTES } from "@/lib/constants";
 
 const ALLOWED_CONTENT_TYPES = [
@@ -17,6 +18,8 @@ const ALLOWED_CONTENT_TYPES = [
   "image/png",
   "image/webp",
 ];
+
+const TOKEN_TTL_MS = 10 * 60 * 1000;
 
 class UploadHttpError extends Error {
   constructor(
@@ -62,8 +65,11 @@ export async function POST(request: Request) {
           );
         }
 
-        if (!pathname.startsWith(`notes/${userId}/`)) {
-          throw new UploadHttpError("FORBIDDEN", "Invalid upload path.", 403);
+        const policy = checkNotePathname(pathname, userId);
+        if ("error" in policy) {
+          throw policy.error === "FORBIDDEN"
+            ? new UploadHttpError("FORBIDDEN", "Invalid upload path.", 403)
+            : new UploadHttpError("UNSUPPORTED_FILE", "That file type isn't supported.", 400);
         }
 
         await connectDB();
@@ -82,6 +88,7 @@ export async function POST(request: Request) {
           allowedContentTypes: ALLOWED_CONTENT_TYPES,
           maximumSizeInBytes: MAX_FILE_SIZE,
           addRandomSuffix: true,
+          validUntil: Date.now() + TOKEN_TTL_MS,
           tokenPayload: JSON.stringify({ userId }),
         };
       },
