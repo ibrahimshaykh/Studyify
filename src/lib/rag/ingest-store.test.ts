@@ -53,4 +53,9 @@ describe("ingest-store", () => {
     await deleteArtifacts("n1");
     expect(deleteMany).toHaveBeenCalledWith({ noteId: "n1" });
   });
+
+  it("deleteArtifacts can be scoped to one version", async () => {
+    await deleteArtifacts("n1", 3);
+    expect(deleteMany).toHaveBeenCalledWith({ noteId: "n1", version: 3 });
+  });
 });

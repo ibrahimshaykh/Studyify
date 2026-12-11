@@ -24,6 +24,7 @@ export async function getArtifact<T>(
   return doc.data as T;
 }
 
-export async function deleteArtifacts(noteId: string): Promise<void> {
-  await IngestArtifact.deleteMany({ noteId });
+/** Deletes every artifact of the note, or only those of one `version`. */
+export async function deleteArtifacts(noteId: string, version?: number): Promise<void> {
+  await IngestArtifact.deleteMany(version === undefined ? { noteId } : { noteId, version });
 }

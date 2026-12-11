@@ -87,12 +87,31 @@ export function errorCodeOf(err: unknown): IngestErrorCode {
     const e = cur as { code?: unknown; message?: unknown; cause?: unknown };
     if (isKnownCode(e.code)) return e.code;
     if (typeof e.message === "string") {
-      const m = /^([A-Z_]+)(?::|$)/.exec(e.message);
+      const m = /^([A-Z_]+)(?::|\s|$)/.exec(e.message);
       if (m && isKnownCode(m[1])) return m[1];
     }
     cur = e.cause;
   }
   return "INTERNAL";
+}
+
+const VERSION_TAG = /\[ingest-version=(\d+)\]/;
+
+/**
+ * The version a failed run was writing, read from the tag the handler appends
+ * to the error message (the only field that reliably survives Inngest's
+ * serialisation into onFailure). Null when the run failed before `prepare`
+ * returned a version.
+ */
+export function failedVersionOf(err: unknown): number | null {
+  let cur: unknown = err;
+  for (let depth = 0; depth < 5 && cur && typeof cur === "object"; depth++) {
+    const e = cur as { message?: unknown; cause?: unknown };
+    const m = typeof e.message === "string" ? VERSION_TAG.exec(e.message) : null;
+    if (m) return Number(m[1]);
+    cur = e.cause;
+  }
+  return null;
 }
 
 function toStepError(err: unknown, fallback: IngestErrorCode): Error {
@@ -304,16 +323,23 @@ export async function finalizeStep(
 /**
  * Records a user-safe failure. A note that still has working chunks stays
  * "ready" (UI: "Last re-index failed"); otherwise it becomes "failed" with the
- * stage it failed in. Partial chunks of the unfinished version are removed so
- * they are never cited.
+ * stage it failed in. Cleanup is scoped to the failed run's own version, so it
+ * can never touch the live version or another run's chunks; with no known
+ * version (failure inside prepare) nothing is deleted and the TTL clears
+ * artifacts.
  */
 export async function markFailed(noteId: string, err: unknown, userId?: string): Promise<void> {
   const code = errorCodeOf(err);
-  console.error(`[ingest-note] note ${noteId} failed with ${code}:`, err);
+  const failedVersion = failedVersionOf(err);
+  console.error(`[ingest-note] note ${noteId} failed with ${code} (version ${failedVersion ?? "unknown"}):`, err);
   await connectDB();
   const filter = userId ? { _id: noteId, userId } : { _id: noteId };
   const note = (await Note.findOne(filter)) as (NoteRecord & { userId: string }) | null;
   if (!note) return;
+  if (failedVersion !== null && (note.ingestVersion ?? 0) >= failedVersion) {
+    // A run with this version (or a newer one) already went live: stale failure.
+    return;
+  }
 
   const errorFields = { errorCode: code, errorMessage: INGEST_ERROR_MESSAGES[code] };
   if (isReindex(note)) {
@@ -321,8 +347,10 @@ export async function markFailed(noteId: string, err: unknown, userId?: string):
   } else {
     await Note.updateOne(filter, { $set: { status: "failed", ...errorFields } });
   }
-  await Chunk.deleteMany({ noteId, userId: note.userId, ingestVersion: { $ne: note.ingestVersion ?? 0 } });
-  await deleteArtifacts(noteId);
+  if (failedVersion !== null) {
+    await Chunk.deleteMany({ noteId, userId: note.userId, ingestVersion: failedVersion });
+    await deleteArtifacts(noteId, failedVersion);
+  }
 }
 
 // ---------------------------------------------------------------- function
@@ -341,7 +369,18 @@ export async function ingestNoteHandler({
   const prep = (await step.run("prepare", () => prepareStep(ctx))) as Awaited<ReturnType<typeof prepareStep>>;
   if (!prep) return { skipped: "note-missing" };
   const { version } = prep;
+  try {
+    return await runIngestSteps(ctx, version, step);
+  } catch (err) {
+    // step.run only rejects once a step is final (retries exhausted or
+    // non-retriable). Tag the version so onFailure cleans up exactly what this
+    // run wrote, keep the "CODE: detail" message prefix, and stay final.
+    const message = err instanceof Error ? err.message : String(err);
+    throw new NonRetriableError(`${message} [ingest-version=${version}]`, { cause: err });
+  }
+}
 
+async function runIngestSteps(ctx: Ctx, version: number, step: StepRunner) {
   const ext = (await step.run("extract", () => extractStep(ctx, version))) as Awaited<ReturnType<typeof extractStep>>;
   if (!ext) return { skipped: "superseded" };
 
@@ -377,6 +416,9 @@ export const ingestNoteFn = inngest.createFunction(
     id: "ingest-note",
     retries: 3,
     concurrency: [{ key: "event.data.noteId", limit: 1 }, { limit: 3 }],
+    // A duplicate event while a run is live is dropped: retry is only offered
+    // on failed/empty notes and reindex is idempotent.
+    singleton: { key: "event.data.noteId", mode: "skip" },
     cancelOn: [{ event: NOTE_DELETED, match: "data.noteId" }],
     onFailure: ingestNoteOnFailure,
     triggers: { event: NOTE_INGEST_REQUESTED },

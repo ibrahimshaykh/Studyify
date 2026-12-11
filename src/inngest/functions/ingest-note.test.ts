@@ -69,8 +69,9 @@ vi.mock("@/models/chunk.model", () => ({
   },
 }));
 
-const deleteArtifactsMock = vi.fn(async (noteId: string) => {
-  for (const k of [...artifacts.keys()]) if (k.startsWith(`${noteId}:`)) artifacts.delete(k);
+const deleteArtifactsMock = vi.fn(async (noteId: string, version?: number) => {
+  const prefix = version === undefined ? `${noteId}:` : `${noteId}:${version}:`;
+  for (const k of [...artifacts.keys()]) if (k.startsWith(prefix)) artifacts.delete(k);
 });
 vi.mock("@/lib/rag/ingest-store", () => ({
   putArtifact: vi.fn(async (noteId: string, version: number, kind: string, data: unknown) => {
@@ -82,7 +83,7 @@ vi.mock("@/lib/rag/ingest-store", () => ({
     if (opts?.slice && Array.isArray(data)) return clone(data.slice(opts.slice[0], opts.slice[0] + opts.slice[1]));
     return clone(data);
   }),
-  deleteArtifacts: (noteId: string) => deleteArtifactsMock(noteId),
+  deleteArtifacts: (noteId: string, version?: number) => deleteArtifactsMock(noteId, version),
 }));
 
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
@@ -104,6 +105,7 @@ const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
 
 import {
+  ingestNoteFn,
   ingestNoteHandler,
   ingestNoteOnFailure,
   prepareStep,
@@ -286,8 +288,9 @@ describe("ingest-note", () => {
   it("onFailure stores errorCode + user-safe errorMessage and keeps the stage", async () => {
     seedNote({ stage: "embedding" });
     chunks.set(`${NOTE_ID}:1:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 1, chunkIndex: 0, text: "partial" });
-    // Inngest hands onFailure a deserialised error: the IngestError `code` is lost, the message survives.
-    const error = new Error("URL_TIMEOUT: request to 10.0.0.7 timed out");
+    // Inngest hands onFailure a deserialised error: the IngestError `code` is lost, the message
+    // (with the handler's version tag) survives.
+    const error = new Error("URL_TIMEOUT: request to 10.0.0.7 timed out [ingest-version=1]");
     await ingestNoteOnFailure({ event: { data: { event: { data: { noteId: NOTE_ID, userId: USER, reason: "created" } } } }, error });
 
     const n = notes.get(NOTE_ID)!;
@@ -395,18 +398,19 @@ describe("ingest-note", () => {
       run: async (name: string, fn: () => Promise<unknown>) => {
         const out = await step.run(name, fn);
         statuses.push([notes.get(NOTE_ID)!.status, notes.get(NOTE_ID)!.stage]);
-        if (name === "split") throw new Error("boom after split");
+        if (name === "split") throw new Error("EMBEDDING_FAILED: 429 from provider");
         return out;
       },
     };
-    await expect(ingestNoteHandler({ event: event("reindex"), step: recording })).rejects.toThrow();
+    const failure = await ingestNoteHandler({ event: event("reindex"), step: recording }).catch((e) => e);
+    expect(failure).toBeInstanceOf(NonRetriableError);
     expect(statuses).toEqual([
       ["ready", "reindexing"],
       ["ready", "reindexing"],
       ["ready", "reindexing"],
     ]);
 
-    await markFailed(NOTE_ID, new Error("EMBEDDING_FAILED: 429 from provider"), USER);
+    await markFailed(NOTE_ID, failure, USER);
     const n = notes.get(NOTE_ID)!;
     expect(n.status).toBe("ready");
     expect(n.stage).toBeUndefined();
@@ -431,7 +435,7 @@ describe("ingest-note", () => {
     await ingestNoteHandler({ event: event(), step: spying });
     expect(sawArtifacts).toBe(2);
     expect(artifacts.size).toBe(0);
-    expect(deleteArtifactsMock).toHaveBeenCalledWith(NOTE_ID);
+    expect(deleteArtifactsMock.mock.calls.map((c) => c[0])).toEqual([NOTE_ID]);
   });
 
   it("CSV truncated flag propagates to note.truncated", async () => {
@@ -462,6 +466,59 @@ describe("ingest-note", () => {
     expect(err).toBeInstanceOf(NonRetriableError);
     await markFailed(NOTE_ID, err, USER);
     expect(notes.get(NOTE_ID)!.errorCode).toBe("URL_BLOCKED");
+  });
+
+  it("is a singleton per note in addition to the concurrency limits", () => {
+    const opts = ingestNoteFn.opts as unknown as Record<string, unknown>;
+    expect(opts.singleton).toEqual({ key: "event.data.noteId", mode: "skip" });
+    expect(opts.concurrency).toEqual([{ key: "event.data.noteId", limit: 1 }, { limit: 3 }]);
+    expect(opts.retries).toBe(3);
+    expect(opts.cancelOn).toEqual([{ event: "note/deleted", match: "data.noteId" }]);
+  });
+
+  it("handler tags a final step failure with the run's version and keeps the code prefix", async () => {
+    seedNote({ ingestVersion: 4 });
+    embedDocuments.mockRejectedValueOnce(new Error("quota exceeded"));
+    const err = await ingestNoteHandler({ event: event(), step: fakeStep().step }).catch((e) => e);
+    expect(err).toBeInstanceOf(NonRetriableError);
+    expect(err.message).toMatch(/^EMBEDDING_FAILED: quota exceeded \[ingest-version=5\]$/);
+    // what onFailure receives after serialisation: a plain Error with the same message
+    await markFailed(NOTE_ID, new Error(err.message), USER);
+    expect(notes.get(NOTE_ID)!.errorCode).toBe("EMBEDDING_FAILED");
+  });
+
+  it("markFailed with live version 2 and failed version 3 deletes only version-3 chunks", async () => {
+    seedNote({ status: "ready", stage: "reindexing", ingestVersion: 2, chunkCount: 2 });
+    for (const v of [2, 3]) {
+      for (const i of [0, 1]) chunks.set(`${NOTE_ID}:${v}:${i}`, { noteId: NOTE_ID, userId: USER, ingestVersion: v, chunkIndex: i });
+      artifacts.set(`${NOTE_ID}:${v}:chunks`, []);
+    }
+    await markFailed(NOTE_ID, new Error("EMBEDDING_FAILED: 429 [ingest-version=3]"), USER);
+    expect([...chunks.keys()].sort()).toEqual([`${NOTE_ID}:2:0`, `${NOTE_ID}:2:1`]);
+    expect([...artifacts.keys()]).toEqual([`${NOTE_ID}:2:chunks`]);
+    expect(chunkDeleteMany).toHaveBeenCalledWith({ noteId: NOTE_ID, userId: USER, ingestVersion: 3 });
+    expect(notes.get(NOTE_ID)!.status).toBe("ready");
+  });
+
+  it("markFailed without a known version (failure inside prepare) deletes nothing", async () => {
+    seedNote();
+    chunks.set(`${NOTE_ID}:1:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 1, chunkIndex: 0 });
+    artifacts.set(`${NOTE_ID}:1:segments`, []);
+    await markFailed(NOTE_ID, new Error("MongoNetworkError: connection reset"), USER);
+    expect(chunkDeleteMany).not.toHaveBeenCalled();
+    expect(deleteArtifactsMock).not.toHaveBeenCalled();
+    expect(chunks.size).toBe(1);
+    expect(notes.get(NOTE_ID)!.status).toBe("failed");
+    expect(notes.get(NOTE_ID)!.errorCode).toBe("INTERNAL");
+  });
+
+  it("markFailed ignores a stale failure whose version is already live", async () => {
+    seedNote({ status: "ready", ingestVersion: 3, chunkCount: 2 });
+    chunks.set(`${NOTE_ID}:3:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 3, chunkIndex: 0 });
+    await markFailed(NOTE_ID, new Error("INTERNAL: late [ingest-version=3]"), USER);
+    expect(chunks.size).toBe(1);
+    expect(notes.get(NOTE_ID)!.errorCode).toBeUndefined();
+    expect(noteUpdateOne).not.toHaveBeenCalled();
   });
 
   it("step names are prepare, extract, split, embed-batch-0.., finalize (batches of 100)", async () => {
