@@ -122,13 +122,36 @@ describe("DELETE /api/notes/[id]", () => {
     expect(blobDelete).toHaveBeenCalledWith(KEY);
   });
 
-  it("keeps the blob when another note still references the same storageKey", async () => {
+  it("keeps the blob when another FILE note of the same owner shares the storageKey", async () => {
     findOneMock.mockResolvedValue(makeNote());
     noteExists.mockResolvedValue({ _id: "other" });
     const res = await del();
     expect(res.status).toBe(200);
-    expect(noteExists).toHaveBeenCalledWith({ storageKey: KEY });
+    expect(noteExists).toHaveBeenCalledWith({
+      storageKey: KEY,
+      sourceType: "file",
+      userId: "user_123",
+      _id: { $ne: ID },
+    });
     expect(blobDelete).not.toHaveBeenCalled();
+  });
+
+  it("deletes the blob when only a url-type note (any user) shares the key, because the query excludes them", async () => {
+    findOneMock.mockResolvedValue(makeNote());
+    // Simulate the DB: a url note by another user matches the key but not the filter.
+    const docs = [{ _id: "u1", userId: "attacker", sourceType: "url", storageKey: KEY }];
+    noteExists.mockImplementation(async (f: Record<string, unknown>) =>
+      docs.find(
+        (d) =>
+          d.storageKey === f.storageKey &&
+          d.sourceType === f.sourceType &&
+          d.userId === f.userId &&
+          d._id !== (f._id as { $ne: string }).$ne
+      ) ?? null
+    );
+    const res = await del();
+    expect(res.status).toBe(200);
+    expect(blobDelete).toHaveBeenCalledWith(KEY);
   });
 
   it("never touches blob storage for url notes", async () => {

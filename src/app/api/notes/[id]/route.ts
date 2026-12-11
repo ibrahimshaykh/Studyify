@@ -64,10 +64,10 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
   await IngestArtifact.deleteMany({ noteId });
   // ChatMessage citations are intentionally left as-is.
 
-  // Blob last and non-fatal; only file notes, and only if nothing else points at it.
+  // Blob last and non-fatal; only file notes, and only if no other file note of this owner points at it (url notes store arbitrary hrefs and must not pin a blob).
   if (note.sourceType !== "url") {
     try {
-      const shared = await Note.exists({ storageKey: note.storageKey });
+      const shared = await Note.exists({ storageKey: note.storageKey, sourceType: "file", userId, _id: { $ne: noteId } });
       if (!shared) await deleteNoteFile(note.storageKey);
     } catch (err) {
       console.error("[notes] failed to delete blob:", err);
