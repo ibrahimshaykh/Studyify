@@ -1,153 +1,213 @@
-// src/lib/rag/retrieve.ts
+// Tenant-safe vector retrieval (spec §5.8, §7). Callers must have connected to MongoDB (connectDB()).
+//
+// Tenant isolation has two independent barriers:
+//  1. `$vectorSearch.filter.userId` is always set, so Atlas only scores this user's chunks.
+//  2. Every hit's note is re-loaded with `{ _id, userId, status: "ready" }`; hits whose note is not
+//     found for this user (or whose ingestVersion is not the note's live version) are dropped.
+import { Types } from "mongoose";
 import { Chunk } from "@/models/chunk.model";
 import { Note } from "@/models/note.model";
-import { embed, cosineSim } from "@/lib/embeddings";
+import { embedQuery } from "@/lib/ai/embeddings";
+import { rerank, type Hit } from "./rerank";
+import type { Citation, Loc } from "./types";
 
-const MIN_SCORE = 0.18;
-const VECTOR_INDEX = process.env.VECTOR_INDEX || "chunk_vector_index";
+export class RetrievalUnavailableError extends Error {
+  constructor(message = "Note search is temporarily unavailable.", options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "RetrievalUnavailableError";
+  }
+}
 
-export type RetrievedChunk = {
+const DEFAULT_K = 6;
+const NUM_CANDIDATES = 200;
+const LIMIT = 24;
+const DEFAULT_MIN_SCORE = 0.72;
+const SNIPPET_MAX = 240;
+const INDEX_CACHE_TTL_MS = 5 * 60_000;
+const OBJECT_ID = /^[0-9a-f]{24}$/i;
+
+function vectorIndexName(): string {
+  return process.env.VECTOR_INDEX || "chunk_vector_index";
+}
+
+/** Atlas cosine score scale ((1 + cos) / 2, 0..1): used as-is, never converted. */
+function minScore(): number {
+  const n = Number(process.env.RAG_MIN_SCORE);
+  return process.env.RAG_MIN_SCORE && Number.isFinite(n) ? n : DEFAULT_MIN_SCORE;
+}
+
+// Only positive results are cached, so a newly built index is picked up on the next request.
+let indexOkUntil: { name: string; until: number } | null = null;
+
+/** Test seam: forget the cached index check. */
+export function __resetIndexCacheForTests(): void {
+  indexOkUntil = null;
+}
+
+// $vectorSearch on a missing index silently returns [] — so check it explicitly first.
+async function ensureIndexQueryable(): Promise<void> {
+  const name = vectorIndexName();
+  if (indexOkUntil && indexOkUntil.name === name && Date.now() < indexOkUntil.until) return;
+  let listed: { name?: string; queryable?: boolean }[];
+  try {
+    listed = await Chunk.collection.listSearchIndexes(name).toArray();
+  } catch (cause) {
+    throw new RetrievalUnavailableError(`Could not list search indexes for "${name}".`, { cause });
+  }
+  const index = listed.find((i) => i.name === name);
+  if (!index) throw new RetrievalUnavailableError(`Vector index "${name}" is missing.`);
+  if (index.queryable !== true) throw new RetrievalUnavailableError(`Vector index "${name}" is not queryable.`);
+  indexOkUntil = { name, until: Date.now() + INDEX_CACHE_TTL_MS };
+}
+
+/** Drops invalid and foreign note ids; returns the owned ones in input order, deduped. */
+export async function resolveOwnedNoteIds(userId: string, noteIds: string[]): Promise<string[]> {
+  const valid = [...new Set(noteIds.filter((id) => typeof id === "string" && OBJECT_ID.test(id)).map((id) => id.toLowerCase()))];
+  if (valid.length === 0) return [];
+  const owned = await Note.find({ _id: { $in: valid.map((id) => new Types.ObjectId(id)) }, userId })
+    .select("_id")
+    .lean();
+  const ownedSet = new Set(owned.map((n) => String(n._id)));
+  return valid.filter((id) => ownedSet.has(id));
+}
+
+/** Titles of the user's ready notes, newest first. */
+export async function listNoteTitles(userId: string, limit = 50): Promise<string[]> {
+  const notes = await Note.find({ userId, status: "ready" }).sort({ createdAt: -1 }).limit(limit).select("title").lean();
+  return notes.map((n) => n.title);
+}
+
+/** Whitespace-collapsed text, at most 240 chars; cut at a word boundary with "…" when truncated. */
+export function makeSnippet(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= SNIPPET_MAX) return flat;
+  const room = SNIPPET_MAX - 1; // leave space for the ellipsis
+  const space = flat.lastIndexOf(" ", room);
+  const cut = space > 0 ? flat.slice(0, space) : flat.slice(0, room);
+  return cut.trimEnd() + "…";
+}
+
+type RawHit = {
+  _id: unknown;
+  noteId: unknown;
+  ingestVersion: number;
   text: string;
-  noteId: string;
+  sourceName?: string | null;
+  sourceUrl?: string | null;
+  loc?: Loc | null;
   score: number;
 };
 
-let warnedVectorFallback = false;
-let warnedSilentEmptyAtlas = false;
+export type RetrieveOptions = { userId: string; query: string; noteIds?: string[]; k?: number };
+export type RetrievalResult = { citations: Citation[]; texts: Map<string, string> };
 
-export async function retrieve(
-  userId: string,
-  query: string,
-  k = 5
-): Promise<RetrievedChunk[]> {
-  if (!query || !query.trim()) return [];
-  const qVec = await embed(query);
+/**
+ * Full retrieval: citations plus each citation's full chunk text keyed by citation id ("S1"...),
+ * for the context builder. Throws RetrievalUnavailableError when search can't run.
+ * `noteIds` scopes the search; an empty array means "all notes"; ids not owned by the user are ignored,
+ * and if none are owned the result is empty.
+ */
+export async function retrieveWithTexts(opts: RetrieveOptions): Promise<RetrievalResult> {
+  const empty: RetrievalResult = { citations: [], texts: new Map() };
+  const { userId } = opts;
+  const query = (opts.query ?? "").trim();
+  const k = opts.k ?? DEFAULT_K;
+  if (!query || k <= 0) return empty;
 
+  let owned: string[] = [];
+  if (opts.noteIds && opts.noteIds.length > 0) {
+    owned = await resolveOwnedNoteIds(userId, opts.noteIds);
+    if (owned.length === 0) return empty;
+  }
+
+  await ensureIndexQueryable();
+
+  let queryVector: number[];
   try {
-    const atlasHits = await retrieveAtlas(userId, qVec, k);
-    // A missing or misconfigured Atlas index (e.g. `userId` not declared as
-    // a filterable field) doesn't throw -- $vectorSearch against it just
-    // returns zero results, silently and indistinguishably from a genuine
-    // "nothing relevant" answer. That's exactly what happened here: chat
-    // context was empty for every message until this was caught. Whenever
-    // Atlas comes back empty, cross-check with the in-memory path (cheap --
-    // bounded by one user's own chunk count) before trusting it; if THAT
-    // finds real matches, Atlas is silently broken and every previous
-    // "empty" result was a lie, so this is worth a loud, visible warning
-    // rather than failing the same invisible way forever.
-    if (atlasHits.length === 0) {
-      const fallbackHits = await retrieveInMemory(userId, qVec, k);
-      if (fallbackHits.length > 0 && !warnedSilentEmptyAtlas) {
-        warnedSilentEmptyAtlas = true;
-        console.warn(
-          `Atlas Vector Search on "${VECTOR_INDEX}" returned 0 results but matching chunks exist ` +
-            `(found via in-memory fallback) -- the index is likely missing or misconfigured ` +
-            `(check that "userId" is declared as a filter field). Using in-memory results for now.`
-        );
-      }
-      return fallbackHits;
-    }
-    return atlasHits;
-  } catch (err) {
-    if (!warnedVectorFallback) {
-      warnedVectorFallback = true;
-      console.warn(
-        `Atlas Vector Search unavailable (${(err as Error).message}); using in-memory retrieval. ` +
-          `Create the "${VECTOR_INDEX}" vector index on the chunks collection to enable it.`
-      );
-    }
-    return retrieveInMemory(userId, qVec, k);
+    queryVector = await embedQuery(query);
+  } catch (cause) {
+    throw new RetrievalUnavailableError("Could not embed the query.", { cause });
   }
-}
 
-// NOTE: userId is a Clerk string, NOT a Mongoose ObjectId — filter by it directly.
-// (The old pre-rewrite app cast this to `new mongoose.Types.ObjectId(userId)`,
-// which does not apply here; Chunk.userId is a plain String field.)
-async function retrieveAtlas(userId: string, qVec: number[], k: number) {
-  const hits = await Chunk.aggregate([
-    {
-      $vectorSearch: {
-        index: VECTOR_INDEX,
-        path: "embedding",
-        queryVector: qVec,
-        numCandidates: Math.max(150, k * 30),
-        limit: k,
-        filter: { userId },
+  const filter: Record<string, unknown> = { userId };
+  if (owned.length) filter.noteId = { $in: owned.map((id) => new Types.ObjectId(id)) };
+
+  let raw: RawHit[];
+  try {
+    raw = await Chunk.aggregate<RawHit>([
+      {
+        $vectorSearch: {
+          index: vectorIndexName(),
+          path: "embedding",
+          queryVector,
+          numCandidates: NUM_CANDIDATES,
+          limit: LIMIT,
+          filter,
+        },
       },
-    },
-    {
-      $project: {
-        _id: 0,
-        text: 1,
-        noteId: 1,
-        score: { $meta: "vectorSearchScore" },
+      {
+        $project: {
+          _id: 1,
+          noteId: 1,
+          ingestVersion: 1,
+          text: 1,
+          sourceName: 1,
+          sourceUrl: 1,
+          loc: 1,
+          score: { $meta: "vectorSearchScore" },
+        },
       },
-    },
-  ]);
-  // Atlas reports cosine as (1 + rawCosine) / 2 — convert back so MIN_SCORE means
-  // the same thing on both the Atlas and in-memory paths.
-  return hits
-    .map((h) => ({ text: h.text, noteId: String(h.noteId), score: h.score * 2 - 1 }))
-    .filter((h) => h.score >= MIN_SCORE);
-}
-
-async function retrieveInMemory(userId: string, qVec: number[], k: number) {
-  const chunks = await Chunk.find({ userId }).select("text noteId embedding");
-  if (!chunks.length) return [];
-  const scored = chunks.map((c) => ({
-    text: c.text,
-    noteId: String(c.noteId),
-    score: cosineSim(qVec, c.embedding),
-  }));
-  scored.sort((a, b) => b.score - a.score);
-  return scored.filter((s) => s.score >= MIN_SCORE).slice(0, k);
-}
-
-// Lightweight corpus awareness: unlike retrieve() (top-k passages matching a
-// specific query), this gives the model the full list of the user's ready
-// notes regardless of what was asked, so it can answer meta-questions
-// ("what notes do I have?", "which one covers X?") that a narrow chunk
-// match wouldn't surface anything for.
-export async function listNoteTitles(userId: string): Promise<{ noteId: string; title: string }[]> {
-  const notes = await Note.find({ userId, status: "ready" }).select("title");
-  return notes.map((n) => ({ noteId: String(n._id), title: n.title }));
-}
-
-// Similarity search only surfaces passages that resemble the wording of the
-// question, so it silently fails "read me page 1", "summarize the whole
-// note", or anything about a note's structure rather than its content -- and
-// a generic filename like "1.pdf" gives it nothing to go on either. When a
-// user's whole corpus is small enough to just hand to the model outright, do
-// that instead of gambling on retrieval: real, guaranteed access beats a
-// best-effort excerpt search every time. Only bypassed for corpora too large
-// to fit in context, where retrieve()'s narrower search is the fallback.
-const MAX_FULL_CONTEXT_CHARS = 60_000;
-
-export type FullNoteContext = { noteId: string; title: string; text: string };
-
-export async function getFullNotesContext(userId: string): Promise<FullNoteContext[] | null> {
-  const notes = await Note.find({ userId, status: "ready" }).select("title extractedText");
-  if (!notes.length) return null;
-
-  const totalChars = notes.reduce((sum, n) => sum + (n.extractedText?.length ?? 0), 0);
-  if (totalChars > MAX_FULL_CONTEXT_CHARS) return null;
-
-  return notes.map((n) => ({ noteId: String(n._id), title: n.title, text: n.extractedText ?? "" }));
-}
-
-export async function sourcesFromHits(
-  hits: RetrievedChunk[]
-): Promise<{ noteId: string; noteName: string }[]> {
-  const uniqueNoteIds = [...new Set(hits.map((h) => h.noteId))];
-  const notes = await Note.find({ _id: { $in: uniqueNoteIds } }).select("title");
-  const titleById = new Map(notes.map((n) => [String(n._id), n.title]));
-
-  const seen = new Set<string>();
-  const out: { noteId: string; noteName: string }[] = [];
-  for (const h of hits) {
-    if (seen.has(h.noteId)) continue;
-    seen.add(h.noteId);
-    out.push({ noteId: h.noteId, noteName: titleById.get(h.noteId) ?? "Untitled note" });
+    ]);
+  } catch (cause) {
+    throw new RetrievalUnavailableError("Vector search failed.", { cause });
   }
-  return out;
+
+  const threshold = minScore();
+  const above = raw.filter((h) => typeof h.score === "number" && h.score >= threshold);
+  if (above.length === 0) return empty;
+
+  // Live-version post-filter: chunks of an in-progress (or superseded) ingestion are already in the
+  // index, so keep only hits whose ingestVersion is the owning ready note's live version.
+  const hitNoteIds = [...new Set(above.map((h) => String(h.noteId)))];
+  const notes = await Note.find({ _id: { $in: hitNoteIds.map((id) => new Types.ObjectId(id)) }, userId, status: "ready" })
+    .select("ingestVersion title")
+    .lean();
+  const live = new Map(notes.map((n) => [String(n._id), n]));
+
+  const hits: Hit[] = [];
+  for (const h of above) {
+    const noteId = String(h.noteId);
+    const note = live.get(noteId);
+    if (!note || h.ingestVersion !== note.ingestVersion) continue;
+    hits.push({
+      chunkId: String(h._id),
+      noteId,
+      text: h.text,
+      loc: h.loc ?? { kind: "none", label: "" },
+      sourceName: h.sourceName || note.title,
+      ...(h.sourceUrl ? { sourceUrl: h.sourceUrl } : {}),
+      score: h.score,
+    });
+  }
+
+  const texts = new Map<string, string>();
+  const citations = rerank(hits, query, k).map((h, i): Citation => {
+    const id = `S${i + 1}`;
+    texts.set(id, h.text);
+    return {
+      id,
+      noteId: h.noteId,
+      sourceName: h.sourceName,
+      ...(h.sourceUrl ? { sourceUrl: h.sourceUrl } : {}),
+      locLabel: h.loc.label,
+      snippet: makeSnippet(h.text),
+      score: h.score,
+    };
+  });
+  return { citations, texts };
+}
+
+/** Citations only; see retrieveWithTexts. */
+export async function retrieve(opts: RetrieveOptions): Promise<Citation[]> {
+  return (await retrieveWithTexts(opts)).citations;
 }

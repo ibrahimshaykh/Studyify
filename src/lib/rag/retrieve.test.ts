@@ -1,178 +1,354 @@
-// src/lib/rag/retrieve.test.ts
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { Types } from "mongoose";
 
-vi.mock("@/lib/embeddings", () => ({
-  embed: vi.fn().mockResolvedValue([1, 0, 0]),
-  cosineSim: vi.fn((a: number[], b: number[]) => {
-    // simple real dot-product for these test vectors (all unit-length on one axis)
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  }),
-}));
+const embedQueryMock = vi.fn();
+vi.mock("@/lib/ai/embeddings", () => ({ embedQuery: (...a: unknown[]) => embedQueryMock(...a) }));
 
 const aggregateMock = vi.fn();
-const findMock = vi.fn();
+const chunkFindMock = vi.fn();
+const listSearchIndexesMock = vi.fn();
 vi.mock("@/models/chunk.model", () => ({
   Chunk: {
-    aggregate: (...args: unknown[]) => aggregateMock(...args),
-    find: (...args: unknown[]) => findMock(...args),
+    aggregate: (...a: unknown[]) => aggregateMock(...a),
+    find: (...a: unknown[]) => chunkFindMock(...a),
+    collection: { listSearchIndexes: (...a: unknown[]) => listSearchIndexesMock(...a) },
   },
 }));
 
+// Note.find(filter) -> chainable query whose .lean() resolves to noteRows(filter).
+const noteFindMock = vi.fn();
+const chain: Record<string, unknown> = {};
+let noteRows: (filter: Record<string, unknown>) => unknown[] = () => [];
+let lastFilter: Record<string, unknown> = {};
+for (const m of ["select", "sort", "limit"]) chain[m] = vi.fn(() => chain);
+chain.lean = vi.fn(async () => noteRows(lastFilter));
 vi.mock("@/models/note.model", () => ({
-  Note: { find: vi.fn().mockReturnValue({ select: vi.fn().mockResolvedValue([]) }) },
+  Note: {
+    find: (filter: Record<string, unknown>) => {
+      noteFindMock(filter);
+      lastFilter = filter;
+      return chain;
+    },
+  },
 }));
 
-describe("retrieve", () => {
-  beforeEach(() => vi.clearAllMocks());
+import {
+  retrieve,
+  retrieveWithTexts,
+  resolveOwnedNoteIds,
+  listNoteTitles,
+  makeSnippet,
+  RetrievalUnavailableError,
+  __resetIndexCacheForTests,
+} from "./retrieve";
 
-  it("returns an empty array for an empty query", async () => {
-    const { retrieve } = await import("./retrieve");
-    expect(await retrieve("user_123", "   ")).toEqual([]);
+const USER = "user_abc";
+const N1 = new Types.ObjectId().toHexString();
+const N2 = new Types.ObjectId().toHexString();
+const FOREIGN = new Types.ObjectId().toHexString();
+
+function indexes(list: unknown[]) {
+  listSearchIndexesMock.mockReturnValue({ toArray: async () => list });
+}
+const READY_INDEX = [{ name: "chunk_vector_index", queryable: true, status: "READY" }];
+
+type Row = { noteId: string; text: string; score: number; ingestVersion?: number; label?: string; sourceName?: string };
+let seq = 0;
+function row(r: Row) {
+  return {
+    _id: new Types.ObjectId(),
+    noteId: new Types.ObjectId(r.noteId),
+    ingestVersion: r.ingestVersion ?? 1,
+    text: r.text ?? `chunk ${seq++}`,
+    sourceName: r.sourceName ?? "Biology.pdf",
+    loc: { kind: "page", start: 2, end: 2, label: r.label ?? "p. 2" },
+    score: r.score,
+  };
+}
+
+/** Ready notes owned by USER with the given live versions. */
+function ownedNotes(versions: Record<string, number>, titles: Record<string, string> = {}) {
+  noteRows = (filter) => {
+    if (filter.userId !== USER) return [];
+    const ids = ((filter._id as { $in: unknown[] }) ?? { $in: [] }).$in.map(String);
+    return Object.entries(versions)
+      .filter(([id]) => ids.includes(id))
+      .map(([id, v]) => ({ _id: new Types.ObjectId(id), ingestVersion: v, title: titles[id] ?? "Note " + id.slice(-4) }));
+  };
+}
+
+const pipeline = () => aggregateMock.mock.calls[0][0] as Record<string, Record<string, unknown>>[];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  __resetIndexCacheForTests();
+  delete process.env.VECTOR_INDEX;
+  delete process.env.RAG_MIN_SCORE;
+  embedQueryMock.mockResolvedValue([0.1, 0.2, 0.3]);
+  indexes(READY_INDEX);
+  aggregateMock.mockResolvedValue([]);
+  ownedNotes({ [N1]: 1, [N2]: 1 });
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("retrieve pipeline", () => {
+  it("first stage is $vectorSearch with filter.userId, numCandidates 200, limit 24, path embedding, default index", async () => {
+    await retrieve({ userId: USER, query: "what is mitosis" });
+    const [first, second] = pipeline();
+    expect(Object.keys(first)).toEqual(["$vectorSearch"]);
+    expect(first.$vectorSearch).toMatchObject({
+      index: "chunk_vector_index",
+      path: "embedding",
+      queryVector: [0.1, 0.2, 0.3],
+      numCandidates: 200,
+      limit: 24,
+      filter: { userId: USER },
+    });
+    expect(second.$project).toMatchObject({ score: { $meta: "vectorSearchScore" } });
+    expect(second.$project).not.toHaveProperty("embedding");
+    expect(embedQueryMock).toHaveBeenCalledWith("what is mitosis");
   });
 
-  it("uses Atlas $vectorSearch when it succeeds, filtering by userId as a plain string", async () => {
+  it("uses the index name from VECTOR_INDEX", async () => {
+    process.env.VECTOR_INDEX = "custom_idx";
+    indexes([{ name: "custom_idx", queryable: true }]);
+    await retrieve({ userId: USER, query: "q words" });
+    expect(listSearchIndexesMock).toHaveBeenCalledWith("custom_idx");
+    expect(pipeline()[0].$vectorSearch.index).toBe("custom_idx");
+  });
+
+  it("noteIds become filter.noteId.$in of ObjectIds (userId still present)", async () => {
+    await retrieve({ userId: USER, query: "q words", noteIds: [N1, N2] });
+    const filter = pipeline()[0].$vectorSearch.filter as { userId: string; noteId: { $in: unknown[] } };
+    expect(filter.userId).toBe(USER);
+    expect(filter.noteId.$in).toHaveLength(2);
+    for (const id of filter.noteId.$in) expect(id).toBeInstanceOf(Types.ObjectId);
+    expect(filter.noteId.$in.map(String)).toEqual([N1, N2]);
+  });
+
+  it("ignores noteIds the user does not own", async () => {
+    await retrieve({ userId: USER, query: "q words", noteIds: [N1, FOREIGN, "not-an-id"] });
+    const filter = pipeline()[0].$vectorSearch.filter as { userId: string; noteId: { $in: unknown[] } };
+    expect(filter.noteId.$in.map(String)).toEqual([N1]);
+    expect(filter.userId).toBe(USER);
+  });
+
+  it("all noteIds foreign -> [] without embedding or querying", async () => {
+    expect(await retrieve({ userId: USER, query: "q words", noteIds: [FOREIGN] })).toEqual([]);
+    expect(aggregateMock).not.toHaveBeenCalled();
+    expect(embedQueryMock).not.toHaveBeenCalled();
+  });
+
+  it("filter.userId is present in every pipeline", async () => {
+    await retrieve({ userId: USER, query: "one words" });
+    await retrieve({ userId: USER, query: "two words", noteIds: [N2] });
+    await retrieve({ userId: "user_other", query: "three words" });
+    expect(aggregateMock).toHaveBeenCalledTimes(3);
+    const users = aggregateMock.mock.calls.map((c) => c[0][0].$vectorSearch.filter.userId);
+    expect(users).toEqual([USER, USER, "user_other"]);
+  });
+
+  it("empty / whitespace query -> [] and embedQuery is not called", async () => {
+    expect(await retrieve({ userId: USER, query: "" })).toEqual([]);
+    expect(await retrieve({ userId: USER, query: "   \n\t" })).toEqual([]);
+    expect(embedQueryMock).not.toHaveBeenCalled();
+    expect(aggregateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("retrieve filtering", () => {
+  it("drops hits below RAG_MIN_SCORE (default 0.72, Atlas scale, no conversion)", async () => {
     aggregateMock.mockResolvedValue([
-      { text: "atlas hit", noteId: "note1", score: 0.9 }, // pre-converted score (see retrieve.ts's *2-1 note)
+      row({ noteId: N1, text: "kept high", score: 0.9 }),
+      row({ noteId: N1, text: "kept edge", score: 0.72 }),
+      row({ noteId: N1, text: "dropped low", score: 0.71 }),
     ]);
-    const { retrieve } = await import("./retrieve");
-    const hits = await retrieve("user_123", "what is photosynthesis", 5);
-
-    const pipeline = aggregateMock.mock.calls[0][0];
-    expect(pipeline[0].$vectorSearch.filter).toEqual({ userId: "user_123" });
-    expect(hits.length).toBeGreaterThan(0);
+    const out = await retrieveWithTexts({ userId: USER, query: "q words" });
+    expect([...out.texts.values()].sort()).toEqual(["kept edge", "kept high"]);
+    expect(out.citations.map((c) => c.score)).toEqual([0.9, 0.72]);
   });
 
-  it("cross-checks with in-memory search when Atlas succeeds but returns zero results, and uses those hits if real matches exist", async () => {
-    // This is the exact failure mode of a missing/misconfigured Atlas index
-    // (e.g. userId not declared as a filter field): $vectorSearch resolves
-    // successfully with an empty array instead of throwing, so the
-    // exception-based fallback never engages.
+  it("honours RAG_MIN_SCORE from env", async () => {
+    process.env.RAG_MIN_SCORE = "0.95";
+    aggregateMock.mockResolvedValue([row({ noteId: N1, text: "a", score: 0.9 })]);
+    expect(await retrieve({ userId: USER, query: "q words" })).toEqual([]);
+  });
+
+  it("empty after threshold -> [] without loading notes", async () => {
+    aggregateMock.mockResolvedValue([row({ noteId: N1, text: "low", score: 0.5 })]);
+    expect(await retrieve({ userId: USER, query: "q words" })).toEqual([]);
+    expect(noteFindMock).not.toHaveBeenCalled();
+  });
+
+  it("live-version post-filter drops hits from a stale or in-progress ingestVersion", async () => {
+    ownedNotes({ [N1]: 3 });
+    aggregateMock.mockResolvedValue([
+      row({ noteId: N1, text: "old version", score: 0.95, ingestVersion: 2 }),
+      row({ noteId: N1, text: "live version", score: 0.9, ingestVersion: 3 }),
+      row({ noteId: N1, text: "in-progress version", score: 0.93, ingestVersion: 4 }),
+    ]);
+    const out = await retrieveWithTexts({ userId: USER, query: "q words" });
+    expect([...out.texts.values()]).toEqual(["live version"]);
+    const filter = noteFindMock.mock.calls.at(-1)![0];
+    expect(filter).toMatchObject({ userId: USER, status: "ready" });
+    expect(filter._id.$in.map(String)).toEqual([N1]);
+  });
+
+  it("drops hits of a note that is not ready (or not found for this user)", async () => {
+    ownedNotes({ [N1]: 1 }); // N2 is missing from the ready+owned result
+    aggregateMock.mockResolvedValue([
+      row({ noteId: N2, text: "processing note", score: 0.95 }),
+      row({ noteId: N1, text: "ready note", score: 0.8 }),
+    ]);
+    const out = await retrieveWithTexts({ userId: USER, query: "q words" });
+    expect([...out.texts.values()]).toEqual(["ready note"]);
+  });
+
+  it("never calls a Chunk.find fallback", async () => {
     aggregateMock.mockResolvedValue([]);
-    findMock.mockReturnValue({
-      select: vi.fn().mockResolvedValue([{ text: "real match", noteId: "note1", embedding: [1, 0, 0] }]),
-    });
+    await retrieve({ userId: USER, query: "q words" });
+    aggregateMock.mockRejectedValue(new Error("boom"));
+    await expect(retrieve({ userId: USER, query: "q words" })).rejects.toBeInstanceOf(RetrievalUnavailableError);
+    expect(chunkFindMock).not.toHaveBeenCalled();
+  });
+});
 
-    const { retrieve } = await import("./retrieve");
-    const hits = await retrieve("user_123", "relevant query", 5);
-
-    expect(aggregateMock).toHaveBeenCalled();
-    expect(findMock).toHaveBeenCalledWith({ userId: "user_123" });
-    expect(hits[0].text).toBe("real match");
+describe("retrieve citations", () => {
+  it("numbers citations S1..Sn in final (reranked) order with loc label, source and texts", async () => {
+    ownedNotes({ [N1]: 1, [N2]: 1 }, { [N2]: "Chem Title" });
+    const r1 = row({ noteId: N1, text: "Cells divide using spindles and chromosomes.", score: 0.81, label: "p. 4" });
+    const r2 = row({ noteId: N2, text: "Mitosis splits the nucleus into identical nuclei.", score: 0.8, label: "Slide 3", sourceName: "" });
+    aggregateMock.mockResolvedValue([r1, r2]);
+    const { citations, texts } = await retrieveWithTexts({ userId: USER, query: "mitosis nucleus" });
+    expect(citations.map((c) => c.id)).toEqual(["S1", "S2"]);
+    expect(citations[0]).toMatchObject({ noteId: N2, locLabel: "Slide 3", sourceName: "Chem Title", score: 0.8 });
+    expect(citations[1]).toMatchObject({ noteId: N1, locLabel: "p. 4", sourceName: "Biology.pdf" });
+    expect(texts.get("S1")).toBe(r2.text);
+    expect(texts.get("S2")).toBe(r1.text);
   });
 
-  it("returns no hits when both Atlas and the in-memory cross-check genuinely find nothing", async () => {
-    aggregateMock.mockResolvedValue([]);
-    findMock.mockReturnValue({ select: vi.fn().mockResolvedValue([]) });
-
-    const { retrieve } = await import("./retrieve");
-    expect(await retrieve("user_123", "anything", 5)).toEqual([]);
+  it("returns at most k citations", async () => {
+    aggregateMock.mockResolvedValue(
+      Array.from({ length: 10 }, (_, i) => row({ noteId: N1, text: `alpha${i} beta${i} gamma${i} delta${i}`, score: 0.9 - i * 0.005 })),
+    );
+    expect(await retrieve({ userId: USER, query: "q words", k: 3 })).toHaveLength(3);
+    expect(await retrieve({ userId: USER, query: "q words" })).toHaveLength(6);
   });
 
-  it("falls back to in-memory scoring when Atlas $vectorSearch throws", async () => {
-    aggregateMock.mockRejectedValue(new Error("$vectorSearch index not found"));
-    findMock.mockReturnValue({
-      select: vi.fn().mockResolvedValue([
-        { text: "relevant chunk", noteId: "note1", embedding: [1, 0, 0] },
-        { text: "irrelevant chunk", noteId: "note2", embedding: [0, 1, 0] },
-      ]),
+  it("snippet is <= 240 chars, cut at a word boundary with an ellipsis", async () => {
+    const long = Array.from({ length: 80 }, (_, i) => `word${i}`).join(" ");
+    aggregateMock.mockResolvedValue([row({ noteId: N1, text: long, score: 0.9 })]);
+    const [c] = await retrieve({ userId: USER, query: "q words" });
+    expect(c.snippet.length).toBeLessThanOrEqual(240);
+    expect(c.snippet.endsWith("…")).toBe(true);
+    const body = c.snippet.slice(0, -1);
+    expect(long.startsWith(body)).toBe(true);
+    expect(long[body.length]).toBe(" ");
+  });
+});
+
+describe("makeSnippet", () => {
+  it("keeps short text whole (whitespace collapsed)", () => {
+    expect(makeSnippet("  short\n\ntext  ")).toBe("short text");
+  });
+  it("cuts exactly at 240 when the boundary falls there", () => {
+    const text = "a".repeat(239) + " tail";
+    expect(makeSnippet(text)).toBe("a".repeat(239) + "…");
+  });
+  it("hard-cuts a single giant word", () => {
+    const s = makeSnippet("x".repeat(500));
+    expect(s).toHaveLength(240);
+    expect(s.endsWith("…")).toBe(true);
+  });
+});
+
+describe("index availability", () => {
+  it("index absent -> RetrievalUnavailableError without running $vectorSearch or embedding", async () => {
+    indexes([]);
+    await expect(retrieve({ userId: USER, query: "q words" })).rejects.toBeInstanceOf(RetrievalUnavailableError);
+    expect(aggregateMock).not.toHaveBeenCalled();
+    expect(embedQueryMock).not.toHaveBeenCalled();
+  });
+
+  it("index not queryable -> RetrievalUnavailableError without running $vectorSearch", async () => {
+    indexes([{ name: "chunk_vector_index", queryable: false, status: "BUILDING" }]);
+    await expect(retrieve({ userId: USER, query: "q words" })).rejects.toBeInstanceOf(RetrievalUnavailableError);
+    expect(aggregateMock).not.toHaveBeenCalled();
+  });
+
+  it("listSearchIndexes throwing -> RetrievalUnavailableError with cause", async () => {
+    const boom = new Error("not atlas");
+    listSearchIndexesMock.mockImplementation(() => {
+      throw boom;
     });
+    const err = await retrieve({ userId: USER, query: "q words" }).catch((e) => e);
+    expect(err).toBeInstanceOf(RetrievalUnavailableError);
+    expect(err.cause).toBe(boom);
+    expect(aggregateMock).not.toHaveBeenCalled();
+  });
 
-    const { retrieve } = await import("./retrieve");
-    const hits = await retrieve("user_123", "relevant query", 5);
+  it("$vectorSearch throwing -> RetrievalUnavailableError keeping the original as cause", async () => {
+    const boom = new Error("PlanExecutor error");
+    aggregateMock.mockRejectedValue(boom);
+    const err = await retrieve({ userId: USER, query: "q words" }).catch((e) => e);
+    expect(err).toBeInstanceOf(RetrievalUnavailableError);
+    expect(err.name).toBe("RetrievalUnavailableError");
+    expect(err.cause).toBe(boom);
+  });
 
-    expect(hits[0].text).toBe("relevant chunk");
-    expect(findMock).toHaveBeenCalledWith({ userId: "user_123" });
+  it("embedQuery throwing -> RetrievalUnavailableError and no $vectorSearch", async () => {
+    embedQueryMock.mockRejectedValue(new Error("quota"));
+    await expect(retrieve({ userId: USER, query: "q words" })).rejects.toBeInstanceOf(RetrievalUnavailableError);
+    expect(aggregateMock).not.toHaveBeenCalled();
+  });
+
+  it("caches a queryable index for 5 minutes, then re-checks", async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    await retrieve({ userId: USER, query: "q words" });
+    await retrieve({ userId: USER, query: "q words" });
+    expect(listSearchIndexesMock).toHaveBeenCalledTimes(1);
+    now += 5 * 60_000 - 1;
+    await retrieve({ userId: USER, query: "q words" });
+    expect(listSearchIndexesMock).toHaveBeenCalledTimes(1);
+    now += 2;
+    await retrieve({ userId: USER, query: "q words" });
+    expect(listSearchIndexesMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not cache a missing index (recovers as soon as it is queryable)", async () => {
+    indexes([]);
+    await expect(retrieve({ userId: USER, query: "q words" })).rejects.toBeInstanceOf(RetrievalUnavailableError);
+    indexes(READY_INDEX);
+    await expect(retrieve({ userId: USER, query: "q words" })).resolves.toEqual([]);
+    expect(listSearchIndexesMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("resolveOwnedNoteIds", () => {
+  it("returns only valid ids owned by the user, in input order, deduped", async () => {
+    expect(await resolveOwnedNoteIds(USER, [N2, FOREIGN, "bad", N1, N2])).toEqual([N2, N1]);
+    const filter = noteFindMock.mock.calls[0][0];
+    expect(filter.userId).toBe(USER);
+    expect(filter._id.$in.map(String)).toEqual([N2, FOREIGN, N1]);
+  });
+
+  it("returns [] without querying when nothing is a valid ObjectId", async () => {
+    expect(await resolveOwnedNoteIds(USER, ["bad", "123456789012"])).toEqual([]);
+    expect(noteFindMock).not.toHaveBeenCalled();
   });
 });
 
 describe("listNoteTitles", () => {
-  it("returns every ready note's id and title, regardless of query relevance", async () => {
-    const { Note } = await import("@/models/note.model");
-    vi.mocked(Note.find).mockReturnValue({
-      select: vi.fn().mockResolvedValue([
-        { _id: "note1", title: "Biology Lecture 1" },
-        { _id: "note2", title: "Chemistry Basics" },
-      ]),
-    } as never);
-
-    const { listNoteTitles } = await import("./retrieve");
-    const titles = await listNoteTitles("user_123");
-
-    expect(Note.find).toHaveBeenCalledWith({ userId: "user_123", status: "ready" });
-    expect(titles).toEqual([
-      { noteId: "note1", title: "Biology Lecture 1" },
-      { noteId: "note2", title: "Chemistry Basics" },
-    ]);
-  });
-
-  it("returns an empty array when the user has no ready notes", async () => {
-    const { Note } = await import("@/models/note.model");
-    vi.mocked(Note.find).mockReturnValue({ select: vi.fn().mockResolvedValue([]) } as never);
-
-    const { listNoteTitles } = await import("./retrieve");
-    expect(await listNoteTitles("user_123")).toEqual([]);
-  });
-});
-
-describe("getFullNotesContext", () => {
-  it("returns full extracted text for every ready note when the corpus is small enough", async () => {
-    const { Note } = await import("@/models/note.model");
-    vi.mocked(Note.find).mockReturnValue({
-      select: vi.fn().mockResolvedValue([
-        { _id: "note1", title: "1.pdf", extractedText: "Page 1 content. Page 2 content." },
-        { _id: "note2", title: "Chemistry Basics", extractedText: "Atoms and molecules." },
-      ]),
-    } as never);
-
-    const { getFullNotesContext } = await import("./retrieve");
-    const context = await getFullNotesContext("user_123");
-
-    expect(Note.find).toHaveBeenCalledWith({ userId: "user_123", status: "ready" });
-    expect(context).toEqual([
-      { noteId: "note1", title: "1.pdf", text: "Page 1 content. Page 2 content." },
-      { noteId: "note2", title: "Chemistry Basics", text: "Atoms and molecules." },
-    ]);
-  });
-
-  it("returns null when the user has no ready notes", async () => {
-    const { Note } = await import("@/models/note.model");
-    vi.mocked(Note.find).mockReturnValue({ select: vi.fn().mockResolvedValue([]) } as never);
-
-    const { getFullNotesContext } = await import("./retrieve");
-    expect(await getFullNotesContext("user_123")).toBeNull();
-  });
-
-  it("returns null when the combined corpus is too large to fit in context", async () => {
-    const { Note } = await import("@/models/note.model");
-    vi.mocked(Note.find).mockReturnValue({
-      select: vi.fn().mockResolvedValue([{ _id: "note1", title: "Huge.pdf", extractedText: "x".repeat(70_000) }]),
-    } as never);
-
-    const { getFullNotesContext } = await import("./retrieve");
-    expect(await getFullNotesContext("user_123")).toBeNull();
-  });
-});
-
-describe("sourcesFromHits", () => {
-  it("returns unique note titles, looked up from Note, preserving best-first order", async () => {
-    const { Note } = await import("@/models/note.model");
-    vi.mocked(Note.find).mockReturnValue({
-      select: vi.fn().mockResolvedValue([
-        { _id: "note1", title: "Biology Lecture 1" },
-        { _id: "note2", title: "Chemistry Basics" },
-      ]),
-    } as never);
-
-    const { sourcesFromHits } = await import("./retrieve");
-    const sources = await sourcesFromHits([
-      { text: "a", noteId: "note1", score: 0.9 },
-      { text: "b", noteId: "note1", score: 0.8 }, // duplicate noteId, should be deduped
-      { text: "c", noteId: "note2", score: 0.5 },
-    ]);
-
-    expect(sources).toEqual([
-      { noteId: "note1", noteName: "Biology Lecture 1" },
-      { noteId: "note2", noteName: "Chemistry Basics" },
-    ]);
+  it("returns ready note titles for the user, newest first, limited", async () => {
+    noteRows = () => [{ title: "B" }, { title: "A" }];
+    expect(await listNoteTitles(USER)).toEqual(["B", "A"]);
+    expect(noteFindMock).toHaveBeenCalledWith({ userId: USER, status: "ready" });
+    expect(chain.sort).toHaveBeenCalledWith({ createdAt: -1 });
+    expect(chain.limit).toHaveBeenCalledWith(50);
+    expect(chain.select).toHaveBeenCalledWith("title");
+    await listNoteTitles(USER, 5);
+    expect(chain.limit).toHaveBeenLastCalledWith(5);
   });
 });
