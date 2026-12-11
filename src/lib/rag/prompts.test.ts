@@ -36,6 +36,18 @@ describe("buildInstructions", () => {
     expect(s).not.toContain("couldn't find this in your notes");
   });
 
+  it("chitchat ignores retrievalUnavailable", () => {
+    const s = buildInstructions({ ...base, intent: "chitchat", hasHits: false, retrievalUnavailable: true });
+    expect(s).not.toContain("temporarily unavailable");
+    expect(s).not.toContain("couldn't find");
+  });
+
+  it("search + retrievalUnavailable has unavailable line and no citation rule", () => {
+    const s = buildInstructions({ ...base, retrievalUnavailable: true });
+    expect(s).toContain("Note search is temporarily unavailable");
+    expect(s).not.toContain("[S1]");
+  });
+
   it("lists up to 50 truncated, neutralised titles; omits when empty", () => {
     expect(buildInstructions(base)).not.toContain("The student's notes:");
     const titles = Array.from({ length: 60 }, (_, i) => `T${i}`);
