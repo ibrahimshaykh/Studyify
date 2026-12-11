@@ -44,6 +44,7 @@ type NoteRecord = {
   sourceUrl?: string | null;
   chunkCount?: number | null;
   ingestVersion?: number | null;
+  status?: string | null;
 };
 
 const isReindex = (note: Pick<NoteRecord, "chunkCount">) => (note.chunkCount ?? 0) > 0;
@@ -76,42 +77,43 @@ function isKnownCode(v: unknown): v is IngestErrorCode {
   return typeof v === "string" && Object.hasOwn(INGEST_ERROR_MESSAGES, v);
 }
 
+function topLevelMessage(err: unknown): string {
+  if (err && typeof err === "object" && typeof (err as { message?: unknown }).message === "string") {
+    return (err as { message: string }).message;
+  }
+  return "";
+}
+
+// Both parses read ONLY the top-level message, at its fixed ends. Remote text
+// (a page's Content-Type, an HTTP status line...) can appear only in the
+// middle -- after our "CODE: " prefix and before the handler's trailing tag --
+// and in `cause`s, which are never read.
+const CODE_PREFIX = /^([A-Z_]+)(?=:|\s|$)/;
+const VERSION_TAG = /\s\[ingest-version=(\d+)\]$/;
+
 /**
  * Inngest serialises step errors: by the time onFailure runs the IngestError
  * class and its `code` may be gone, but the message ("CODE" or "CODE: detail")
- * survives. Check `code`, then the message prefix, down the cause chain.
+ * survives. Top-level `code` first, then the message prefix; else INTERNAL.
  */
 export function errorCodeOf(err: unknown): IngestErrorCode {
-  let cur: unknown = err;
-  for (let depth = 0; depth < 5 && cur && typeof cur === "object"; depth++) {
-    const e = cur as { code?: unknown; message?: unknown; cause?: unknown };
-    if (isKnownCode(e.code)) return e.code;
-    if (typeof e.message === "string") {
-      const m = /^([A-Z_]+)(?::|\s|$)/.exec(e.message);
-      if (m && isKnownCode(m[1])) return m[1];
-    }
-    cur = e.cause;
-  }
-  return "INTERNAL";
+  const own = err && typeof err === "object" ? (err as { code?: unknown }).code : undefined;
+  if (isKnownCode(own)) return own;
+  const m = CODE_PREFIX.exec(topLevelMessage(err));
+  return m && isKnownCode(m[1]) ? m[1] : "INTERNAL";
 }
 
-const VERSION_TAG = /\[ingest-version=(\d+)\]/;
-
 /**
- * The version a failed run was writing, read from the tag the handler appends
- * to the error message (the only field that reliably survives Inngest's
- * serialisation into onFailure). Null when the run failed before `prepare`
- * returned a version.
+ * The version a failed run was writing: the tag the handler appends as the
+ * very end of the top-level message (the message is the only field that
+ * reliably survives Inngest's serialisation into onFailure). Null when absent
+ * -- e.g. the run failed inside `prepare`.
  */
 export function failedVersionOf(err: unknown): number | null {
-  let cur: unknown = err;
-  for (let depth = 0; depth < 5 && cur && typeof cur === "object"; depth++) {
-    const e = cur as { message?: unknown; cause?: unknown };
-    const m = typeof e.message === "string" ? VERSION_TAG.exec(e.message) : null;
-    if (m) return Number(m[1]);
-    cur = e.cause;
-  }
-  return null;
+  const m = VERSION_TAG.exec(topLevelMessage(err));
+  if (!m) return null;
+  const v = Number(m[1]);
+  return Number.isSafeInteger(v) && v > 0 ? v : null;
 }
 
 function toStepError(err: unknown, fallback: IngestErrorCode): Error {
@@ -336,8 +338,9 @@ export async function markFailed(noteId: string, err: unknown, userId?: string):
   const filter = userId ? { _id: noteId, userId } : { _id: noteId };
   const note = (await Note.findOne(filter)) as (NoteRecord & { userId: string }) | null;
   if (!note) return;
-  if (failedVersion !== null && (note.ingestVersion ?? 0) >= failedVersion) {
-    // A run with this version (or a newer one) already went live: stale failure.
+  if (failedVersion !== null && note.status === "ready" && (note.ingestVersion ?? 0) >= failedVersion) {
+    // Verified tag and the failed version (or a newer one) is already live and
+    // ready: a stale failure. This is the ONLY case that leaves the note as is.
     return;
   }
 
@@ -347,7 +350,8 @@ export async function markFailed(noteId: string, err: unknown, userId?: string):
   } else {
     await Note.updateOne(filter, { $set: { status: "failed", ...errorFields } });
   }
-  if (failedVersion !== null) {
+  // Only the failed run's own (never-live) version is cleaned up.
+  if (failedVersion !== null && failedVersion > (note.ingestVersion ?? 0)) {
     await Chunk.deleteMany({ noteId, userId: note.userId, ingestVersion: failedVersion });
     await deleteArtifacts(noteId, failedVersion);
   }

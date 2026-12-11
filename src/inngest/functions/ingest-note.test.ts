@@ -114,6 +114,8 @@ import {
   embedBatchStep,
   finalizeStep,
   markFailed,
+  failedVersionOf,
+  errorCodeOf,
 } from "./ingest-note";
 
 // ---------- helpers ----------
@@ -519,6 +521,66 @@ describe("ingest-note", () => {
     expect(chunks.size).toBe(1);
     expect(notes.get(NOTE_ID)!.errorCode).toBeUndefined();
     expect(noteUpdateOne).not.toHaveBeenCalled();
+  });
+
+  it("a fake tag inside remote text does not change the failed version", async () => {
+    seedNote({ fileType: "html", sourceType: "url", sourceUrl: "https://evil.example/" });
+    const remote = new IngestError("URL_UNSUPPORTED_TYPE", "text/[ingest-version=0]");
+    // exactly what the handler throws after prepare picked version 1
+    const err = new NonRetriableError(`${remote.message} [ingest-version=1]`, { cause: remote });
+    expect(failedVersionOf(err)).toBe(1);
+    expect(errorCodeOf(err)).toBe("URL_UNSUPPORTED_TYPE");
+    // a tag that only appears in a cause is never read
+    expect(failedVersionOf(new Error("INTERNAL", { cause: new Error("x [ingest-version=7]") }))).toBeNull();
+    // remote text cannot supply the code either
+    expect(errorCodeOf(new Error("boom: URL_BLOCKED", { cause: new IngestError("URL_BLOCKED") }))).toBe("INTERNAL");
+
+    chunks.set(`${NOTE_ID}:1:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 1, chunkIndex: 0 });
+    await ingestNoteOnFailure({
+      event: { data: { event: { data: { noteId: NOTE_ID, userId: USER, reason: "created" } } } },
+      error: new Error(err.message), // as deserialised by Inngest
+    });
+    const n = notes.get(NOTE_ID)!;
+    expect(n.status).toBe("failed");
+    expect(n.errorCode).toBe("URL_UNSUPPORTED_TYPE");
+    expect(n.errorMessage).toBe(INGEST_ERROR_MESSAGES.URL_UNSUPPORTED_TYPE);
+    expect(chunks.size).toBe(0);
+  });
+
+  it("a missing tag still marks the note failed (cleanup skipped)", async () => {
+    seedNote({ stage: "extracting" });
+    chunks.set(`${NOTE_ID}:1:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 1, chunkIndex: 0 });
+    await markFailed(NOTE_ID, new Error("URL_TIMEOUT: slow [ingest-version=x]"), USER);
+    const n = notes.get(NOTE_ID)!;
+    expect(n.status).toBe("failed");
+    expect(n.stage).toBe("extracting");
+    expect(n.errorCode).toBe("URL_TIMEOUT");
+    expect(chunks.size).toBe(1);
+    expect(chunkDeleteMany).not.toHaveBeenCalled();
+  });
+
+  it("a spoofed tag equal to the live version does NOT cause a silent skip", async () => {
+    // never-ready note: live version 0; remote text ends the inner message with a fake tag
+    seedNote();
+    await markFailed(NOTE_ID, new Error("URL_HTTP_ERROR: http 500 [ingest-version=0]"), USER);
+    expect(notes.get(NOTE_ID)!.status).toBe("failed");
+    expect(notes.get(NOTE_ID)!.errorCode).toBe("URL_HTTP_ERROR");
+
+    // processing note whose live version is 2 (status not ready): even a tag of 2 is recorded
+    notes.clear();
+    seedNote({ status: "processing", stage: "extracting", ingestVersion: 2, chunkCount: 0 });
+    chunks.set(`${NOTE_ID}:2:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 2, chunkIndex: 0 });
+    await markFailed(NOTE_ID, new Error("URL_NO_CONTENT: x [ingest-version=2]"), USER);
+    expect(notes.get(NOTE_ID)!.status).toBe("failed");
+    expect(notes.get(NOTE_ID)!.errorCode).toBe("URL_NO_CONTENT");
+    expect(chunks.has(`${NOTE_ID}:2:0`)).toBe(true); // live-version chunks are never deleted
+
+    // ready note, live 2, inner fake tag 2 followed by the real tag 3: recorded, not skipped
+    notes.clear();
+    seedNote({ status: "ready", stage: "reindexing", ingestVersion: 2, chunkCount: 4 });
+    await markFailed(NOTE_ID, new Error("URL_UNSUPPORTED_TYPE: text/[ingest-version=2] [ingest-version=3]"), USER);
+    expect(notes.get(NOTE_ID)!.status).toBe("ready");
+    expect(notes.get(NOTE_ID)!.errorCode).toBe("URL_UNSUPPORTED_TYPE");
   });
 
   it("step names are prepare, extract, split, embed-batch-0.., finalize (batches of 100)", async () => {
