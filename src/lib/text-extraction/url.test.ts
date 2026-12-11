@@ -47,6 +47,63 @@ describe("htmlToSegments", () => {
   });
 });
 
+const FILL = "Filler sentence about cells and membranes that pads the page well past the minimum length. ".repeat(3);
+const page = (body: string, head = "<title>T</title>") =>
+  `<!DOCTYPE html><html><head>${head}</head><body><article>${body}</article></body></html>`;
+const textOf = (html: string) => htmlToSegments(html, base).segments.map((s) => s.text).join("\n---\n");
+
+describe("htmlToSegments structure", () => {
+  it("finds nested headings (wikipedia style)", () => {
+    const { segments } = htmlToSegments(
+      page(`<p>${FILL}</p><div class="mw-heading"><h2>History</h2></div><p>${FILL}</p>`),
+      base,
+    );
+    expect(segments.map((s) => s.loc.label)).toEqual(["T", "History"]);
+    expect(segments[1].loc.kind).toBe("section");
+  });
+
+  it("keeps minified list items on separate lines", () => {
+    expect(textOf(page(`<ul><li>alpha</li><li>beta</li></ul><p>${FILL}</p>`))).toContain("alpha\nbeta");
+  });
+
+  it("turns br into a newline", () => {
+    expect(textOf(page(`<p>one<br>two</p><p>${FILL}</p>`))).toContain("one\ntwo");
+  });
+
+  it("joins table cells with a pipe", () => {
+    expect(textOf(page(`<table><tr><td>x</td><td>y</td></tr></table><p>${FILL}</p>`))).toContain("x | y");
+  });
+
+  it("keeps bare text nodes next to headings", () => {
+    const { segments } = htmlToSegments(page(`<h2>Head</h2>bare words here<p>${FILL}</p>`), base);
+    expect(segments.find((s) => s.loc.label === "Head")!.text).toContain("bare words here");
+  });
+
+  it("truncates a 70 char heading to 60 chars with an ellipsis", () => {
+    const h = "H".repeat(70);
+    const { segments } = htmlToSegments(page(`<h2>${h}</h2><p>${FILL}</p>`), base);
+    const l = segments.find((s) => s.loc.kind === "section")!.loc.label;
+    expect(l).toHaveLength(60);
+    expect(l.endsWith("\u2026")).toBe(true);
+  });
+
+  it("labels the lead-in with the title", () => {
+    const { segments } = htmlToSegments(page(`<p>${FILL}</p><h2>Next</h2><p>${FILL}</p>`, "<title>My Title</title>"), base);
+    expect(segments[0].loc.label).toBe("My Title");
+  });
+
+  it("falls back to the hostname for the title", () => {
+    const { title } = htmlToSegments(`<html><body><div><p>${FILL}</p></div></body></html>`, base);
+    expect(title).toBe("example.com");
+  });
+
+  it("throws URL_NO_CONTENT when readability finds nothing", () => {
+    expect(() => htmlToSegments("<html><body></body></html>", base)).toThrowError(
+      expect.objectContaining({ code: "URL_NO_CONTENT" }),
+    );
+  });
+});
+
 describe("extractUrlSegments", () => {
   it("routes html through the readability path", async () => {
     mockFetch.mockResolvedValue({

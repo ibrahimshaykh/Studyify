@@ -22,6 +22,60 @@ function label(text: string): string {
   return t.length > MAX_LABEL ? t.slice(0, MAX_LABEL - 1) + "…" : t;
 }
 
+type Section = { label: string; heading: boolean; lines: string[] };
+
+const BLOCK = new Set([
+  "p", "li", "ul", "ol", "tr", "table", "pre", "blockquote", "div", "section", "article",
+  "main", "dd", "dt", "dl", "figure", "figcaption", "h3", "h4", "h5", "h6", "thead", "tbody", "hr",
+]);
+
+/** Document-order walk: h1/h2 (at any depth) open sections; block ends flush a line. */
+function walkSections(root: Element, intro: string): Section[] {
+  const sections: Section[] = [{ label: intro ? label(intro) : "", heading: false, lines: [] }];
+  let line = "";
+  const flush = () => {
+    const t = line.replace(/[ \t]+\n/g, "\n").trim();
+    if (t) sections[sections.length - 1].lines.push(t);
+    line = "";
+  };
+  const walk = (node: Node, inPre: boolean) => {
+    if (node.nodeType === 3) {
+      const t = node.textContent ?? "";
+      line += inPre ? t : t.replace(/\s+/g, " ");
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const el = node as Element;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "h1" || tag === "h2") {
+      flush();
+      sections.push({ label: label(el.textContent ?? ""), heading: true, lines: [] });
+      return;
+    }
+    if (tag === "br") {
+      line += "\n";
+      return;
+    }
+    if (tag === "tr") {
+      flush();
+      const cells = Array.from(el.children)
+        .map((c) => (c.textContent ?? "").replace(/\s+/g, " ").trim())
+        .filter(Boolean);
+      line = cells.join(" | ");
+      flush();
+      return;
+    }
+    const block = BLOCK.has(tag);
+    if (block) flush();
+    const pre = inPre || tag === "pre";
+    for (const child of Array.from(el.childNodes)) walk(child, pre);
+    if (block) flush();
+  };
+  for (const child of Array.from(root.childNodes)) walk(child, false);
+  flush();
+  return sections;
+}
+
 /** Pure: HTML string -> title + segments. Throws URL_NO_CONTENT when too little text. */
 export function htmlToSegments(
   html: string,
@@ -38,38 +92,16 @@ export function htmlToSegments(
   const title = article.title?.trim() || docTitle || hostnameOf(baseUrl);
 
   const { document: doc } = parseHTML(`<html><body>${article.content}</body></html>`);
-  const sections: { label: string; parts: string[] }[] = [];
-  let current: { label: string; parts: string[] } | null = null;
   const intro = article.title?.trim() || docTitle;
-
-  // Readability wraps content in a single div; descend until multiple blocks.
-  let root: Element = doc.body;
-  while (root.children.length === 1 && /^(DIV|SECTION|ARTICLE|MAIN)$/i.test(root.children[0].tagName)) {
-    root = root.children[0];
-  }
-
-  for (const el of Array.from(root.children)) {
-    const text = (el.textContent ?? "").trim();
-    if (/^H[12]$/i.test(el.tagName)) {
-      current = { label: label(text), parts: [] };
-      sections.push(current);
-      continue;
-    }
-    if (!text) continue;
-    if (!current) {
-      current = { label: intro ? label(intro) : "", parts: [] };
-      sections.push(current);
-    }
-    current.parts.push(text);
-  }
+  const sections = walkSections(doc.body, intro);
 
   const built = sections
-    .map((s) => ({ label: s.label, text: normalizeText(s.parts.join("\n\n")) }))
+    .map((s) => ({ label: s.label, text: normalizeText(s.lines.join("\n")) }))
     .filter((s) => s.text);
   const total = built.reduce((n, s) => n + s.text.length, 0);
   if (total < MIN_TEXT_CHARS) throw new IngestError("URL_NO_CONTENT");
 
-  const hasHeadings = sections.length > 1 || (sections[0] && sections[0].label !== label(intro));
+  const hasHeadings = sections.some((s) => s.heading);
   if (!hasHeadings || built.length === 0) {
     return {
       title,
