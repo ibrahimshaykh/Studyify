@@ -9,7 +9,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "rag:index": "node --experimental-strip-types scripts/ensure-vector-index.ts"
   },
   "dependencies": {
     "@ai-sdk/cerebras": "^3.0.105",
