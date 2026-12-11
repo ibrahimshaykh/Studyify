@@ -1,0 +1,476 @@
+// @vitest-environment node
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NonRetriableError } from "inngest";
+import { INGEST_ERROR_MESSAGES, type Segment } from "@/lib/rag/types";
+import { IngestError } from "@/lib/rag/errors";
+
+// ---------- in-memory fakes ----------
+
+type Rec = Record<string, unknown>;
+const notes = new Map<string, Rec>();
+const chunks = new Map<string, Rec>(); // key: noteId:version:index
+const artifacts = new Map<string, unknown>(); // key: noteId:version:kind
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+
+function matches(doc: Rec, filter: Rec): boolean {
+  return Object.entries(filter).every(([k, cond]) => {
+    if (k === "$or") return (cond as Rec[]).some((f) => matches(doc, f));
+    const v = doc[k];
+    if (cond && typeof cond === "object" && !Array.isArray(cond)) {
+      const c = cond as Rec;
+      if ("$ne" in c && v === c.$ne) return false;
+      if ("$gte" in c && !((v as number) >= (c.$gte as number))) return false;
+      if ("$lt" in c && !((v as number) < (c.$lt as number))) return false;
+      return true;
+    }
+    return String(v) === String(cond);
+  });
+}
+
+const noteFindOne = vi.fn(async (f: Rec) => {
+  const n = notes.get(String(f._id));
+  return n && matches(n, f) ? clone(n) : null;
+});
+const noteUpdateOne = vi.fn(async (f: Rec, upd: { $set?: Rec; $unset?: Rec }) => {
+  const n = notes.get(String(f._id));
+  if (!n || !matches(n, f)) return { matchedCount: 0 };
+  Object.assign(n, upd.$set ?? {});
+  for (const k of Object.keys(upd.$unset ?? {})) delete n[k];
+  return { matchedCount: 1 };
+});
+const noteExists = vi.fn(async (f: Rec) => (notes.has(String(f._id)) ? { _id: f._id } : null));
+vi.mock("@/models/note.model", () => ({
+  Note: {
+    findOne: (f: Rec) => noteFindOne(f),
+    updateOne: (f: Rec, u: { $set?: Rec; $unset?: Rec }) => noteUpdateOne(f, u),
+    exists: (f: Rec) => noteExists(f),
+  },
+}));
+
+type BulkOp = { updateOne: { filter: Rec; update: { $set: Rec }; upsert: boolean } };
+const chunkBulkWrite = vi.fn(async (ops: BulkOp[]) => {
+  for (const { updateOne: u } of ops) {
+    const key = `${u.filter.noteId}:${u.filter.ingestVersion}:${u.filter.chunkIndex}`;
+    chunks.set(key, { ...(chunks.get(key) ?? {}), ...clone(u.filter), ...clone(u.update.$set) });
+  }
+  return {};
+});
+const chunkDeleteMany = vi.fn(async (f: Rec) => {
+  for (const [k, c] of chunks) if (matches(c, f)) chunks.delete(k);
+  return {};
+});
+const chunkCount = vi.fn(async (f: Rec) => [...chunks.values()].filter((c) => matches(c, f)).length);
+vi.mock("@/models/chunk.model", () => ({
+  Chunk: {
+    bulkWrite: (ops: BulkOp[]) => chunkBulkWrite(ops),
+    deleteMany: (f: Rec) => chunkDeleteMany(f),
+    countDocuments: (f: Rec) => chunkCount(f),
+  },
+}));
+
+const deleteArtifactsMock = vi.fn(async (noteId: string) => {
+  for (const k of [...artifacts.keys()]) if (k.startsWith(`${noteId}:`)) artifacts.delete(k);
+});
+vi.mock("@/lib/rag/ingest-store", () => ({
+  putArtifact: vi.fn(async (noteId: string, version: number, kind: string, data: unknown) => {
+    artifacts.set(`${noteId}:${version}:${kind}`, clone(data));
+  }),
+  getArtifact: vi.fn(async (noteId: string, version: number, kind: string, opts?: { slice?: [number, number] }) => {
+    const data = artifacts.get(`${noteId}:${version}:${kind}`);
+    if (data === undefined) throw new Error("ingest artifact missing");
+    if (opts?.slice && Array.isArray(data)) return clone(data.slice(opts.slice[0], opts.slice[0] + opts.slice[1]));
+    return clone(data);
+  }),
+  deleteArtifacts: (noteId: string) => deleteArtifactsMock(noteId),
+}));
+
+vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
+
+const embedDocuments = vi.fn(async (texts: string[]) => texts.map(() => [0.1, 0.2]));
+vi.mock("@/lib/ai/embeddings", () => ({
+  EMBEDDING_MODEL_ID: "gemini-embedding-2",
+  embedDocuments: (t: string[]) => embedDocuments(t),
+}));
+
+const extractSegments = vi.fn<(fileType: string, buf: Buffer) => Promise<Segment[]>>();
+vi.mock("@/lib/text-extraction", () => ({ extractSegments: (t: string, b: Buffer) => extractSegments(t, b) }));
+const extractCsvSegments = vi.fn<(buf: Buffer) => Promise<{ segments: Segment[]; truncated: boolean }>>();
+vi.mock("@/lib/text-extraction/csv", () => ({ extractCsvSegments: (b: Buffer) => extractCsvSegments(b) }));
+const extractUrlSegments = vi.fn<(url: string) => Promise<{ title: string; finalUrl: string; segments: Segment[] }>>();
+vi.mock("@/lib/text-extraction/url", () => ({ extractUrlSegments: (u: string) => extractUrlSegments(u) }));
+
+const fetchMock = vi.fn();
+vi.stubGlobal("fetch", fetchMock);
+
+import {
+  ingestNoteHandler,
+  ingestNoteOnFailure,
+  prepareStep,
+  extractStep,
+  splitStep,
+  embedBatchStep,
+  finalizeStep,
+  markFailed,
+} from "./ingest-note";
+
+// ---------- helpers ----------
+
+const NOTE_ID = "507f1f77bcf86cd799439011";
+const USER = "user_1";
+const ctx = { noteId: NOTE_ID, userId: USER };
+
+function seedNote(over: Rec = {}) {
+  notes.set(NOTE_ID, {
+    _id: NOTE_ID,
+    userId: USER,
+    title: "Biology.pdf",
+    storageKey: "https://blob.example/notes/bio.pdf",
+    fileType: "pdf",
+    sourceType: "file",
+    sizeBytes: 10,
+    status: "processing",
+    stage: "queued",
+    chunkCount: 0,
+    ingestVersion: 0,
+    truncated: false,
+    extractedText: "",
+    ...over,
+  });
+}
+
+const page = (n: number, chars = 900): Segment => ({
+  text: `Page ${n} `.padEnd(chars, "x"),
+  loc: { kind: "page", start: n, end: n, label: `p. ${n}` },
+});
+
+function fakeStep() {
+  const names: string[] = [];
+  const outputs: unknown[] = [];
+  const statusAfter: Record<string, unknown> = {};
+  const step = {
+    run: async (name: string, fn: () => Promise<unknown>) => {
+      names.push(name);
+      const out = await fn();
+      outputs.push(out);
+      statusAfter[name] = notes.get(NOTE_ID)?.status;
+      return out === undefined ? undefined : clone(out);
+    },
+  };
+  return { step, names, outputs, statusAfter };
+}
+
+const event = (reason: "created" | "retry" | "reindex" = "created") => ({ data: { noteId: NOTE_ID, userId: USER, reason } });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  notes.clear();
+  chunks.clear();
+  artifacts.clear();
+  fetchMock.mockResolvedValue({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) });
+  extractSegments.mockResolvedValue([page(1), page(2)]);
+});
+
+// ---------- tests ----------
+
+describe("ingest-note", () => {
+  it("happy path: status ready only after finalize, chunkCount set, ingestVersion = old + 1", async () => {
+    seedNote({ ingestVersion: 3 });
+    const { step, statusAfter } = fakeStep();
+    await ingestNoteHandler({ event: event(), step });
+
+    expect(statusAfter.prepare).toBe("processing");
+    expect(statusAfter.extract).toBe("processing");
+    expect(statusAfter.split).toBe("processing");
+    expect(statusAfter["embed-batch-0"]).toBe("processing");
+    expect(statusAfter.finalize).toBe("ready");
+
+    const n = notes.get(NOTE_ID)!;
+    expect(n.chunkCount).toBe(2);
+    expect(n.ingestVersion).toBe(4);
+    expect(n.embeddingModel).toBe("gemini-embedding-2");
+    expect(n.stage).toBeUndefined();
+    expect(n.errorCode).toBeUndefined();
+    expect(n.extractedText).toBe(`${page(1).text}\n\n${page(2).text}`);
+    expect(fetchMock).toHaveBeenCalledWith("https://blob.example/notes/bio.pdf");
+    expect(extractSegments).toHaveBeenCalledWith("pdf", expect.any(Buffer));
+
+    const stored = [...chunks.values()];
+    expect(stored).toHaveLength(2);
+    expect(stored.every((c) => c.ingestVersion === 4 && c.userId === USER && c.sourceName === "Biology.pdf")).toBe(true);
+    expect(stored.map((c) => (c.loc as Rec).label).sort()).toEqual(["p. 1", "p. 2"]);
+  });
+
+  it("sets the stage through extracting -> embedding -> finalizing", async () => {
+    seedNote();
+    const stages: unknown[] = [];
+    noteUpdateOne.mockImplementation(async (f: Rec, upd: { $set?: Rec; $unset?: Rec }) => {
+      const n = notes.get(String(f._id));
+      if (!n || !matches(n, f)) return { matchedCount: 0 };
+      Object.assign(n, upd.$set ?? {});
+      for (const k of Object.keys(upd.$unset ?? {})) delete n[k];
+      if (upd.$set?.stage) stages.push(upd.$set.stage);
+      return { matchedCount: 1 };
+    });
+    await ingestNoteHandler({ event: event(), step: fakeStep().step });
+    expect(stages).toEqual(["extracting", "embedding", "finalizing"]);
+  });
+
+  it("old version stays until finalize", async () => {
+    seedNote({ status: "ready", stage: undefined, ingestVersion: 1, chunkCount: 1 });
+    chunks.set(`${NOTE_ID}:1:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 1, chunkIndex: 0, text: "old" });
+
+    const prep = await prepareStep(ctx);
+    expect(prep).toEqual({ version: 2 });
+    const ext = await extractStep(ctx, 2);
+    const sp = await splitStep(ctx, 2, ext!.truncated);
+    await embedBatchStep(ctx, 2, 0);
+
+    expect(chunkDeleteMany).not.toHaveBeenCalled();
+    expect(chunks.has(`${NOTE_ID}:1:0`)).toBe(true);
+    expect(notes.get(NOTE_ID)!.ingestVersion).toBe(1);
+
+    await finalizeStep(ctx, 2, sp!);
+    expect(chunks.has(`${NOTE_ID}:1:0`)).toBe(false);
+    expect([...chunks.values()].every((c) => c.ingestVersion === 2)).toBe(true);
+    expect(notes.get(NOTE_ID)!.ingestVersion).toBe(2);
+  });
+
+  it("retry after partial batch is idempotent", async () => {
+    seedNote();
+    const { version } = (await prepareStep(ctx))!;
+    const ext = await extractStep(ctx, version);
+    await splitStep(ctx, version, ext!.truncated);
+
+    await embedBatchStep(ctx, version, 0);
+    await embedBatchStep(ctx, version, 0); // retried batch
+
+    expect(chunks.size).toBe(2);
+    for (const call of chunkBulkWrite.mock.calls) {
+      for (const op of call[0]) {
+        expect(op.updateOne.upsert).toBe(true);
+        expect(Object.keys(op.updateOne.filter).sort()).toEqual(["chunkIndex", "ingestVersion", "noteId"]);
+        expect(op.updateOne.filter.ingestVersion).toBe(version);
+      }
+    }
+  });
+
+  it("keeps step outputs under 64 KB", async () => {
+    seedNote();
+    extractSegments.mockResolvedValue(Array.from({ length: 300 }, (_, i) => page(i + 1, 3000)));
+    const { step, outputs, names } = fakeStep();
+    await ingestNoteHandler({ event: event(), step });
+
+    expect(names.at(-1)).toBe("finalize");
+    expect(names.filter((n) => n.startsWith("embed-batch-")).length).toBeGreaterThan(5);
+    for (const out of outputs) expect(JSON.stringify(out ?? null).length).toBeLessThan(64 * 1024);
+  });
+
+  it("empty content -> NonRetriableError, note failed with EMPTY_CONTENT message", async () => {
+    seedNote();
+    extractSegments.mockResolvedValue([{ text: "", loc: { kind: "none", label: "" } }]);
+    const { version } = (await prepareStep(ctx))!;
+    const ext = await extractStep(ctx, version);
+
+    let thrown: unknown;
+    await splitStep(ctx, version, ext!.truncated).catch((e) => (thrown = e));
+    expect(thrown).toBeInstanceOf(NonRetriableError);
+
+    await markFailed(NOTE_ID, thrown, USER);
+    const n = notes.get(NOTE_ID)!;
+    expect(n.status).toBe("failed");
+    expect(n.errorCode).toBe("EMPTY_CONTENT");
+    expect(n.errorMessage).toBe(INGEST_ERROR_MESSAGES.EMPTY_CONTENT);
+  });
+
+  it("onFailure stores errorCode + user-safe errorMessage and keeps the stage", async () => {
+    seedNote({ stage: "embedding" });
+    chunks.set(`${NOTE_ID}:1:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 1, chunkIndex: 0, text: "partial" });
+    // Inngest hands onFailure a deserialised error: the IngestError `code` is lost, the message survives.
+    const error = new Error("URL_TIMEOUT: request to 10.0.0.7 timed out");
+    await ingestNoteOnFailure({ event: { data: { event: { data: { noteId: NOTE_ID, userId: USER, reason: "created" } } } }, error });
+
+    const n = notes.get(NOTE_ID)!;
+    expect(n.status).toBe("failed");
+    expect(n.stage).toBe("embedding");
+    expect(n.errorCode).toBe("URL_TIMEOUT");
+    expect(n.errorMessage).toBe(INGEST_ERROR_MESSAGES.URL_TIMEOUT);
+    expect(String(n.errorMessage)).not.toContain("10.0.0.7");
+    expect(chunks.size).toBe(0); // partial chunks of a never-ready note are not left searchable
+  });
+
+  it("onFailure maps unknown errors to INTERNAL and reads IngestError codes", async () => {
+    seedNote();
+    await markFailed(NOTE_ID, new TypeError("Cannot read properties of undefined (reading 'x')"), USER);
+    expect(notes.get(NOTE_ID)!.errorCode).toBe("INTERNAL");
+    expect(notes.get(NOTE_ID)!.errorMessage).toBe(INGEST_ERROR_MESSAGES.INTERNAL);
+
+    await markFailed(NOTE_ID, new IngestError("URL_BLOCKED", "169.254.169.254"), USER);
+    expect(notes.get(NOTE_ID)!.errorCode).toBe("URL_BLOCKED");
+  });
+
+  it("URL note: title replaced by page title, sourceUrl set to finalUrl", async () => {
+    seedNote({
+      title: "https://example.com/a",
+      fileType: "html",
+      sourceType: "url",
+      sourceUrl: "https://example.com/a",
+      storageKey: "https://example.com/a",
+    });
+    extractUrlSegments.mockResolvedValue({
+      title: "Photosynthesis explained",
+      finalUrl: "https://www.example.com/articles/a",
+      segments: [{ text: "Light reactions ".repeat(30), loc: { kind: "section", label: "Intro" } }],
+    });
+    await ingestNoteHandler({ event: event(), step: fakeStep().step });
+
+    expect(extractUrlSegments).toHaveBeenCalledWith("https://example.com/a");
+    expect(fetchMock).not.toHaveBeenCalled();
+    const n = notes.get(NOTE_ID)!;
+    expect(n.title).toBe("Photosynthesis explained");
+    expect(n.sourceUrl).toBe("https://www.example.com/articles/a");
+    expect(n.sizeBytes).toBe(Buffer.byteLength("Light reactions ".repeat(30)));
+    expect(n.status).toBe("ready");
+    const c = [...chunks.values()][0];
+    expect(c.sourceName).toBe("Photosynthesis explained");
+    expect(c.sourceUrl).toBe("https://www.example.com/articles/a");
+  });
+
+  it("missing note -> ends quietly", async () => {
+    const { step, names } = fakeStep();
+    await expect(ingestNoteHandler({ event: event(), step })).resolves.not.toThrow();
+    expect(names).toEqual(["prepare"]);
+    await expect(extractStep(ctx, 1)).resolves.toBeNull();
+    await expect(splitStep(ctx, 1, false)).resolves.toBeNull();
+    await expect(embedBatchStep(ctx, 1, 0)).resolves.toBeNull();
+    await expect(finalizeStep(ctx, 1, { chunkCount: 1, truncated: false })).resolves.toBeNull();
+    await expect(markFailed(NOTE_ID, new Error("x"), USER)).resolves.toBeUndefined();
+    expect(chunkBulkWrite).not.toHaveBeenCalled();
+  });
+
+  it("note deleted during an embed batch -> its chunks are purged and the run ends quietly", async () => {
+    seedNote();
+    const { version } = (await prepareStep(ctx))!;
+    const ext = await extractStep(ctx, version);
+    await splitStep(ctx, version, ext!.truncated);
+    embedDocuments.mockImplementationOnce(async (texts: string[]) => {
+      notes.delete(NOTE_ID); // user deletes the note while the batch is embedding
+      return texts.map(() => [0.1, 0.2]);
+    });
+    await expect(embedBatchStep(ctx, version, 0)).resolves.toBeNull();
+    expect(chunks.size).toBe(0);
+  });
+
+  it("a run whose version is already live ends quietly (double event)", async () => {
+    seedNote();
+    const { version } = (await prepareStep(ctx))!;
+    const ext = await extractStep(ctx, version);
+    const sp = await splitStep(ctx, version, ext!.truncated);
+    await embedBatchStep(ctx, version, 0);
+    await finalizeStep(ctx, version, sp!);
+    // a second run that also picked `version` before the first finalized
+    await expect(embedBatchStep(ctx, version, 0)).resolves.toBeNull();
+    await expect(finalizeStep(ctx, version, sp!)).resolves.toBeNull();
+    expect(notes.get(NOTE_ID)!.status).toBe("ready");
+  });
+
+  it("finalize refuses to mark ready when chunks are missing", async () => {
+    seedNote();
+    const { version } = (await prepareStep(ctx))!;
+    const ext = await extractStep(ctx, version);
+    const sp = await splitStep(ctx, version, ext!.truncated);
+    // embed batch never wrote anything
+    await expect(finalizeStep(ctx, version, sp!)).rejects.toThrow();
+    expect(notes.get(NOTE_ID)!.status).toBe("processing");
+  });
+
+  it("reindex of a ready note keeps status ready (stage \"reindexing\") and a failure leaves it ready with errorMessage", async () => {
+    seedNote({ status: "ready", stage: undefined, ingestVersion: 2, chunkCount: 5 });
+    chunks.set(`${NOTE_ID}:2:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 2, chunkIndex: 0, text: "live" });
+    chunks.set(`${NOTE_ID}:3:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 3, chunkIndex: 0, text: "partial" });
+
+    const statuses: unknown[] = [];
+    const { step } = fakeStep();
+    const recording = {
+      run: async (name: string, fn: () => Promise<unknown>) => {
+        const out = await step.run(name, fn);
+        statuses.push([notes.get(NOTE_ID)!.status, notes.get(NOTE_ID)!.stage]);
+        if (name === "split") throw new Error("boom after split");
+        return out;
+      },
+    };
+    await expect(ingestNoteHandler({ event: event("reindex"), step: recording })).rejects.toThrow();
+    expect(statuses).toEqual([
+      ["ready", "reindexing"],
+      ["ready", "reindexing"],
+      ["ready", "reindexing"],
+    ]);
+
+    await markFailed(NOTE_ID, new Error("EMBEDDING_FAILED: 429 from provider"), USER);
+    const n = notes.get(NOTE_ID)!;
+    expect(n.status).toBe("ready");
+    expect(n.stage).toBeUndefined();
+    expect(n.chunkCount).toBe(5);
+    expect(n.errorCode).toBe("EMBEDDING_FAILED");
+    expect(n.errorMessage).toBe(INGEST_ERROR_MESSAGES.EMBEDDING_FAILED);
+    expect(chunks.has(`${NOTE_ID}:2:0`)).toBe(true); // live chunks stay searchable
+    expect(chunks.has(`${NOTE_ID}:3:0`)).toBe(false); // partial new version removed
+  });
+
+  it("artifacts are deleted after finalize", async () => {
+    seedNote();
+    const { step } = fakeStep();
+    let sawArtifacts = 0;
+    const spying = {
+      run: async (name: string, fn: () => Promise<unknown>) => {
+        const out = await step.run(name, fn);
+        if (name === "split") sawArtifacts = artifacts.size;
+        return out;
+      },
+    };
+    await ingestNoteHandler({ event: event(), step: spying });
+    expect(sawArtifacts).toBe(2);
+    expect(artifacts.size).toBe(0);
+    expect(deleteArtifactsMock).toHaveBeenCalledWith(NOTE_ID);
+  });
+
+  it("CSV truncated flag propagates to note.truncated", async () => {
+    seedNote({ fileType: "csv", title: "grades.csv", storageKey: "https://blob.example/grades.csv" });
+    extractCsvSegments.mockResolvedValue({
+      segments: [{ text: "Name: Ali; Grade: A ".repeat(20), loc: { kind: "rows", start: 1, end: 20, label: "Rows 1–20" } }],
+      truncated: true,
+    });
+    await ingestNoteHandler({ event: event(), step: fakeStep().step });
+    expect(extractCsvSegments).toHaveBeenCalled();
+    expect(extractSegments).not.toHaveBeenCalled();
+    expect(notes.get(NOTE_ID)!.truncated).toBe(true);
+    expect(notes.get(NOTE_ID)!.status).toBe("ready");
+  });
+
+  it("blob download failure maps to EXTRACTION_FAILED", async () => {
+    seedNote();
+    fetchMock.mockResolvedValue({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) });
+    const err = await extractStep(ctx, 1).catch((e) => e);
+    expect(err).toBeInstanceOf(IngestError);
+    expect((err as IngestError).code).toBe("EXTRACTION_FAILED");
+  });
+
+  it("permanent extraction errors are not retried", async () => {
+    seedNote({ sourceType: "url", fileType: "html", sourceUrl: "http://127.0.0.1/" });
+    extractUrlSegments.mockRejectedValue(new IngestError("URL_BLOCKED", "127.0.0.1"));
+    const err = await extractStep(ctx, 1).catch((e) => e);
+    expect(err).toBeInstanceOf(NonRetriableError);
+    await markFailed(NOTE_ID, err, USER);
+    expect(notes.get(NOTE_ID)!.errorCode).toBe("URL_BLOCKED");
+  });
+
+  it("step names are prepare, extract, split, embed-batch-0.., finalize (batches of 100)", async () => {
+    seedNote();
+    extractSegments.mockResolvedValue(Array.from({ length: 250 }, (_, i) => page(i + 1)));
+    const { step, names } = fakeStep();
+    await ingestNoteHandler({ event: event(), step });
+    expect(names).toEqual(["prepare", "extract", "split", "embed-batch-0", "embed-batch-1", "embed-batch-2", "finalize"]);
+    expect(embedDocuments.mock.calls.map((c) => c[0].length)).toEqual([100, 100, 50]);
+    expect(notes.get(NOTE_ID)!.chunkCount).toBe(250);
+  });
+});

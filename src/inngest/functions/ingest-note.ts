@@ -1,0 +1,385 @@
+import { NonRetriableError } from "inngest";
+import { inngest, NOTE_DELETED, NOTE_INGEST_REQUESTED, type NoteIngestRequestedData } from "@/inngest/client";
+import { connectDB } from "@/lib/db";
+import { Note } from "@/models/note.model";
+import { Chunk } from "@/models/chunk.model";
+import { putArtifact, getArtifact, deleteArtifacts } from "@/lib/rag/ingest-store";
+import { splitSegments } from "@/lib/rag/split";
+import { embedDocuments, EMBEDDING_MODEL_ID } from "@/lib/ai/embeddings";
+import { extractSegments } from "@/lib/text-extraction";
+import { IngestError } from "@/lib/rag/errors";
+import {
+  INGEST_ERROR_MESSAGES,
+  type ChunkDraft,
+  type IngestErrorCode,
+  type Segment,
+} from "@/lib/rag/types";
+
+export const EMBED_BATCH_SIZE = 100;
+const EXTRACTED_TEXT_CAP = 1_000_000;
+// The splitter stops at 2,000 chunks of <= 1,000 chars, so it never consumes
+// much more than ~2M chars. Capping stored segments well above that keeps the
+// segments artifact far below MongoDB's 16 MB document limit.
+const SEGMENT_CHARS_CAP = 3_000_000;
+const TITLE_CAP = 200;
+
+// Retrying these cannot succeed: fail fast instead of burning 3 retries.
+const PERMANENT: ReadonlySet<IngestErrorCode> = new Set<IngestErrorCode>([
+  "EMPTY_CONTENT",
+  "UNSUPPORTED_FILE",
+  "URL_INVALID",
+  "URL_BLOCKED",
+  "URL_TOO_LARGE",
+  "URL_UNSUPPORTED_TYPE",
+  "URL_NO_CONTENT",
+]);
+
+type Ctx = { noteId: string; userId: string };
+type NoteRecord = {
+  _id: unknown;
+  title: string;
+  storageKey: string;
+  fileType: string;
+  sourceType?: string | null;
+  sourceUrl?: string | null;
+  chunkCount?: number | null;
+  ingestVersion?: number | null;
+};
+
+const isReindex = (note: Pick<NoteRecord, "chunkCount">) => (note.chunkCount ?? 0) > 0;
+
+async function loadNote(ctx: Ctx): Promise<NoteRecord | null> {
+  await connectDB();
+  return (await Note.findOne({ _id: ctx.noteId, userId: ctx.userId })) as NoteRecord | null;
+}
+
+/**
+ * The note if this run's `version` is still pending. Null when the note is
+ * gone, or when `version` is already live (another run for the same event
+ * finished it first) -- either way the step ends quietly.
+ */
+async function loadPending(ctx: Ctx, version: number): Promise<NoteRecord | null> {
+  const note = await loadNote(ctx);
+  if (!note || (note.ingestVersion ?? 0) >= version) return null;
+  return note;
+}
+
+/** A write raced a note deletion: drop whatever this run left behind. */
+async function purgeIfDeleted(ctx: Ctx): Promise<boolean> {
+  if (await Note.exists({ _id: ctx.noteId })) return false;
+  await Chunk.deleteMany({ noteId: ctx.noteId, userId: ctx.userId });
+  await deleteArtifacts(ctx.noteId);
+  return true;
+}
+
+function isKnownCode(v: unknown): v is IngestErrorCode {
+  return typeof v === "string" && Object.hasOwn(INGEST_ERROR_MESSAGES, v);
+}
+
+/**
+ * Inngest serialises step errors: by the time onFailure runs the IngestError
+ * class and its `code` may be gone, but the message ("CODE" or "CODE: detail")
+ * survives. Check `code`, then the message prefix, down the cause chain.
+ */
+export function errorCodeOf(err: unknown): IngestErrorCode {
+  let cur: unknown = err;
+  for (let depth = 0; depth < 5 && cur && typeof cur === "object"; depth++) {
+    const e = cur as { code?: unknown; message?: unknown; cause?: unknown };
+    if (isKnownCode(e.code)) return e.code;
+    if (typeof e.message === "string") {
+      const m = /^([A-Z_]+)(?::|$)/.exec(e.message);
+      if (m && isKnownCode(m[1])) return m[1];
+    }
+    cur = e.cause;
+  }
+  return "INTERNAL";
+}
+
+function toStepError(err: unknown, fallback: IngestErrorCode): Error {
+  const ingest =
+    err instanceof IngestError
+      ? err
+      : new IngestError(fallback, err instanceof Error ? err.message : String(err));
+  if (PERMANENT.has(ingest.code)) return new NonRetriableError(ingest.message, { cause: ingest });
+  return ingest;
+}
+
+function hostnameOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
+function capSegments(segments: Segment[]): { segments: Segment[]; capped: boolean } {
+  let total = 0;
+  const out: Segment[] = [];
+  for (const s of segments) {
+    if (total + s.text.length > SEGMENT_CHARS_CAP) {
+      const room = SEGMENT_CHARS_CAP - total;
+      if (room > 0) out.push({ ...s, text: s.text.slice(0, room) });
+      return { segments: out, capped: true };
+    }
+    out.push(s);
+    total += s.text.length;
+  }
+  return { segments: out, capped: false };
+}
+
+// ---------------------------------------------------------------- steps
+
+export async function prepareStep(ctx: Ctx): Promise<{ version: number } | null> {
+  const note = await loadNote(ctx);
+  if (!note) return null;
+  const version = (note.ingestVersion ?? 0) + 1;
+  // A note with working chunks stays "ready" (old chunks keep serving) while
+  // it is re-indexed; only notes without chunks show as processing.
+  const $set = isReindex(note)
+    ? { status: "ready", stage: "reindexing" }
+    : { status: "processing", stage: "extracting" };
+  await Note.updateOne({ _id: ctx.noteId, userId: ctx.userId }, { $set, $unset: { errorCode: "", errorMessage: "" } });
+  return { version };
+}
+
+export async function extractStep(
+  ctx: Ctx,
+  version: number,
+): Promise<{ segmentCount: number; charCount: number; truncated: boolean } | null> {
+  const note = await loadPending(ctx, version);
+  if (!note) return null;
+
+  let segments: Segment[];
+  let truncated = false;
+  const $set: Record<string, unknown> = {};
+  try {
+    if (note.sourceType === "url") {
+      const { extractUrlSegments } = await import("@/lib/text-extraction/url");
+      const page = await extractUrlSegments(note.sourceUrl ?? note.storageKey);
+      segments = page.segments;
+      $set.title = (page.title.trim() || hostnameOf(page.finalUrl)).slice(0, TITLE_CAP);
+      $set.sourceUrl = page.finalUrl;
+    } else {
+      const res = await fetch(note.storageKey);
+      if (!res.ok) throw new IngestError("EXTRACTION_FAILED", `file download returned HTTP ${res.status}`);
+      const buffer = Buffer.from(await res.arrayBuffer());
+      if (note.fileType === "csv") {
+        const { extractCsvSegments } = await import("@/lib/text-extraction/csv");
+        ({ segments, truncated } = await extractCsvSegments(buffer));
+      } else {
+        segments = await extractSegments(note.fileType as Parameters<typeof extractSegments>[0], buffer);
+      }
+    }
+  } catch (err) {
+    console.error(`[ingest-note] extract failed for note ${ctx.noteId}:`, err);
+    throw toStepError(err, "EXTRACTION_FAILED");
+  }
+
+  const capped = capSegments(segments);
+  segments = capped.segments;
+  truncated ||= capped.capped;
+
+  const fullText = segments.map((s) => s.text).join("\n\n");
+  if (note.sourceType === "url") $set.sizeBytes = Buffer.byteLength(fullText);
+  $set.extractedText = fullText.slice(0, EXTRACTED_TEXT_CAP);
+
+  await putArtifact(ctx.noteId, version, "segments", segments);
+  await Note.updateOne({ _id: ctx.noteId, userId: ctx.userId }, { $set });
+  return { segmentCount: segments.length, charCount: fullText.length, truncated };
+}
+
+export async function splitStep(
+  ctx: Ctx,
+  version: number,
+  extractTruncated: boolean,
+): Promise<{ chunkCount: number; truncated: boolean } | null> {
+  const note = await loadPending(ctx, version);
+  if (!note) return null;
+  const segments = await getArtifact<Segment[]>(ctx.noteId, version, "segments");
+  const { chunks, truncated } = splitSegments(segments);
+  if (chunks.length === 0) throw new NonRetriableError("EMPTY_CONTENT", { cause: new IngestError("EMPTY_CONTENT") });
+  await putArtifact(ctx.noteId, version, "chunks", chunks);
+  return { chunkCount: chunks.length, truncated: truncated || extractTruncated };
+}
+
+export async function embedBatchStep(
+  ctx: Ctx,
+  version: number,
+  batchIndex: number,
+): Promise<{ written: number } | null> {
+  const note = await loadPending(ctx, version);
+  if (!note) return null;
+  if (batchIndex === 0 && !isReindex(note)) {
+    await Note.updateOne({ _id: ctx.noteId, userId: ctx.userId }, { $set: { stage: "embedding" } });
+  }
+
+  const drafts = await getArtifact<ChunkDraft[]>(ctx.noteId, version, "chunks", {
+    slice: [batchIndex * EMBED_BATCH_SIZE, EMBED_BATCH_SIZE],
+  });
+  if (drafts.length === 0) return { written: 0 };
+
+  let vectors: number[][];
+  try {
+    vectors = await embedDocuments(drafts.map((d) => d.text));
+  } catch (err) {
+    console.error(`[ingest-note] embedding failed for note ${ctx.noteId} batch ${batchIndex}:`, err);
+    throw new IngestError("EMBEDDING_FAILED", err instanceof Error ? err.message : String(err));
+  }
+  if (vectors.length !== drafts.length) {
+    throw new IngestError("EMBEDDING_FAILED", `got ${vectors.length} vectors for ${drafts.length} texts`);
+  }
+
+  const sourceUrl = note.sourceType === "url" ? (note.sourceUrl ?? undefined) : undefined;
+  // Upserts keyed by (noteId, ingestVersion, chunkIndex): a retried batch
+  // overwrites its own rows and never duplicates them.
+  await Chunk.bulkWrite(
+    drafts.map((d, i) => ({
+      updateOne: {
+        filter: { noteId: ctx.noteId, ingestVersion: version, chunkIndex: d.chunkIndex },
+        update: {
+          $set: {
+            userId: ctx.userId,
+            text: d.text,
+            embedding: vectors[i],
+            embeddingModel: EMBEDDING_MODEL_ID,
+            sourceName: note.title,
+            loc: d.loc,
+            ...(sourceUrl ? { sourceUrl } : {}),
+          },
+        },
+        upsert: true,
+      },
+    })),
+    { ordered: false },
+  );
+
+  if (await purgeIfDeleted(ctx)) return null;
+  return { written: drafts.length };
+}
+
+export async function finalizeStep(
+  ctx: Ctx,
+  version: number,
+  result: { chunkCount: number; truncated: boolean },
+): Promise<{ chunkCount: number } | null> {
+  const note = await loadPending(ctx, version);
+  if (!note) return null;
+  const { chunkCount, truncated } = result;
+  if (!isReindex(note)) {
+    await Note.updateOne({ _id: ctx.noteId, userId: ctx.userId }, { $set: { stage: "finalizing" } });
+  }
+
+  // Never mark a note ready with chunks missing.
+  const written = await Chunk.countDocuments({
+    noteId: ctx.noteId,
+    userId: ctx.userId,
+    ingestVersion: version,
+    chunkIndex: { $lt: chunkCount },
+  });
+  if (written !== chunkCount) {
+    throw new NonRetriableError(`INTERNAL: expected ${chunkCount} chunks for v${version}, found ${written}`);
+  }
+
+  // Swap: drop every other version, plus any tail beyond this run's count.
+  await Chunk.deleteMany({
+    noteId: ctx.noteId,
+    userId: ctx.userId,
+    $or: [{ ingestVersion: { $ne: version } }, { ingestVersion: version, chunkIndex: { $gte: chunkCount } }],
+  });
+  const res = await Note.updateOne(
+    { _id: ctx.noteId, userId: ctx.userId },
+    {
+      $set: { status: "ready", chunkCount, ingestVersion: version, embeddingModel: EMBEDDING_MODEL_ID, truncated },
+      $unset: { stage: "", errorCode: "", errorMessage: "" },
+    },
+  );
+  if (res.matchedCount === 0) {
+    await purgeIfDeleted(ctx);
+    return null;
+  }
+  await deleteArtifacts(ctx.noteId);
+  return { chunkCount };
+}
+
+/**
+ * Records a user-safe failure. A note that still has working chunks stays
+ * "ready" (UI: "Last re-index failed"); otherwise it becomes "failed" with the
+ * stage it failed in. Partial chunks of the unfinished version are removed so
+ * they are never cited.
+ */
+export async function markFailed(noteId: string, err: unknown, userId?: string): Promise<void> {
+  const code = errorCodeOf(err);
+  console.error(`[ingest-note] note ${noteId} failed with ${code}:`, err);
+  await connectDB();
+  const filter = userId ? { _id: noteId, userId } : { _id: noteId };
+  const note = (await Note.findOne(filter)) as (NoteRecord & { userId: string }) | null;
+  if (!note) return;
+
+  const errorFields = { errorCode: code, errorMessage: INGEST_ERROR_MESSAGES[code] };
+  if (isReindex(note)) {
+    await Note.updateOne(filter, { $set: { status: "ready", ...errorFields }, $unset: { stage: "" } });
+  } else {
+    await Note.updateOne(filter, { $set: { status: "failed", ...errorFields } });
+  }
+  await Chunk.deleteMany({ noteId, userId: note.userId, ingestVersion: { $ne: note.ingestVersion ?? 0 } });
+  await deleteArtifacts(noteId);
+}
+
+// ---------------------------------------------------------------- function
+
+type StepRunner = { run: (id: string, fn: () => Promise<unknown>) => Promise<unknown> };
+
+export async function ingestNoteHandler({
+  event,
+  step,
+}: {
+  event: { data: NoteIngestRequestedData };
+  step: StepRunner;
+}) {
+  const ctx: Ctx = { noteId: event.data.noteId, userId: event.data.userId };
+
+  const prep = (await step.run("prepare", () => prepareStep(ctx))) as Awaited<ReturnType<typeof prepareStep>>;
+  if (!prep) return { skipped: "note-missing" };
+  const { version } = prep;
+
+  const ext = (await step.run("extract", () => extractStep(ctx, version))) as Awaited<ReturnType<typeof extractStep>>;
+  if (!ext) return { skipped: "superseded" };
+
+  const split = (await step.run("split", () => splitStep(ctx, version, ext.truncated))) as Awaited<
+    ReturnType<typeof splitStep>
+  >;
+  if (!split) return { skipped: "superseded" };
+
+  const batches = Math.ceil(split.chunkCount / EMBED_BATCH_SIZE);
+  for (let i = 0; i < batches; i++) {
+    const out = await step.run(`embed-batch-${i}`, () => embedBatchStep(ctx, version, i));
+    if (!out) return { skipped: "superseded" };
+  }
+
+  const fin = await step.run("finalize", () => finalizeStep(ctx, version, split));
+  if (!fin) return { skipped: "superseded" };
+  return { version, chunkCount: split.chunkCount };
+}
+
+export async function ingestNoteOnFailure({
+  event,
+  error,
+}: {
+  event: { data: { event: { data: NoteIngestRequestedData } } };
+  error: unknown;
+}) {
+  const data = event.data.event.data;
+  await markFailed(data.noteId, error, data.userId);
+}
+
+export const ingestNoteFn = inngest.createFunction(
+  {
+    id: "ingest-note",
+    retries: 3,
+    concurrency: [{ key: "event.data.noteId", limit: 1 }, { limit: 3 }],
+    cancelOn: [{ event: NOTE_DELETED, match: "data.noteId" }],
+    onFailure: ingestNoteOnFailure,
+    triggers: { event: NOTE_INGEST_REQUESTED },
+  },
+  ingestNoteHandler,
+);
