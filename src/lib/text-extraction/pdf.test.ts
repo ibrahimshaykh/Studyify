@@ -1,12 +1,7 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// NOTE: the task brief's original mock targeted `pdf-parse/lib/pdf-parse.js`
-// (the pdf-parse v1 legacy function API). The installed dependency is
-// pdf-parse@2.4.5, which replaced that with a class-based `PDFParse` API and
-// no longer exposes a `./lib/pdf-parse.js` subpath at all (its package.json
-// `exports` map only lists ".", "./worker", "./node"). Importing the v1 path
-// fails to resolve regardless of mocking, so both the implementation and this
-// test were adapted to mock the real `PDFParse` class instead.
+// pdf-parse v2 exposes a class-based `PDFParse`; getText() resolves to a
+// TextResult with `pages: { num, text }[]` (see TextResult.d.ts).
 const getTextMock = vi.fn();
 const destroyMock = vi.fn();
 class MockPDFParse {
@@ -15,23 +10,58 @@ class MockPDFParse {
 }
 vi.mock("pdf-parse", () => ({ PDFParse: MockPDFParse }));
 
-const ocrPdfBufferMock = vi.fn().mockResolvedValue("ocr fallback text");
-vi.mock("./ocr", () => ({ ocrPdfBuffer: ocrPdfBufferMock }));
+const ocrPdfPagesMock = vi.fn();
+vi.mock("./ocr", () => ({ ocrPdfPages: ocrPdfPagesMock }));
 
-describe("extractPdfText", () => {
-  it("returns the text layer when it has real content", async () => {
-    getTextMock.mockResolvedValue({ text: "A real paragraph of lecture notes text here." });
-    const { extractPdfText } = await import("./pdf");
-    const result = await extractPdfText(Buffer.from("fake pdf"));
-    expect(result).toBe("A real paragraph of lecture notes text here.");
-    expect(ocrPdfBufferMock).not.toHaveBeenCalled();
+beforeEach(() => {
+  getTextMock.mockReset();
+  ocrPdfPagesMock.mockReset();
+});
+
+describe("extractPdfSegments", () => {
+  it("returns one segment per page labelled p. n", async () => {
+    getTextMock.mockResolvedValue({
+      text: "x",
+      pages: [1, 2, 3].map((n) => ({ num: n, text: `Real lecture text on page number ${n}.` })),
+    });
+    const { extractPdfSegments } = await import("./pdf");
+    const segs = await extractPdfSegments(Buffer.from("pdf"));
+    expect(segs.map((s) => s.loc)).toEqual([
+      { kind: "page", start: 1, end: 1, label: "p. 1" },
+      { kind: "page", start: 2, end: 2, label: "p. 2" },
+      { kind: "page", start: 3, end: 3, label: "p. 3" },
+    ]);
+    expect(segs[1].text).toBe("Real lecture text on page number 2.");
+    expect(ocrPdfPagesMock).not.toHaveBeenCalled();
+    expect(destroyMock).toHaveBeenCalled();
   });
 
-  it("falls back to OCR when the text layer is too short (scanned PDF)", async () => {
-    getTextMock.mockResolvedValue({ text: "  " });
-    const { extractPdfText } = await import("./pdf");
-    const result = await extractPdfText(Buffer.from("fake scanned pdf"));
-    expect(result).toBe("ocr fallback text");
-    expect(ocrPdfBufferMock).toHaveBeenCalled();
+  it("falls back to per-page OCR when the text layer is too short", async () => {
+    getTextMock.mockResolvedValue({
+      text: " ",
+      pages: [
+        { num: 1, text: " " },
+        { num: 2, text: "" },
+      ],
+    });
+    ocrPdfPagesMock.mockResolvedValue(["ocr one", "", "ocr three"]);
+    const { extractPdfSegments } = await import("./pdf");
+    const segs = await extractPdfSegments(Buffer.from("scan"));
+    expect(segs).toEqual([
+      { text: "ocr one", loc: { kind: "page", start: 1, end: 1, label: "p. 1" } },
+      { text: "ocr three", loc: { kind: "page", start: 3, end: 3, label: "p. 3" } },
+    ]);
+  });
+
+  it("drops blank pages that have a text layer elsewhere", async () => {
+    getTextMock.mockResolvedValue({
+      text: "x",
+      pages: [
+        { num: 1, text: "A real paragraph of lecture notes here." },
+        { num: 2, text: "  " },
+      ],
+    });
+    const { extractPdfSegments } = await import("./pdf");
+    expect(await extractPdfSegments(Buffer.from("p"))).toHaveLength(1);
   });
 });

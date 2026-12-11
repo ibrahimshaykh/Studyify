@@ -1,5 +1,7 @@
 import { createWorker, type Worker } from "tesseract.js";
 import { MAX_OCR_PAGES } from "@/lib/constants";
+import type { Segment } from "@/lib/rag/types";
+import { normalizeText } from "./normalize";
 
 const RASTER_SCALE = 2; // higher = sharper page image = better OCR (but slower)
 
@@ -20,19 +22,22 @@ export async function ocrImageBuffer(buffer: Buffer): Promise<string> {
   return (data?.text || "").trim();
 }
 
-export async function ocrPdfBuffer(buffer: Buffer): Promise<string> {
+export async function ocrImageSegments(buffer: Buffer): Promise<Segment[]> {
+  const text = normalizeText(await ocrImageBuffer(buffer));
+  return text ? [{ text, loc: { kind: "none", label: "" } }] : [];
+}
+
+// One OCR string per page (index = page number - 1), capped at MAX_OCR_PAGES.
+export async function ocrPdfPages(buffer: Buffer): Promise<string[]> {
   const { pdf } = await import("pdf-to-img");
   const document = await pdf(buffer, { scale: RASTER_SCALE });
   const worker = await getWorker();
 
-  const parts: string[] = [];
-  let page = 0;
+  const pages: string[] = [];
   for await (const image of document) {
-    if (page >= MAX_OCR_PAGES) break;
+    if (pages.length >= MAX_OCR_PAGES) break;
     const { data } = await worker.recognize(image);
-    const text = (data?.text || "").trim();
-    if (text) parts.push(text);
-    page++;
+    pages.push((data?.text || "").trim());
   }
-  return parts.join("\n\n").trim();
+  return pages;
 }
