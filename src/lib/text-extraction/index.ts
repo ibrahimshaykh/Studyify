@@ -20,5 +20,8 @@ export async function extractNoteText(
       return (await import("./office")).extractDocxText(buffer);
     case "image":
       return (await import("./ocr")).ocrImageBuffer(buffer);
+    case "csv":
+    case "html":
+      throw new Error("unsupported here"); // replaced by the segment-based extractors
   }
 }

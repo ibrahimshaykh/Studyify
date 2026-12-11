@@ -1,0 +1,34 @@
+import { Schema, model, models, Model, type InferSchemaType } from "mongoose";
+
+const citationSchema = new Schema(
+  {
+    id: { type: String, required: true },
+    noteId: { type: String, required: true },
+    sourceName: { type: String, required: true },
+    sourceUrl: { type: String },
+    locLabel: { type: String, required: true },
+    snippet: { type: String, required: true },
+    score: { type: Number, required: true },
+  },
+  { _id: false }
+);
+
+const chatMessageSchema = new Schema(
+  {
+    conversationId: { type: Schema.Types.ObjectId, required: true, ref: "Conversation" },
+    userId: { type: String, required: true },
+    role: { type: String, enum: ["user", "assistant"], required: true },
+    parts: { type: [Schema.Types.Mixed], default: [] }, // UIMessage parts, stored as JSON
+    citations: { type: [citationSchema], default: [] },
+    model: { type: String },
+    truncated: { type: Boolean, default: false },
+  },
+  { timestamps: true }
+);
+
+chatMessageSchema.index({ conversationId: 1, createdAt: 1 });
+
+export type ChatMessageDoc = InferSchemaType<typeof chatMessageSchema>;
+export const ChatMessage =
+  (models.ChatMessage as Model<ChatMessageDoc>) ||
+  model<ChatMessageDoc>("ChatMessage", chatMessageSchema);
