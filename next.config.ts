@@ -14,20 +14,12 @@ const nextConfig: NextConfig = {
     "pdf-to-img",
     "tesseract.js",
     "@napi-rs/canvas",
-    "@huggingface/transformers",
   ],
 
-  // onnxruntime-node (loaded at runtime by @huggingface/transformers, picking
-  // its .so file dynamically based on process.platform/arch) isn't reachable
-  // by Next's static import tracing, so it gets dropped from the deployed
-  // Lambda -- crashing embeddings with "libonnxruntime.so.1: cannot open
-  // shared object file". Force-include it for every route that embeds text.
+  // pdfjs loads its worker file dynamically; force-include it for the
+  // Inngest route, which runs PDF extraction.
   outputFileTracingIncludes: {
-    "/api/inngest": [
-      "./node_modules/onnxruntime-node/bin/**",
-      "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
-    ],
-    "/api/chat/send": ["./node_modules/onnxruntime-node/bin/**"],
+    "/api/inngest": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"],
   },
 
   async headers() {
