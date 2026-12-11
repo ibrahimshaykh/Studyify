@@ -59,6 +59,8 @@ describe("extractDocxSegments", () => {
     expect(segs[0].loc.kind).toBe("none");
     expect(segs[0].text).toBe("Preface");
     expect(segs[1].loc.label.length).toBeLessThanOrEqual(60);
+    expect(segs[1].loc.label.endsWith("\u2026")).toBe(true);
+    expect(segs[1].loc.label).not.toContain("\uFFFD");
   });
 
   it("returns one none segment without headings", () => {

@@ -3,7 +3,7 @@ import { MAX_ZIP_ENTRY_SIZE } from "@/lib/constants";
 import type { Segment } from "@/lib/rag/types";
 import { normalizeText } from "./normalize";
 
-// ── XML helpers ──────────────────────────────────────────────────────────────
+// -- XML helpers --
 function decodeEntities(s: string): string {
   return s
     .replace(/&lt;/g, "<")
@@ -25,7 +25,7 @@ function xmlToText(xml: string, paraTag: string, breakTags: string[] = []): stri
 }
 
 // Reject any entry that declares itself bigger than the cap BEFORE decompressing
-// it — protects against zip-bomb uploads (a tiny compressed file that claims a
+// it -- protects against zip-bomb uploads (a tiny compressed file that claims a
 // huge uncompressed size).
 function safeGetEntryData(entry: AdmZip.IZipEntry): Buffer {
   if (entry.header.size > MAX_ZIP_ENTRY_SIZE) {
@@ -39,7 +39,7 @@ function slideNum(name: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-// .pptx � slide text lives in ppt/slides/slideN.xml, runs are <a:t>, paras <a:p>.
+// .pptx -- slide text lives in ppt/slides/slideN.xml, runs are <a:t>, paras <a:p>.
 export function extractPptxSegments(buffer: Buffer): Segment[] {
   const zip = new AdmZip(buffer);
   const slides = zip
@@ -64,10 +64,10 @@ const MAX_LABEL = 60;
 
 function headingLabel(s: string): string {
   const t = s.replace(/\s+/g, " ").trim();
-  return t.length > MAX_LABEL ? t.slice(0, MAX_LABEL - 1) + "�" : t;
+  return t.length > MAX_LABEL ? t.slice(0, MAX_LABEL - 1) + "\u2026" : t;
 }
 
-// .docx � body text lives in word/document.xml, runs are <w:t>, paras <w:p>.
+// .docx -- body text lives in word/document.xml, runs are <w:t>, paras <w:p>.
 // Heading paragraphs (Title / Heading N styles) start a new `section` segment
 // labelled by the heading text; text before the first heading is kind "none".
 export function extractDocxSegments(buffer: Buffer): Segment[] {
