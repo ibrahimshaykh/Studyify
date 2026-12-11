@@ -30,4 +30,19 @@ describe("chatRequestSchema", () => {
   it("rejects message without text part", () => {
     expect(chatRequestSchema.safeParse({ ...ok, message: { id: "m", role: "user", parts: [] } }).success).toBe(false);
   });
+  const withParts = (parts: unknown[]) => ({ ...ok, message: { id: "m", role: "user", parts } });
+  it("rejects a file part with a huge url", () => {
+    const parts = [{ type: "text", text: "hi" }, { type: "file", mediaType: "image/png", url: "data:image/png;base64," + "A".repeat(5_000_000) }];
+    expect(chatRequestSchema.safeParse(withParts(parts)).success).toBe(false);
+  });
+  it("rejects a text part with extra keys", () => {
+    expect(chatRequestSchema.safeParse(withParts([{ type: "text", text: "hi", providerMetadata: {} }])).success).toBe(false);
+  });
+  it("rejects 11 text parts", () => {
+    expect(chatRequestSchema.safeParse(withParts(Array(11).fill({ type: "text", text: "a" }))).success).toBe(false);
+  });
+  it("rejects step-start and tool parts", () => {
+    expect(chatRequestSchema.safeParse(withParts([{ type: "text", text: "a" }, { type: "step-start" }])).success).toBe(false);
+    expect(chatRequestSchema.safeParse(withParts([{ type: "text", text: "a" }, { type: "tool-x", toolCallId: "1" }])).success).toBe(false);
+  });
 });

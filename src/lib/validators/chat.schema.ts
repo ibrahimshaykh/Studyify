@@ -8,19 +8,16 @@ export const conversationIdParamSchema = z
 
 const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid id");
 
+const textPartSchema = z.strictObject({ type: z.literal("text"), text: z.string() });
+
 const userMessageSchema = z
-  .object({
+  .strictObject({
     id: z.string().min(1).max(128),
     role: z.literal("user"),
-    parts: z.array(z.looseObject({ type: z.string() })).min(1).max(50),
+    parts: z.array(textPartSchema).min(1).max(10),
   })
   .superRefine((m, ctx) => {
-    const texts = m.parts.filter((p) => p.type === "text") as { text?: unknown }[];
-    if (texts.length === 0 || texts.some((p) => typeof p.text !== "string")) {
-      ctx.addIssue({ code: "custom", message: "Message needs a text part" });
-      return;
-    }
-    const total = texts.reduce((n, p) => n + (p.text as string).length, 0);
+    const total = m.parts.reduce((n, p) => n + p.text.length, 0);
     if (total === 0 || total > 4000) {
       ctx.addIssue({ code: "custom", message: "Message must be 1-4000 characters" });
     }
@@ -33,6 +30,7 @@ export const chatRequestSchema = z.object({
   model: z.string().refine(isModelId, "Unknown model"),
 });
 
+// The schema guarantees a text-only user message, which is a valid UIMessage.
 export type ChatRequest = Omit<z.infer<typeof chatRequestSchema>, "message" | "model"> & {
   message: UIMessage;
   model: ModelId;
