@@ -1,4 +1,4 @@
-// Tenant-safe vector retrieval (spec §5.8, §7). Callers must have connected to MongoDB (connectDB()).
+// Tenant-safe vector retrieval (spec sections 5.8 and 7). Callers must have connected to MongoDB (connectDB()).
 //
 // Tenant isolation has two independent barriers:
 //  1. `$vectorSearch.filter.userId` is always set, so Atlas only scores this user's chunks.
@@ -25,6 +25,15 @@ const DEFAULT_MIN_SCORE = 0.72;
 const SNIPPET_MAX = 240;
 const INDEX_CACHE_TTL_MS = 5 * 60_000;
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
+
+/**
+ * Tenant boundary guard. Both isolation barriers filter on `userId`; an undefined value would be
+ * dropped from the query under `ignoreUndefined=true` and match every tenant. A missing userId is a
+ * programming error, so this throws a plain Error (not RetrievalUnavailableError).
+ */
+function assertUserId(userId: unknown): asserts userId is string {
+  if (typeof userId !== "string" || !userId.trim()) throw new Error("retrieve: userId is required");
+}
 
 function vectorIndexName(): string {
   return process.env.VECTOR_INDEX || "chunk_vector_index";
@@ -62,6 +71,7 @@ async function ensureIndexQueryable(): Promise<void> {
 
 /** Drops invalid and foreign note ids; returns the owned ones in input order, deduped. */
 export async function resolveOwnedNoteIds(userId: string, noteIds: string[]): Promise<string[]> {
+  assertUserId(userId);
   const valid = [...new Set(noteIds.filter((id) => typeof id === "string" && OBJECT_ID.test(id)).map((id) => id.toLowerCase()))];
   if (valid.length === 0) return [];
   const owned = await Note.find({ _id: { $in: valid.map((id) => new Types.ObjectId(id)) }, userId })
@@ -73,18 +83,19 @@ export async function resolveOwnedNoteIds(userId: string, noteIds: string[]): Pr
 
 /** Titles of the user's ready notes, newest first. */
 export async function listNoteTitles(userId: string, limit = 50): Promise<string[]> {
+  assertUserId(userId);
   const notes = await Note.find({ userId, status: "ready" }).sort({ createdAt: -1 }).limit(limit).select("title").lean();
   return notes.map((n) => n.title);
 }
 
-/** Whitespace-collapsed text, at most 240 chars; cut at a word boundary with "…" when truncated. */
+/** Whitespace-collapsed text, at most 240 chars; cut at a word boundary with "\u2026" when truncated. */
 export function makeSnippet(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (flat.length <= SNIPPET_MAX) return flat;
   const room = SNIPPET_MAX - 1; // leave space for the ellipsis
   const space = flat.lastIndexOf(" ", room);
   const cut = space > 0 ? flat.slice(0, space) : flat.slice(0, room);
-  return cut.trimEnd() + "…";
+  return cut.trimEnd() + "\u2026";
 }
 
 type RawHit = {
@@ -108,8 +119,9 @@ export type RetrievalResult = { citations: Citation[]; texts: Map<string, string
  * and if none are owned the result is empty.
  */
 export async function retrieveWithTexts(opts: RetrieveOptions): Promise<RetrievalResult> {
-  const empty: RetrievalResult = { citations: [], texts: new Map() };
   const { userId } = opts;
+  assertUserId(userId);
+  const empty: RetrievalResult = { citations: [], texts: new Map() };
   const query = (opts.query ?? "").trim();
   const k = opts.k ?? DEFAULT_K;
   if (!query || k <= 0) return empty;
@@ -209,5 +221,6 @@ export async function retrieveWithTexts(opts: RetrieveOptions): Promise<Retrieva
 
 /** Citations only; see retrieveWithTexts. */
 export async function retrieve(opts: RetrieveOptions): Promise<Citation[]> {
+  assertUserId(opts.userId);
   return (await retrieveWithTexts(opts)).citations;
 }

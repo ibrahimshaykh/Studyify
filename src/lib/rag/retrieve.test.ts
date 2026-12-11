@@ -241,7 +241,7 @@ describe("retrieve citations", () => {
     aggregateMock.mockResolvedValue([row({ noteId: N1, text: long, score: 0.9 })]);
     const [c] = await retrieve({ userId: USER, query: "q words" });
     expect(c.snippet.length).toBeLessThanOrEqual(240);
-    expect(c.snippet.endsWith("…")).toBe(true);
+    expect(c.snippet.endsWith("\u2026")).toBe(true);
     const body = c.snippet.slice(0, -1);
     expect(long.startsWith(body)).toBe(true);
     expect(long[body.length]).toBe(" ");
@@ -254,12 +254,12 @@ describe("makeSnippet", () => {
   });
   it("cuts exactly at 240 when the boundary falls there", () => {
     const text = "a".repeat(239) + " tail";
-    expect(makeSnippet(text)).toBe("a".repeat(239) + "…");
+    expect(makeSnippet(text)).toBe("a".repeat(239) + "\u2026");
   });
   it("hard-cuts a single giant word", () => {
     const s = makeSnippet("x".repeat(500));
     expect(s).toHaveLength(240);
-    expect(s.endsWith("…")).toBe(true);
+    expect(s.endsWith("\u2026")).toBe(true);
   });
 });
 
@@ -351,4 +351,29 @@ describe("listNoteTitles", () => {
     await listNoteTitles(USER, 5);
     expect(chain.limit).toHaveBeenLastCalledWith(5);
   });
+});
+
+describe("userId guard (tenant boundary)", () => {
+  const BAD: unknown[] = [undefined, null, "", "   ", 42];
+  const calls: [string, (u: unknown) => Promise<unknown>][] = [
+    ["retrieve", (u) => retrieve({ userId: u as string, query: "q words", noteIds: [N1] })],
+    ["retrieveWithTexts", (u) => retrieveWithTexts({ userId: u as string, query: "q words", noteIds: [N1] })],
+    ["resolveOwnedNoteIds", (u) => resolveOwnedNoteIds(u as string, [N1])],
+    ["listNoteTitles", (u) => listNoteTitles(u as string)],
+  ];
+
+  for (const [name, call] of calls) {
+    it.each(BAD.map((b) => [b]))(`${name} throws for userId %j without touching the DB or embeddings`, async (bad) => {
+      aggregateMock.mockResolvedValue([row({ noteId: N1, text: "secret", score: 0.99 })]);
+      const err = (await call(bad).catch((e) => e)) as Error;
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(RetrievalUnavailableError);
+      expect(err.message).toBe("retrieve: userId is required");
+      expect(aggregateMock).not.toHaveBeenCalled();
+      expect(noteFindMock).not.toHaveBeenCalled();
+      expect(chunkFindMock).not.toHaveBeenCalled();
+      expect(embedQueryMock).not.toHaveBeenCalled();
+      expect(listSearchIndexesMock).not.toHaveBeenCalled();
+    });
+  }
 });
