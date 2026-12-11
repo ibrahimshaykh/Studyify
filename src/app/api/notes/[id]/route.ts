@@ -7,61 +7,72 @@ import { deleteNoteFile } from "@/lib/blob";
 import { Summary } from "@/models/summary.model";
 import { Quiz } from "@/models/quiz.model";
 import { Chunk } from "@/models/chunk.model";
+import { IngestArtifact } from "@/models/ingest-artifact.model";
+import { inngest, NOTE_DELETED } from "@/inngest/client";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
+function errorJson(code: string, message: string, status: number) {
+  return NextResponse.json({ error: { code, message } }, { status });
+}
+
 export async function GET(_request: Request, { params }: RouteContext) {
   const { userId } = await auth();
-  if (!userId) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  if (!userId) return errorJson("UNAUTHORIZED", "Unauthorized", 401);
 
   const { id } = await params;
   const parsed = noteIdParamSchema.safeParse(id);
-  if (!parsed.success) {
-    return NextResponse.json({ message: "Invalid note id." }, { status: 400 });
-  }
+  if (!parsed.success) return errorJson("INVALID_ID", "Invalid note id.", 400);
 
   await connectDB();
 
-  const note = await Note.findById(parsed.data);
-  if (!note) {
-    return NextResponse.json({ message: "Note not found." }, { status: 404 });
-  }
-  if (note.userId !== userId) {
-    return NextResponse.json({ message: "Access denied." }, { status: 403 });
-  }
+  // Owner-scoped: another user's note looks the same as a missing one.
+  const note = await Note.findOne({ _id: parsed.data, userId });
+  if (!note) return errorJson("NOT_FOUND", "Note not found.", 404);
 
   return NextResponse.json({ note });
 }
 
 export async function DELETE(_request: Request, { params }: RouteContext) {
   const { userId } = await auth();
-  if (!userId) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  if (!userId) return errorJson("UNAUTHORIZED", "Unauthorized", 401);
 
   const { id } = await params;
   const parsed = noteIdParamSchema.safeParse(id);
-  if (!parsed.success) {
-    return NextResponse.json({ message: "Invalid note id." }, { status: 400 });
-  }
+  if (!parsed.success) return errorJson("INVALID_ID", "Invalid note id.", 400);
 
   await connectDB();
 
-  const note = await Note.findById(parsed.data);
-  if (!note) {
-    return NextResponse.json({ message: "Note not found." }, { status: 404 });
-  }
-  if (note.userId !== userId) {
-    return NextResponse.json({ message: "Access denied." }, { status: 403 });
+  const note = await Note.findOne({ _id: parsed.data, userId });
+  if (!note) return errorJson("NOT_FOUND", "Note not found.", 404);
+
+  const noteId = note._id;
+
+  // Tell any in-flight ingestion to stop. Best effort.
+  try {
+    await inngest.send({ name: NOTE_DELETED, data: { noteId: noteId.toString(), userId } });
+  } catch (err) {
+    console.error("[notes] failed to send note/deleted:", err);
   }
 
-  await deleteNoteFile(note.storageKey);
-  await Summary.deleteOne({ noteId: note._id });
-  await Quiz.deleteOne({ noteId: note._id });
-  await Chunk.deleteMany({ noteId: note._id });
-  await note.deleteOne();
+  // The Note document goes FIRST: ingestion treats "note missing" as the stop
+  // signal, so nothing it writes afterwards can resurrect orphaned data.
+  await Note.deleteOne({ _id: noteId, userId });
+  await Chunk.deleteMany({ noteId, userId });
+  await Summary.deleteOne({ noteId, userId });
+  await Quiz.deleteOne({ noteId, userId });
+  await IngestArtifact.deleteMany({ noteId });
+  // ChatMessage citations are intentionally left as-is.
+
+  // Blob last and non-fatal; only file notes, and only if nothing else points at it.
+  if (note.sourceType !== "url") {
+    try {
+      const shared = await Note.exists({ storageKey: note.storageKey });
+      if (!shared) await deleteNoteFile(note.storageKey);
+    } catch (err) {
+      console.error("[notes] failed to delete blob:", err);
+    }
+  }
 
   return NextResponse.json({ message: "Note deleted." });
 }

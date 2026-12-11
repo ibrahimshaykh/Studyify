@@ -3,31 +3,33 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
-const findByIdMock = vi.fn();
-vi.mock("@/models/note.model", () => ({ Note: { findById: (...args: unknown[]) => findByIdMock(...args) } }));
+const findOneMock = vi.fn();
+vi.mock("@/models/note.model", () => ({ Note: { findOne: (...args: unknown[]) => findOneMock(...args) } }));
 
 const sendMock = vi.fn();
 vi.mock("@/inngest/client", () => ({
   inngest: { send: (...args: unknown[]) => sendMock(...args) },
-  NOTE_UPLOADED_EVENT: "note/uploaded",
+  NOTE_INGEST_REQUESTED: "note/ingest.requested",
 }));
 
 import { auth } from "@clerk/nextjs/server";
 import { POST } from "./route";
 
+const ID = "507f1f77bcf86cd799439011";
 function ctx(id: string) {
   return { params: Promise.resolve({ id }) };
 }
-
 function req() {
   return new Request("http://localhost", { method: "POST" });
 }
-
-function failedNote(overrides: Record<string, unknown> = {}) {
+function makeNote(overrides: Record<string, unknown> = {}) {
   return {
-    _id: { toString: () => "507f1f77bcf86cd799439011" },
+    _id: { toString: () => ID },
     userId: "user_123",
     status: "failed",
+    chunkCount: 0,
+    errorCode: "FETCH_FAILED",
+    errorMessage: "boom",
     save: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
@@ -41,60 +43,71 @@ describe("POST /api/notes/[id]/retry", () => {
 
   it("returns 401 when unauthenticated", async () => {
     vi.mocked(auth).mockResolvedValue({ userId: null } as never);
-    const res = await POST(req(), ctx("507f1f77bcf86cd799439011"));
-    expect(res.status).toBe(401);
+    expect((await POST(req(), ctx(ID))).status).toBe(401);
   });
 
   it("returns 400 for a malformed note id", async () => {
-    const res = await POST(req(), ctx("bad-id"));
-    expect(res.status).toBe(400);
+    expect((await POST(req(), ctx("bad-id"))).status).toBe(400);
   });
 
-  it("returns 404 when the note doesn't exist", async () => {
-    findByIdMock.mockResolvedValue(null);
-    const res = await POST(req(), ctx("507f1f77bcf86cd799439011"));
+  it("returns 404 (not 403) when the note isn't the caller's; looks up by id AND userId", async () => {
+    findOneMock.mockResolvedValue(null);
+    const res = await POST(req(), ctx(ID));
     expect(res.status).toBe(404);
-  });
-
-  it("returns 403 when the note belongs to another user", async () => {
-    findByIdMock.mockResolvedValue(failedNote({ userId: "someone_else" }));
-    const res = await POST(req(), ctx("507f1f77bcf86cd799439011"));
-    expect(res.status).toBe(403);
-  });
-
-  it("returns 400 when the note isn't in the failed state", async () => {
-    findByIdMock.mockResolvedValue(failedNote({ status: "ready" }));
-    const res = await POST(req(), ctx("507f1f77bcf86cd799439011"));
-    expect(res.status).toBe(400);
+    expect(findOneMock).toHaveBeenCalledWith({ _id: ID, userId: "user_123" });
     expect(sendMock).not.toHaveBeenCalled();
   });
 
-  it("flips the note to processing and re-sends the uploaded event", async () => {
-    const note = failedNote();
-    findByIdMock.mockResolvedValue(note);
+  it("returns 409 for a ready note that has chunks", async () => {
+    findOneMock.mockResolvedValue(makeNote({ status: "ready", chunkCount: 12 }));
+    const res = await POST(req(), ctx(ID));
+    expect(res.status).toBe(409);
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 409 for a processing note", async () => {
+    findOneMock.mockResolvedValue(makeNote({ status: "processing" }));
+    expect((await POST(req(), ctx(ID))).status).toBe(409);
+  });
+
+  it("failed: flips to processing/queued, clears errors, sends reason retry", async () => {
+    const note = makeNote();
+    findOneMock.mockResolvedValue(note);
     sendMock.mockResolvedValue(undefined);
 
-    const res = await POST(req(), ctx("507f1f77bcf86cd799439011"));
+    const res = await POST(req(), ctx(ID));
 
     expect(res.status).toBe(200);
     expect(note.status).toBe("processing");
-    expect(note.save).toHaveBeenCalled();
+    expect((note as Record<string, unknown>).stage).toBe("queued");
+    expect(note.errorCode).toBeUndefined();
+    expect(note.errorMessage).toBeUndefined();
     expect(sendMock).toHaveBeenCalledWith({
-      name: "note/uploaded",
-      data: { noteId: "507f1f77bcf86cd799439011" },
+      name: "note/ingest.requested",
+      data: { noteId: ID, userId: "user_123", reason: "retry" },
     });
   });
 
-  it("flips the note back to failed and returns 500 when the event can't be queued", async () => {
-    const note = failedNote();
-    findByIdMock.mockResolvedValue(note);
+  it("ready with chunkCount 0 is retryable and stays ready", async () => {
+    const note = makeNote({ status: "ready", chunkCount: 0, errorCode: undefined, errorMessage: undefined });
+    findOneMock.mockResolvedValue(note);
+    sendMock.mockResolvedValue(undefined);
+    const res = await POST(req(), ctx(ID));
+    expect(res.status).toBe(200);
+    expect(note.status).toBe("ready");
+    expect(sendMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores failed state and returns 500 when the event can't be queued", async () => {
+    const note = makeNote();
+    findOneMock.mockResolvedValue(note);
     sendMock.mockRejectedValue(new Error("inngest down"));
 
-    const res = await POST(req(), ctx("507f1f77bcf86cd799439011"));
+    const res = await POST(req(), ctx(ID));
 
     expect(res.status).toBe(500);
     expect(note.status).toBe("failed");
-    // Two saves: processing first, then back to failed after the send error.
+    expect(note.errorCode).toBe("FETCH_FAILED");
     expect(note.save).toHaveBeenCalledTimes(2);
   });
 });

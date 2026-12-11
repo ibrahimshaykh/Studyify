@@ -67,6 +67,17 @@ export async function POST(request: Request) {
     return errorJson("FORBIDDEN", "That file doesn't belong to you.", 403);
   }
 
+  await connectDB();
+
+  // Idempotent: a retried request for a blob that already has a note returns
+  // that note. The blob belongs to it, so it must never be discarded here.
+  const already = await Note.findOne({ userId, storageKey: blob.url });
+  if (already) {
+    const { extractedText: _x, ...safeExisting } = already.toObject();
+    void _x;
+    return NextResponse.json({ note: safeExisting });
+  }
+
   // Past this point the blob exists and is the caller's: clean it up on rejection.
   const discardBlob = async () => {
     try {
@@ -80,8 +91,6 @@ export async function POST(request: Request) {
     await discardBlob();
     return errorJson("FILE_TOO_LARGE", "Files must be 50MB or smaller.", 413);
   }
-
-  await connectDB();
 
   const existing = await Note.find({ userId }).select("sizeBytes");
   const used = existing.reduce((sum, n) => sum + n.sizeBytes, 0);

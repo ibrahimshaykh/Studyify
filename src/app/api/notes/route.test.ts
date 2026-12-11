@@ -23,9 +23,12 @@ vi.mock("@vercel/blob", () => {
 
 const createMock = vi.fn();
 const findMock = vi.fn();
+const findOneMock = vi.fn();
 const noteSaveMock = vi.fn().mockResolvedValue(undefined);
 vi.mock("@/models/note.model", () => ({
-  Note: { create: (...args: unknown[]) => createMock(...args), find: (...args: unknown[]) => findMock(...args) },
+  Note: { create: (...args: unknown[]) => createMock(...args), find: (...args: unknown[]) => findMock(...args),
+    findOne: (...args: unknown[]) => findOneMock(...args),
+  },
 }));
 
 import { auth } from "@clerk/nextjs/server";
@@ -66,6 +69,8 @@ describe("POST /api/notes", () => {
     vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
     vi.mocked(notesRatelimit.limit).mockResolvedValue({ success: true } as never);
     findMock.mockReturnValue({ select: vi.fn().mockResolvedValue([]) });
+    findOneMock.mockReset();
+    findOneMock.mockResolvedValue(null);
     createMock.mockReset();
     sendMock.mockReset();
     sendMock.mockResolvedValue(undefined);
@@ -76,6 +81,19 @@ describe("POST /api/notes", () => {
     headMock.mockResolvedValue({ url: BLOB_URL, pathname: goodBody.pathname, size: 1000 });
     delMock.mockReset();
     delMock.mockResolvedValue(undefined);
+  });
+
+  it("is idempotent: an existing note for the same blob returns 200 and never discards the blob", async () => {
+    findOneMock.mockResolvedValue({ toObject: () => ({ _id: "n1", title: "lecture", extractedText: "x" }) });
+    const res = await POST(makeRequest(goodBody));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.note._id).toBe("n1");
+    expect(body.note.extractedText).toBeUndefined();
+    expect(findOneMock).toHaveBeenCalledWith({ userId: "user_123", storageKey: BLOB_URL });
+    expect(createMock).not.toHaveBeenCalled();
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(delMock).not.toHaveBeenCalled();
   });
 
   it("returns 401 when unauthenticated", async () => {
