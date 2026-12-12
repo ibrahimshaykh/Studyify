@@ -104,13 +104,14 @@ export async function POST(request: Request) {
 
   const noteIds = body.noteIds ?? (conversation.noteIds ?? []).map(String);
 
+  const owner = userId; // narrowed const: closures lose the null-check on `userId`
   async function runRetrieval() {
     let citations: Citation[] = [];
     let texts = new Map<string, string>();
     let retrievalUnavailable = false;
     if (intent !== "chitchat") {
       try {
-        ({ citations, texts } = await retrieveWithTexts({ userId, query, noteIds, k: RETRIEVE_K }));
+        ({ citations, texts } = await retrieveWithTexts({ userId: owner, query, noteIds, k: RETRIEVE_K }));
       } catch (err) {
         if (!(err instanceof RetrievalUnavailableError)) throw err;
         console.warn("[chat] retrieval unavailable", err);
@@ -119,7 +120,7 @@ export async function POST(request: Request) {
       if (intent === "followup" && citations.length === 0) {
         // Reused citations are re-checked (deleted / out-of-scope notes dropped, survivors renumbered).
         // Chunk texts can't be re-loaded here, so the stored snippets stand in for them.
-        citations = await revalidateCitations(userId, await lastCitations(conversationId, userId), noteIds);
+        citations = await revalidateCitations(owner, await lastCitations(conversationId, owner), noteIds);
         texts = new Map(citations.map((c) => [c.id, c.snippet]));
       }
     }

@@ -56,7 +56,7 @@ describe("connectDB", () => {
     process.env.MONGODB_DNS_SERVERS = "not-an-ip";
     const dns = await import("node:dns");
     const mongoose = (await import("mongoose")).default;
-    (dns.setServers as any).mockImplementationOnce(() => {
+    vi.mocked(dns.setServers).mockImplementationOnce(() => {
       throw new TypeError("Invalid IP address: not-an-ip");
     });
     const { connectDB } = await import("./db");
@@ -93,7 +93,7 @@ describe("connectDB", () => {
     const dns = await import("node:dns");
     const { connectDB } = await import("./db");
     await connectDB();
-    delete (globalThis as any)._mongooseConn;
+    delete (globalThis as { _mongooseConn?: unknown })._mongooseConn;
     await connectDB();
     expect(dns.setServers).toHaveBeenCalledTimes(1);
   });
