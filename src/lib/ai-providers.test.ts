@@ -3,7 +3,14 @@ import { streamText, APICallError, RetryError } from "ai";
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { chatComplete, listModels, toUserMessage } from "./ai-providers";
-import { getChatModel, AiNotConfiguredError, isModelId, ROUTER_MODEL_ID, __setModelFactoryForTests } from "./ai/models";
+import {
+  getChatModel,
+  AiNotConfiguredError,
+  isModelId,
+  ROUTER_MODEL_ID,
+  __setModelFactoryForTests,
+  type ProviderName,
+} from "./ai/models";
 
 const USAGE = {
   inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
@@ -43,8 +50,8 @@ const textParts = (...deltas: string[]): LanguageModelV4StreamPart[] => [
   { type: "finish", finishReason: FINISH, usage: USAGE },
 ];
 
-/** Installs mock models: `groq` / `cerebras` keyed by provider, records which provider model ids were requested. */
-function installModels(models: { groq?: MockLanguageModelV4; cerebras?: MockLanguageModelV4 }) {
+/** Installs mock models: `groq` / `cloudflare` keyed by provider, records which provider model ids were requested. */
+function installModels(models: Partial<Record<ProviderName, MockLanguageModelV4>>) {
   const requested: Array<[string, string]> = [];
   __setModelFactoryForTests((provider, providerModelId) => {
     requested.push([provider, providerModelId]);
@@ -55,9 +62,21 @@ function installModels(models: { groq?: MockLanguageModelV4; cerebras?: MockLang
   return requested;
 }
 
+function setCloudflare() {
+  process.env.CLOUDFLARE_ACCOUNT_ID = "acc";
+  process.env.CLOUDFLARE_API_TOKEN = "c";
+}
+
+function clearCloudflare() {
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
+  delete process.env.CLOUDFLARE_API_TOKEN;
+}
+
 function clearKeys() {
   delete process.env.GROQ_API_KEY;
-  delete process.env.CEREBRAS_API_KEY;
+  delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  delete process.env.GEMINI_FALLBACK_MODEL;
+  clearCloudflare();
 }
 
 describe("listModels", () => {
@@ -74,8 +93,13 @@ describe("listModels", () => {
     expect(listModels().every((m) => m.available === true)).toBe(true);
   });
 
-  it("marks models available when only CEREBRAS_API_KEY is set", () => {
-    process.env.CEREBRAS_API_KEY = "test-key";
+  it("marks models available when only the Cloudflare account id and token are set", () => {
+    setCloudflare();
+    expect(listModels().every((m) => m.available === true)).toBe(true);
+  });
+
+  it("marks models available when only the Gemini key is set", () => {
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY = "test-key";
     expect(listModels().every((m) => m.available === true)).toBe(true);
   });
 });
@@ -98,33 +122,33 @@ describe("models", () => {
     expect(() => getChatModel("qwen-3.8-27b")).toThrow(AiNotConfiguredError);
   });
 
-  it("maps Groq ids to their Cerebras equivalents for the fallback", async () => {
+  it("maps Groq ids to their Cloudflare equivalents for the fallback", async () => {
     process.env.GROQ_API_KEY = "g";
-    process.env.CEREBRAS_API_KEY = "c";
-    const requested = installModels({ groq: failingGenerateModel(apiError(429)), cerebras: textModel("ok") });
+    setCloudflare();
+    const requested = installModels({ groq: failingGenerateModel(apiError(429)), cloudflare: textModel("ok") });
     getChatModel("qwen-3.8-27b");
     getChatModel("gpt-oss-120b");
     expect(requested).toEqual([
       ["groq", "qwen/qwen3.8-27b"],
-      ["cerebras", "qwen-3.8-27b"],
+      ["cloudflare", "@cf/qwen/qwen3.8-27b"],
       ["groq", "openai/gpt-oss-120b"],
-      ["cerebras", "gpt-oss-120b"],
+      ["cloudflare", "@cf/openai/gpt-oss-120b"],
     ]);
   });
 
-  it("uses Cerebras alone when only CEREBRAS_API_KEY is set", async () => {
-    process.env.CEREBRAS_API_KEY = "c";
-    const requested = installModels({ cerebras: textModel("from cerebras") });
+  it("uses Cloudflare alone when only the Cloudflare credentials are set", async () => {
+    setCloudflare();
+    const requested = installModels({ cloudflare: textModel("from cloudflare") });
     const text = await chatComplete("gpt-oss-120b", [{ role: "user", content: "hi" }]);
-    expect(text).toBe("from cerebras");
-    expect(requested).toEqual([["cerebras", "gpt-oss-120b"]]);
+    expect(text).toBe("from cloudflare");
+    expect(requested).toEqual([["cloudflare", "@cf/openai/gpt-oss-120b"]]);
   });
 });
 
 describe("chatComplete", () => {
   beforeEach(() => {
     process.env.GROQ_API_KEY = "g";
-    process.env.CEREBRAS_API_KEY = "c";
+    setCloudflare();
   });
   afterEach(() => {
     clearKeys();
@@ -133,25 +157,25 @@ describe("chatComplete", () => {
 
   it("chatComplete returns text from the primary", async () => {
     const groq = textModel("The answer is 42.");
-    const cerebras = textModel("unused");
-    installModels({ groq, cerebras });
+    const cloudflare = textModel("unused");
+    installModels({ groq, cloudflare });
     const result = await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]);
     expect(result).toBe("The answer is 42.");
-    expect(cerebras.doGenerateCalls).toHaveLength(0);
+    expect(cloudflare.doGenerateCalls).toHaveLength(0);
   });
 
   it("falls back to the secondary when the primary throws before any output", async () => {
     const groq = failingGenerateModel(apiError(429, "rate limited"));
-    const cerebras = textModel("Fallback answer.");
-    installModels({ groq, cerebras });
+    const cloudflare = textModel("Fallback answer.");
+    installModels({ groq, cloudflare });
     const result = await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]);
     expect(result).toBe("Fallback answer.");
-    expect(cerebras.doGenerateCalls).toHaveLength(1);
+    expect(cloudflare.doGenerateCalls).toHaveLength(1);
   });
 
   it("passes system, temperature, maxTokens and JSON mode through to the model", async () => {
     const groq = textModel('{"questions":[]}');
-    installModels({ groq, cerebras: textModel("unused") });
+    installModels({ groq, cloudflare: textModel("unused") });
     await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], {
       system: "Be terse.",
       temperature: 0.6,
@@ -167,7 +191,7 @@ describe("chatComplete", () => {
 
   it("uses the default study-assistant system prompt and no JSON mode by default", async () => {
     const groq = textModel("plain");
-    installModels({ groq, cerebras: textModel("unused") });
+    installModels({ groq, cloudflare: textModel("unused") });
     await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]);
     const call = groq.doGenerateCalls[0];
     expect(call.prompt[0]).toMatchObject({ role: "system" });
@@ -176,14 +200,14 @@ describe("chatComplete", () => {
   });
 
   it("throws when the model returns an empty response", async () => {
-    installModels({ groq: textModel(""), cerebras: textModel("unused") });
+    installModels({ groq: textModel(""), cloudflare: textModel("unused") });
     await expect(chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }])).rejects.toThrow(
       /empty response/i
     );
   });
 
   it("rejects an unknown model id", async () => {
-    installModels({ groq: textModel("x"), cerebras: textModel("x") });
+    installModels({ groq: textModel("x"), cloudflare: textModel("x") });
     await expect(chatComplete("gpt-4", [{ role: "user", content: "hi" }])).rejects.toThrow(/unknown model/i);
   });
 
@@ -197,7 +221,7 @@ describe("chatComplete", () => {
   it("surfaces a friendly message, not the raw provider text, when every provider fails", async () => {
     installModels({
       groq: failingGenerateModel(apiError(401, "raw groq secret detail")),
-      cerebras: failingGenerateModel(apiError(401, "raw cerebras secret detail")),
+      cloudflare: failingGenerateModel(apiError(401, "raw cloudflare secret detail")),
     });
     const err = await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]).catch((e) => e);
     expect(err).toBeInstanceOf(Error);
@@ -209,7 +233,7 @@ describe("chatComplete", () => {
 describe("getChatModel streaming fallback", () => {
   beforeEach(() => {
     process.env.GROQ_API_KEY = "g";
-    process.env.CEREBRAS_API_KEY = "c";
+    setCloudflare();
   });
   afterEach(() => {
     clearKeys();
@@ -229,12 +253,12 @@ describe("getChatModel streaming fallback", () => {
 
   it("stream fallback: primary error before first text delta → secondary text is streamed", async () => {
     const groq = streamModel([{ type: "stream-start", warnings: [] }, { type: "error", error: apiError(429) }]);
-    const cerebras = streamModel(textParts("Hello", " world"));
-    installModels({ groq, cerebras });
+    const cloudflare = streamModel(textParts("Hello", " world"));
+    installModels({ groq, cloudflare });
     const { text, errors } = await collect(getChatModel("qwen-3.8-27b"));
     expect(text).toBe("Hello world");
     expect(errors).toEqual([]);
-    expect(cerebras.doStreamCalls).toHaveLength(1);
+    expect(cloudflare.doStreamCalls).toHaveLength(1);
   });
 
   it("stream fallback: primary doStream throwing → secondary text is streamed", async () => {
@@ -243,8 +267,8 @@ describe("getChatModel streaming fallback", () => {
         throw apiError(503);
       },
     });
-    const cerebras = streamModel(textParts("Backup"));
-    installModels({ groq, cerebras });
+    const cloudflare = streamModel(textParts("Backup"));
+    installModels({ groq, cloudflare });
     const { text, errors } = await collect(getChatModel("qwen-3.8-27b"));
     expect(text).toBe("Backup");
     expect(errors).toEqual([]);
@@ -257,21 +281,21 @@ describe("getChatModel streaming fallback", () => {
       { type: "text-delta", id: "t1", delta: "Hi" },
       { type: "error", error: apiError(429) },
     ]);
-    const cerebras = streamModel(textParts("SHOULD NOT APPEAR"));
-    installModels({ groq, cerebras });
+    const cloudflare = streamModel(textParts("SHOULD NOT APPEAR"));
+    installModels({ groq, cloudflare });
     const { text, errors } = await collect(getChatModel("qwen-3.8-27b"));
     expect(text).toBe("Hi");
     expect(errors).toHaveLength(1);
-    expect(cerebras.doStreamCalls).toHaveLength(0);
+    expect(cloudflare.doStreamCalls).toHaveLength(0);
   });
 
   it("stream: passes the primary through untouched when it succeeds", async () => {
     const groq = streamModel(textParts("All", " good"));
-    const cerebras = streamModel(textParts("unused"));
-    installModels({ groq, cerebras });
+    const cloudflare = streamModel(textParts("unused"));
+    installModels({ groq, cloudflare });
     const { text } = await collect(getChatModel("qwen-3.8-27b"));
     expect(text).toBe("All good");
-    expect(cerebras.doStreamCalls).toHaveLength(0);
+    expect(cloudflare.doStreamCalls).toHaveLength(0);
   });
 });
 
@@ -279,7 +303,7 @@ describe("fallback hardening", () => {
   const PARAMS = { prompt: [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }] };
   beforeEach(() => {
     process.env.GROQ_API_KEY = "g";
-    process.env.CEREBRAS_API_KEY = "c";
+    setCloudflare();
   });
   afterEach(() => {
     clearKeys();
@@ -290,30 +314,30 @@ describe("fallback hardening", () => {
 
   it("logs provider and statusCode (no message text) when the fallback triggers", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    installModels({ groq: failingGenerateModel(apiError(429, "secret message text")), cerebras: textModel("ok") });
+    installModels({ groq: failingGenerateModel(apiError(429, "secret message text")), cloudflare: textModel("ok") });
     await getChatModel("qwen-3.8-27b").doGenerate(PARAMS);
-    expect(warn).toHaveBeenCalledWith("[ai] fallback", { provider: "groq", statusCode: 429 });
+    expect(warn).toHaveBeenCalledWith("[ai] fallback", { from: "groq", to: "cloudflare", statusCode: 429 });
     expect(JSON.stringify(warn.mock.calls)).not.toContain("secret message text");
   });
 
   it("generate: an aborted signal does not trigger the fallback", async () => {
     const ac = new AbortController();
     ac.abort();
-    const cerebras = textModel("unused");
-    installModels({ groq: failingGenerateModel(new Error("aborted")), cerebras });
+    const cloudflare = textModel("unused");
+    installModels({ groq: failingGenerateModel(new Error("aborted")), cloudflare });
     await expect(
       getChatModel("qwen-3.8-27b").doGenerate({ ...PARAMS, abortSignal: ac.signal })
     ).rejects.toThrow("aborted");
-    expect(cerebras.doGenerateCalls).toHaveLength(0);
+    expect(cloudflare.doGenerateCalls).toHaveLength(0);
   });
 
   it("stream: an aborted signal does not trigger the fallback", async () => {
     const ac = new AbortController();
     ac.abort();
-    const cerebras = streamModel(textParts("unused"));
+    const cloudflare = streamModel(textParts("unused"));
     installModels({
       groq: streamModel([{ type: "stream-start", warnings: [] }, { type: "error", error: new Error("aborted") }]),
-      cerebras,
+      cloudflare,
     });
     const { stream } = await getChatModel("qwen-3.8-27b").doStream({ ...PARAMS, abortSignal: ac.signal });
     const types: string[] = [];
@@ -324,7 +348,7 @@ describe("fallback hardening", () => {
       types.push(r.value.type);
     }
     expect(types).toContain("error");
-    expect(cerebras.doStreamCalls).toHaveLength(0);
+    expect(cloudflare.doStreamCalls).toHaveLength(0);
   });
 
   it("stream: the abandoned primary reader is cancelled when falling back", async () => {
@@ -340,12 +364,12 @@ describe("fallback hardening", () => {
         }),
       }),
     });
-    const cerebras = streamModel(textParts("Backup"));
-    installModels({ groq: primary, cerebras });
+    const cloudflare = streamModel(textParts("Backup"));
+    installModels({ groq: primary, cloudflare });
     vi.spyOn(console, "warn").mockImplementation(() => {});
     await getChatModel("qwen-3.8-27b").doStream(PARAMS);
     expect(cancel).toHaveBeenCalledTimes(1);
-    expect(cerebras.doStreamCalls).toHaveLength(1);
+    expect(cloudflare.doStreamCalls).toHaveLength(1);
   });
 
   it("stream: a downstream cancel is forwarded to the primary stream", async () => {
@@ -361,7 +385,7 @@ describe("fallback hardening", () => {
         }),
       }),
     });
-    installModels({ groq: primary, cerebras: streamModel(textParts("unused")) });
+    installModels({ groq: primary, cloudflare: streamModel(textParts("unused")) });
     const { stream } = await getChatModel("qwen-3.8-27b").doStream(PARAMS);
     const reader = stream.getReader();
     await reader.read();
@@ -369,25 +393,27 @@ describe("fallback hardening", () => {
     expect(cancel).toHaveBeenCalledWith("user left");
   });
 
-  it("chatComplete JSON mode reaches the Cerebras fallback model call", async () => {
+  it("chatComplete JSON mode reaches the Cloudflare fallback model call", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const cerebras = textModel("{}");
-    installModels({ groq: failingGenerateModel(apiError(429)), cerebras });
+    const cloudflare = textModel("{}");
+    installModels({ groq: failingGenerateModel(apiError(429)), cloudflare });
     await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], {
       responseFormat: { type: "json_object" },
     });
-    expect(cerebras.doGenerateCalls[0].responseFormat).toEqual({ type: "json" });
+    expect(cloudflare.doGenerateCalls[0].responseFormat).toEqual({ type: "json" });
   });
 
-  it("chatComplete retries at most once (maxRetries: 1)", async () => {
+  it("chatComplete does not re-run the chain once every provider failed (each provider tried once)", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const groq = failingGenerateModel(apiError(503));
-    installModels({ groq, cerebras: failingGenerateModel(apiError(503)) });
+    const cloudflare = failingGenerateModel(apiError(503));
+    installModels({ groq, cloudflare });
     const p = chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]).catch((e) => e);
     await vi.advanceTimersByTimeAsync(60_000);
     await p;
-    expect(groq.doGenerateCalls).toHaveLength(2);
+    expect(groq.doGenerateCalls).toHaveLength(1);
+    expect(cloudflare.doGenerateCalls).toHaveLength(1);
   });
 });
 
@@ -402,7 +428,7 @@ describe("toUserMessage", () => {
 
   it("toUserMessage maps 401 → key rejected", () => {
     expect(toUserMessage(apiError(401))).toBe(
-      "The AI API key was rejected. Check GROQ_API_KEY (and CEREBRAS_API_KEY) on the server."
+      "The AI API key was rejected. Check the AI provider keys on the server."
     );
     expect(toUserMessage(apiError(403))).toMatch(/key was rejected/);
   });
@@ -457,27 +483,27 @@ describe("model rollout (picker ids, labels, providers, reasoning effort)", () =
     expect(requested).toEqual([["groq", "qwen/qwen3.8-27b"]]);
   });
 
-  it("router uses openai/gpt-oss-20b on Groq with no Cerebras fallback", () => {
+  it("router uses openai/gpt-oss-20b on Groq with no Cloudflare fallback", () => {
     process.env.GROQ_API_KEY = "g";
-    process.env.CEREBRAS_API_KEY = "c";
-    const requested = installModels({ groq: textModel("ok"), cerebras: textModel("ok") });
+    setCloudflare();
+    const requested = installModels({ groq: textModel("ok"), cloudflare: textModel("ok") });
     getChatModel(ROUTER_MODEL_ID);
     expect(requested).toEqual([["groq", "openai/gpt-oss-20b"]]);
   });
 
-  it("sends reasoningEffort low to GPT-OSS on both providers, never to Qwen", async () => {
+  it("sends reasoningEffort low to GPT-OSS on Groq and Cloudflare, never to Qwen on Groq", async () => {
     process.env.GROQ_API_KEY = "g";
-    process.env.CEREBRAS_API_KEY = "c";
+    setCloudflare();
     const groq = failingGenerateModel(apiError(500));
-    const cerebras = textModel("ok");
-    installModels({ groq, cerebras });
+    const cloudflare = textModel("ok");
+    installModels({ groq, cloudflare });
     await getChatModel("gpt-oss-120b").doGenerate(call);
     expect(groq.doGenerateCalls[0].providerOptions).toMatchObject({ groq: { reasoningEffort: "low" } });
-    expect(cerebras.doGenerateCalls[0].providerOptions).toMatchObject({ cerebras: { reasoningEffort: "low" } });
+    expect(cloudflare.doGenerateCalls[0].providerOptions).toMatchObject({ cloudflare: { reasoningEffort: "low" } });
 
     const qGroq = textModel("ok");
     installModels({ groq: qGroq });
-    delete process.env.CEREBRAS_API_KEY;
+    clearCloudflare();
     await getChatModel("qwen-3.8-27b").doGenerate(call);
     expect(JSON.stringify(qGroq.doGenerateCalls[0].providerOptions ?? {})).not.toContain("reasoningEffort");
   });

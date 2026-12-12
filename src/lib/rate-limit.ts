@@ -24,7 +24,7 @@ function createLazyRatelimit(
 // upload (OCR + text extraction, both CPU/IO heavy) had no rate limit at all.
 export const notesRatelimit = createLazyRatelimit("ratelimit:notes", 20, "15 m");
 
-// 30 chat messages per 15 minutes per user — protects the shared Groq/Cerebras
+// 30 chat messages per 15 minutes per user — protects the shared Groq/Cloudflare/Gemini
 // API key budget, mirroring the old app's aiLimiter.
 export const chatRatelimit = createLazyRatelimit("ratelimit:chat", 30, "15 m");
 

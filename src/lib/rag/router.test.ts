@@ -122,7 +122,6 @@ describe("classifyWithModel", () => {
 
   it("parses structured output from the model and sends truncated history", async () => {
     vi.stubEnv("GROQ_API_KEY", "k");
-    vi.stubEnv("CEREBRAS_API_KEY", "");
     const model = new MockLanguageModelV4({
       doGenerate: async () => ({
         content: [{ type: "text", text: JSON.stringify({ intent: "followup", standaloneQuery: "mitosis simply" }) }],

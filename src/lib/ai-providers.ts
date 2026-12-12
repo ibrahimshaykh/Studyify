@@ -5,6 +5,7 @@ import {
   isAiConfigured,
   resolveModelId,
   AiNotConfiguredError,
+  AiChainError,
   type ModelId,
 } from "./ai/models";
 
@@ -31,9 +32,10 @@ export function listModels(): ModelInfo[] {
 }
 
 const MSG_BUSY = "The AI is busy right now (rate limit). Please wait a few seconds and try again.";
-const MSG_KEY = "The AI API key was rejected. Check GROQ_API_KEY (and CEREBRAS_API_KEY) on the server.";
+const MSG_KEY = "The AI API key was rejected. Check the AI provider keys on the server.";
 const MSG_MODEL = "That model isn't available right now. Try a different model from the dropdown.";
 const MSG_GENERIC = "The AI request failed. Please try again.";
+const MSG_BLOCKED = "The AI couldn't answer that request. Try rephrasing it.";
 const MSG_EMPTY = "The model returned an empty response. Try again.";
 const MSG_UNKNOWN_MODEL = "Unknown model selected.";
 
@@ -54,6 +56,12 @@ class AiUserError extends Error {}
  */
 export function toUserMessage(err: unknown): string {
   if (err instanceof AiNotConfiguredError || err instanceof AiUserError) return err.message;
+  if (err instanceof AiChainError) {
+    if (err.kind === "rate-limit") return MSG_BUSY;
+    if (err.kind === "unavailable") return MSG_KEY;
+    if (err.kind === "blocked") return MSG_BLOCKED;
+    return mapProviderError(err.statusCode, "") ?? MSG_GENERIC;
+  }
   // AI SDK RetryError wraps the real failure in `lastError`.
   const inner = (err as { lastError?: unknown } | null)?.lastError;
   const e = (inner ?? err) as { statusCode?: number; status?: number; message?: string } | null;
@@ -78,7 +86,7 @@ export async function chatComplete(
     if (!resolved) throw new AiUserError(MSG_UNKNOWN_MODEL);
     let model = getChatModel(resolved);
     if (options.responseFormat?.type === "json_object") {
-      // No schema → Groq and Cerebras both send `response_format: { type: "json_object" }`.
+      // No schema → Groq and Cloudflare send `response_format: { type: "json_object" }`; Gemini a JSON mime type.
       model = wrapLanguageModel({
         model,
         middleware: defaultSettingsMiddleware({ settings: { responseFormat: { type: "json" } } }),

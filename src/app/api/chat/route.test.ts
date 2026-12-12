@@ -132,7 +132,9 @@ function userTexts(rest: ReturnType<typeof sentPrompt>["rest"]): string[] {
 beforeEach(() => {
   vi.clearAllMocks();
   process.env.GROQ_API_KEY = "test-groq";
-  delete process.env.CEREBRAS_API_KEY;
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
   vi.mocked(auth).mockResolvedValue({ userId: USER } as never);
   vi.mocked(chatRatelimit.limit).mockResolvedValue({ success: true } as never);
   vi.mocked(getOrCreateConversation).mockResolvedValue({
