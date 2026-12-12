@@ -1,6 +1,7 @@
 // src/lib/analytics/aggregate.ts
 import { Note } from "@/models/note.model";
 import { Conversation } from "@/models/conversation.model";
+import { ChatMessage } from "@/models/chat-message.model";
 import { Summary } from "@/models/summary.model";
 import { Quiz } from "@/models/quiz.model";
 import { Chunk } from "@/models/chunk.model";
@@ -38,27 +39,28 @@ export async function getNoteStats(userId: string) {
 }
 
 export async function getConversationStats(userId: string) {
-  const [result] = await Conversation.aggregate([
-    { $match: { userId } },
-    {
-      $facet: {
-        totals: [
-          { $project: { messageCount: { $size: { $ifNull: ["$messages", []] } } } },
-          { $group: { _id: null, count: { $sum: 1 }, messages: { $sum: "$messageCount" } } },
-        ],
-        daily: [
-          { $match: { createdAt: { $gte: startOfWindow(ACTIVITY_WINDOW_DAYS) } } },
-          { $group: { _id: dayGroup("createdAt"), count: { $sum: 1 } } },
-        ],
-        // Streak counts a conversation as "active" on any day it was updated, not just created.
-        activeDays: [{ $group: { _id: dayGroup("updatedAt") } }],
+  // Messages live in ChatMessage now; Conversation.messages is a legacy array kept only for migration.
+  const [[result], messages] = await Promise.all([
+    Conversation.aggregate([
+      { $match: { userId } },
+      {
+        $facet: {
+          totals: [{ $group: { _id: null, count: { $sum: 1 } } }],
+          daily: [
+            { $match: { createdAt: { $gte: startOfWindow(ACTIVITY_WINDOW_DAYS) } } },
+            { $group: { _id: dayGroup("createdAt"), count: { $sum: 1 } } },
+          ],
+          // Streak counts a conversation as "active" on any day it was updated, not just created.
+          activeDays: [{ $group: { _id: dayGroup("updatedAt") } }],
+        },
       },
-    },
+    ]),
+    ChatMessage.countDocuments({ userId }),
   ]);
 
   return {
     count: result.totals[0]?.count ?? 0,
-    messages: result.totals[0]?.messages ?? 0,
+    messages,
     daily: result.daily as DailyBucket,
     activeDays: (result.activeDays as { _id: string }[]).map((d) => d._id),
   };
