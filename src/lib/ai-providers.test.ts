@@ -403,7 +403,7 @@ describe("fallback hardening", () => {
     expect(cloudflare.doGenerateCalls[0].responseFormat).toEqual({ type: "json" });
   });
 
-  it("chatComplete does not re-run the chain once every provider failed (each provider tried once)", async () => {
+  it("chatComplete re-runs the chain only once (the chain-level retry; the SDK's own retries never re-run it)", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const groq = failingGenerateModel(apiError(503));
@@ -412,8 +412,8 @@ describe("fallback hardening", () => {
     const p = chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]).catch((e) => e);
     await vi.advanceTimersByTimeAsync(60_000);
     await p;
-    expect(groq.doGenerateCalls).toHaveLength(1);
-    expect(cloudflare.doGenerateCalls).toHaveLength(1);
+    expect(groq.doGenerateCalls).toHaveLength(2);
+    expect(cloudflare.doGenerateCalls).toHaveLength(2);
   });
 });
 

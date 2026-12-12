@@ -21,9 +21,26 @@ const FINISH = { unified: "stop" as const, raw: undefined };
 const BLOCKED = { unified: "content-filter" as const, raw: "SAFETY" };
 const CALL = { prompt: [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }] };
 
-function apiError(statusCode: number, message = "provider said no", responseBody?: string) {
-  return new APICallError({ message, url: "https://example.test", requestBodyValues: {}, statusCode, responseBody });
+function apiError(statusCode: number, message = "provider said no", responseBody?: string, responseHeaders?: Record<string, string>) {
+  return new APICallError({ message, url: "https://example.test", requestBodyValues: {}, statusCode, responseBody, responseHeaders });
 }
+
+/** A 429 whose reset headers say it resets in `seconds`. */
+const limited = (seconds: number, header = "retry-after") => apiError(429, "limited", undefined, { [header]: String(seconds) });
+
+const geminiLimited = (delay: string) =>
+  apiError(
+    429,
+    "Quota exceeded",
+    JSON.stringify({
+      error: {
+        code: 429,
+        message: "Quota exceeded",
+        status: "RESOURCE_EXHAUSTED",
+        details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: delay }],
+      },
+    }),
+  );
 
 const textModel = (text: string) =>
   new MockLanguageModelV4({
@@ -222,7 +239,7 @@ describe("three-provider chain: falling back", () => {
     expect(errors).toEqual([]);
   });
 
-  it("all three 429 -> one rate-limit chain error, user sees the busy message", async () => {
+  it("all three 429 -> one rate-limit chain error, user sees the limit message", async () => {
     install({ groq: failing(apiError(429)), cloudflare: failing(apiError(429)), gemini: failing(apiError(429)) });
     const err = await Promise.resolve(getChatModel("qwen-3.8-27b").doGenerate(CALL)).catch((e) => e);
     expect(err).toBeInstanceOf(AiChainError);
@@ -233,7 +250,9 @@ describe("three-provider chain: falling back", () => {
       ["cloudflare", "rate-limit"],
       ["gemini", "rate-limit"],
     ]);
-    expect(toUserMessage(err)).toMatch(/^The AI is busy right now/);
+    expect(err.modelId).toBe("qwen-3.8-27b");
+    expect(err.resetAt).toBeUndefined();
+    expect(toUserMessage(err)).toBe("Limit reached for Qwen (fast responses). Try again in a minute.");
   });
 
   it("stream: all three fail before output -> doStream rejects with the chain error", async () => {
@@ -261,8 +280,11 @@ describe("three-provider chain: falling back", () => {
   });
 
   it("a non-limit failure among the 429s -> not a rate-limit error (generic message)", async () => {
+    vi.useFakeTimers();
     install({ groq: failing(apiError(429)), cloudflare: failing(apiError(500)), gemini: failing(apiError(429)) });
-    const err = await Promise.resolve(getChatModel("qwen-3.8-27b").doGenerate(CALL)).catch((e) => e);
+    const pending = Promise.resolve(getChatModel("qwen-3.8-27b").doGenerate(CALL)).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(1000); // a 5xx without reset info: the chain is re-run once
+    const err = await pending;
     expect(err.kind).toBe("failed");
     expect(toUserMessage(err)).toBe("The AI request failed. Please try again.");
   });
@@ -299,6 +321,183 @@ describe("three-provider chain: falling back", () => {
     await expect(chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }])).resolves.toBe("from gemini");
   });
 
+});
+
+describe("rate-limit resets", () => {
+  const NOW = new Date("2026-12-12T15:00:00Z");
+
+  it("every provider limited -> the LATEST reset among them, with the model id", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    install({
+      groq: failing(apiError(429, "x", undefined, { "x-ratelimit-reset-tokens": "7.66s", "x-ratelimit-reset-requests": "2m59.56s" })),
+      cloudflare: failing(limited(40)),
+      gemini: failing(geminiLimited("34s")),
+    });
+    const err = await Promise.resolve(getChatModel("gpt-oss-120b").doGenerate(CALL)).catch((e) => e);
+    expect(err).toBeInstanceOf(AiChainError);
+    expect(err.kind).toBe("rate-limit");
+    expect(err.modelId).toBe("gpt-oss-120b");
+    expect(err.resetAt).toBe("2026-12-12T15:02:59.560Z");
+    expect(err.retryAfterSeconds).toBe(180);
+    expect(err.failures.map((f: { resetAt?: string }) => f.resetAt)).toEqual([
+      "2026-12-12T15:02:59.560Z",
+      "2026-12-12T15:00:40.000Z",
+      "2026-12-12T15:00:34.000Z",
+    ]);
+    expect(toUserMessage(err)).toBe("Limit reached for GPT (deeper analysis). Try again in about 3 min.");
+    expect(toUserMessage(err)).not.toMatch(/secret|Quota exceeded/);
+  });
+
+  it("chatComplete: the limit message names the model and the wait", async () => {
+    install({ groq: failing(limited(600)), cloudflare: failing(limited(200)), gemini: failing(limited(90)) });
+    const err = await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]).catch((e) => e);
+    expect(err.message).toBe("Limit reached for Qwen (fast responses). Try again in about 10 min.");
+    expect(err.cause).toBeInstanceOf(AiChainError);
+  });
+
+  it("long waits read in hours", async () => {
+    install({ groq: failing(limited(5 * 3600)), cloudflare: failing(limited(60)), gemini: failing(limited(60)) });
+    const err = await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]).catch((e) => e);
+    expect(err.message).toBe("Limit reached for Qwen (fast responses). Try again in about 5 hours.");
+  });
+
+  it("Cloudflare's 3036 daily cap is detected in the body whatever the HTTP status", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const body = JSON.stringify({ errors: [{ code: 3036, message: "daily free allocation used" }] });
+    install({ groq: failing(limited(60)), cloudflare: failing(apiError(400, "bad", body)), gemini: failing(limited(60)) });
+    const err = await Promise.resolve(getChatModel("qwen-3.8-27b").doGenerate(CALL)).catch((e) => e);
+    expect(err.failures[1]).toMatchObject({ provider: "cloudflare", kind: "rate-limit", resetAt: "2026-12-13T00:00:00.000Z" });
+    expect(err.kind).toBe("rate-limit");
+    expect(err.resetAt).toBe("2026-12-13T00:00:00.000Z");
+  });
+});
+
+describe("chain-level retry (every failure retryable, soonest reset <= 5 s)", () => {
+  it("waits for the soonest reset, then re-runs the whole chain once", async () => {
+    vi.useFakeTimers();
+    const groq = new MockLanguageModelV4({
+      doGenerate: vi
+        .fn()
+        .mockRejectedValueOnce(limited(2))
+        .mockResolvedValue({ content: [{ type: "text", text: "groq after wait" }], finishReason: FINISH, usage: USAGE, warnings: [] }),
+    });
+    install({ groq, cloudflare: failing(limited(30)), gemini: failing(geminiLimited("4s")) });
+    let settled = false;
+    const pending = Promise.resolve(getChatModel("qwen-3.8-27b").doGenerate(CALL)).then((r) => {
+      settled = true;
+      return r;
+    });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(settled).toBe(false);
+    expect(groq.doGenerateCalls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    const r = await pending;
+    expect(r.content).toEqual([{ type: "text", text: "groq after wait" }]);
+    expect(groq.doGenerateCalls).toHaveLength(2);
+  });
+
+  it("waits at most 5 s, and re-runs only once", async () => {
+    vi.useFakeTimers();
+    const groq = failing(limited(5));
+    install({ groq, cloudflare: failing(limited(5)), gemini: failing(apiError(503)) });
+    const pending = Promise.resolve(getChatModel("qwen-3.8-27b").doGenerate(CALL)).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(5000);
+    const err = await pending;
+    expect(err).toBeInstanceOf(AiChainError);
+    expect(groq.doGenerateCalls).toHaveLength(2);
+  });
+
+  it("no re-run when the soonest reset is over 5 s, or a failure is not retryable", async () => {
+    const groq = failing(limited(6));
+    install({ groq, cloudflare: failing(limited(60)), gemini: failing(limited(60)) });
+    await expect(getChatModel("qwen-3.8-27b").doGenerate(CALL)).rejects.toBeInstanceOf(AiChainError);
+    expect(groq.doGenerateCalls).toHaveLength(1);
+
+    const groq2 = failing(limited(1));
+    install({ groq: groq2, cloudflare: failing(apiError(400)), gemini: failing(limited(1)) });
+    await expect(getChatModel("qwen-3.8-27b").doGenerate(CALL)).rejects.toBeInstanceOf(AiChainError);
+    expect(groq2.doGenerateCalls).toHaveLength(1);
+
+    const groq3 = failing(apiError(429)); // limits without any reset info: no re-run
+    install({ groq: groq3, cloudflare: failing(apiError(429)), gemini: failing(apiError(429)) });
+    await expect(getChatModel("qwen-3.8-27b").doGenerate(CALL)).rejects.toBeInstanceOf(AiChainError);
+    expect(groq3.doGenerateCalls).toHaveLength(1);
+  });
+
+  it("an abort during the wait rejects at once, without re-running", async () => {
+    vi.useFakeTimers();
+    const ac = new AbortController();
+    const groq = failing(limited(3));
+    install({ groq, cloudflare: failing(limited(3)), gemini: failing(limited(3)) });
+    const pending = Promise.resolve(getChatModel("qwen-3.8-27b").doGenerate({ ...CALL, abortSignal: ac.signal })).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(1000);
+    ac.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    const err = await pending;
+    expect(err).not.toBeInstanceOf(AiChainError);
+    expect(groq.doGenerateCalls).toHaveLength(1);
+  });
+
+  it("stream: re-runs the chain once after a short wait", async () => {
+    vi.useFakeTimers();
+    const groq = new MockLanguageModelV4({
+      doStream: vi
+        .fn()
+        .mockRejectedValueOnce(limited(1))
+        .mockResolvedValue({ stream: convertArrayToReadableStream(textParts("again")) }),
+    });
+    install({ groq, cloudflare: failing(limited(1)), gemini: failing(limited(1)) });
+    const pending = Promise.resolve(getChatModel("qwen-3.8-27b").doStream(CALL));
+    await vi.advanceTimersByTimeAsync(1000);
+    const result = await pending;
+    const reader = result.stream.getReader();
+    let text = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.type === "text-delta") text += value.delta;
+    }
+    expect(text).toBe("again");
+  });
+});
+
+describe("provider env values are trimmed", () => {
+  it("whitespace-only keys do not count as configured", () => {
+    clearKeys();
+    process.env.GROQ_API_KEY = "  \n";
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY = " ";
+    expect(isAiConfigured()).toBe(false);
+  });
+
+  it("Cloudflare account id and token are trimmed before use", async () => {
+    clearKeys();
+    process.env.CLOUDFLARE_ACCOUNT_ID = "  acc-123\r\n";
+    process.env.CLOUDFLARE_API_TOKEN = " cf-token \n";
+    const calls: Array<{ url: string; auth: string | null }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        calls.push({ url: String(url), auth: new Headers(init.headers).get("authorization") });
+        return new Response(
+          JSON.stringify({
+            id: "x",
+            object: "chat.completion",
+            created: 0,
+            model: "m",
+            choices: [{ index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    await getChatModel("qwen-3.8-27b").doGenerate(CALL);
+    expect(calls).toEqual([
+      { url: "https://api.cloudflare.com/client/v4/accounts/acc-123/ai/v1/chat/completions", auth: "Bearer cf-token" },
+    ]);
+  });
 });
 
 describe("blocked (safety / content-filter) responses", () => {

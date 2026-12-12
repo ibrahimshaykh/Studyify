@@ -39,6 +39,21 @@ const MSG_BLOCKED = "The AI couldn't answer that request. Try rephrasing it.";
 const MSG_EMPTY = "The model returned an empty response. Try again.";
 const MSG_UNKNOWN_MODEL = "Unknown model selected.";
 
+/** "about 3 min" / "about 5 hours": server-side relative wording for JSON routes (the client formats real times). */
+export function aboutWait(seconds: number): string {
+  const minutes = Math.max(1, Math.ceil(seconds / 60));
+  if (minutes < 60) return `about ${minutes} min`;
+  const hours = Math.max(1, Math.round(seconds / 3600));
+  return `about ${hours} ${hours === 1 ? "hour" : "hours"}`;
+}
+
+/** "Limit reached for Qwen (fast responses). Try again in about 3 min." (a minute when the reset is unknown). */
+function limitMessage(err: AiChainError): string {
+  const who = err.modelId ? ` for ${MODEL_LABELS[err.modelId]}` : "";
+  const when = err.retryAfterSeconds !== undefined ? `in ${aboutWait(err.retryAfterSeconds)}` : "in a minute";
+  return `Limit reached${who}. Try again ${when}.`;
+}
+
 /** Shared status/message → user-facing text mapping. Returns undefined when nothing matches. */
 function mapProviderError(status: number | undefined, raw: string): string | undefined {
   if (status === 429 || /quota|rate.?limit/i.test(raw)) return MSG_BUSY;
@@ -57,7 +72,7 @@ class AiUserError extends Error {}
 export function toUserMessage(err: unknown): string {
   if (err instanceof AiNotConfiguredError || err instanceof AiUserError) return err.message;
   if (err instanceof AiChainError) {
-    if (err.kind === "rate-limit") return MSG_BUSY;
+    if (err.kind === "rate-limit") return limitMessage(err);
     if (err.kind === "unavailable") return MSG_KEY;
     if (err.kind === "blocked") return MSG_BLOCKED;
     return mapProviderError(err.statusCode, "") ?? MSG_GENERIC;

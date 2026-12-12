@@ -11,6 +11,7 @@ import { createGoogle } from "@ai-sdk/google";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 
 import type { ModelId } from "./model-ids";
+import { rateLimitResetOf } from "./rate-limit-info";
 
 // The id list lives in a client-safe module; re-exported here for server callers.
 export { MODEL_IDS, DEFAULT_MODEL_ID, isModelId, resolveModelId, LEGACY_MODEL_ALIASES } from "./model-ids";
@@ -31,7 +32,10 @@ const ROUTER_GROQ_ID = "openai/gpt-oss-20b";
 /** Free tier: 15 RPM / 500 RPD for this key (gemini-2.5-* ids 404). */
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
-const geminiModelId = () => process.env.GEMINI_FALLBACK_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+/** A provider env value, trimmed (pasted keys often carry a newline); undefined when blank. */
+const env = (name: string): string | undefined => process.env[name]?.trim() || undefined;
+
+const geminiModelId = () => env("GEMINI_FALLBACK_MODEL") || DEFAULT_GEMINI_MODEL;
 
 export class AiNotConfiguredError extends Error {
   constructor() {
@@ -43,13 +47,13 @@ export class AiNotConfiguredError extends Error {
 type ModelFactory = (provider: ProviderName, providerModelId: string) => LanguageModelV4;
 
 const defaultFactory: ModelFactory = (provider, providerModelId) => {
-  if (provider === "groq") return createGroq({ apiKey: process.env.GROQ_API_KEY })(providerModelId);
-  if (provider === "gemini") return createGoogle({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY })(providerModelId);
-  const account = encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID ?? "");
+  if (provider === "groq") return createGroq({ apiKey: env("GROQ_API_KEY") })(providerModelId);
+  if (provider === "gemini") return createGoogle({ apiKey: env("GOOGLE_GENERATIVE_AI_API_KEY") })(providerModelId);
+  const account = encodeURIComponent(env("CLOUDFLARE_ACCOUNT_ID") ?? "");
   return createOpenAICompatible({
     name: "cloudflare",
     baseURL: `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1`,
-    apiKey: process.env.CLOUDFLARE_API_TOKEN,
+    apiKey: env("CLOUDFLARE_API_TOKEN"),
     includeUsage: true, // streamed replies report token usage (per-student allowance)
   }).chatModel(providerModelId);
 };
@@ -64,9 +68,9 @@ export function __setModelFactoryForTests(fn: ModelFactory | null): void {
 
 function configured(): Record<ProviderName, boolean> {
   return {
-    groq: Boolean(process.env.GROQ_API_KEY),
-    cloudflare: Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN),
-    gemini: Boolean(process.env.GOOGLE_GENERATIVE_AI_API_KEY),
+    groq: Boolean(env("GROQ_API_KEY")),
+    cloudflare: Boolean(env("CLOUDFLARE_ACCOUNT_ID") && env("CLOUDFLARE_API_TOKEN")),
+    gemini: Boolean(env("GOOGLE_GENERATIVE_AI_API_KEY")),
   };
 }
 
@@ -107,7 +111,7 @@ export function getChatModel(id: ChatModelId): LanguageModelV4 {
   }
   if (has.gemini) candidates.push({ provider: "gemini", model: factory("gemini", geminiModelId()) });
   if (candidates.length === 0) throw new AiNotConfiguredError();
-  return chainModel(candidates);
+  return chainModel(candidates, id);
 }
 
 // ---- failures ---------------------------------------------------------------------------------
@@ -126,18 +130,22 @@ export type ProviderFailure = {
 /**
  * Every provider in the chain failed before producing output. `kind` summarises them, ignoring
  * unavailable (401/402/403) providers: "rate-limit" only when all the rest hit a limit; `resetAt`
- * is then the latest known reset.
+ * is then the latest known reset (no answer is possible before it) and `retryAfterSeconds` the wait.
  */
 export class AiChainError extends Error {
   readonly failures: ProviderFailure[];
   readonly kind: FailureKind;
   readonly statusCode?: number;
   readonly resetAt?: string;
+  readonly retryAfterSeconds?: number;
+  /** The chat model the chain served (undefined for the router). */
+  readonly modelId?: ModelId;
 
-  constructor(failures: ProviderFailure[]) {
+  constructor(failures: ProviderFailure[], modelId?: ModelId) {
     super("No AI provider could answer.");
     this.name = "AiChainError";
     this.failures = failures;
+    this.modelId = modelId;
     const relevant = failures.filter((f) => f.kind !== "unavailable");
     if (relevant.length === 0) this.kind = "unavailable";
     else if (relevant.every((f) => f.kind === "rate-limit")) this.kind = "rate-limit";
@@ -149,6 +157,7 @@ export class AiChainError extends Error {
     if (this.kind === "rate-limit") {
       const resets = relevant.map((f) => f.resetAt).filter((r): r is string => Boolean(r)).sort();
       this.resetAt = resets.at(-1);
+      if (this.resetAt) this.retryAfterSeconds = Math.max(0, Math.ceil((Date.parse(this.resetAt) - Date.now()) / 1000));
     }
   }
 }
@@ -172,20 +181,92 @@ function nextUtcMidnight(now: number): string {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toISOString();
 }
 
+/**
+ * The error body as text, for code matching only: the raw body, the parsed `data`, or a plain stream
+ * error object. Never the whole Error (its `requestBodyValues` hold the student's prompt).
+ */
+function bodyText(err: unknown): string {
+  const e = (err as { responseBody?: unknown; data?: unknown } | null) ?? {};
+  let text = typeof e.responseBody === "string" ? e.responseBody : "";
+  try {
+    if (e.data !== undefined) text += JSON.stringify(e.data);
+    else if (!text && err && typeof err === "object" && !(err instanceof Error)) text = JSON.stringify(err);
+  } catch {
+    // unserialisable: nothing more to read
+  }
+  return text;
+}
+
+/** Cloudflare error 3036: the daily free allocation of neurons is used up (any HTTP status); resets 00:00 UTC. */
+const isCloudflareDailyCap = (err: unknown) => /\b3036\b|daily free allocation/i.test(bodyText(err));
+
 function classify(provider: ProviderName, err: unknown): ProviderFailure {
   const statusCode = statusOf(err);
   if (err instanceof BlockedResponseError) return { provider, kind: "blocked", error: err };
+  if (provider === "cloudflare" && isCloudflareDailyCap(err)) {
+    return { provider, kind: "rate-limit", statusCode, resetAt: nextUtcMidnight(Date.now()), error: err };
+  }
   if (statusCode === 401 || statusCode === 402 || statusCode === 403) {
     return { provider, kind: "unavailable", statusCode, error: err };
   }
   const message = (err as { message?: unknown } | null)?.message;
   if (statusCode === 429 || (statusCode === undefined && typeof message === "string" && /rate.?limit|quota/i.test(message))) {
-    const body = (err as { responseBody?: unknown } | null)?.responseBody;
-    // Cloudflare error 3036: the daily free allocation of neurons is used up; it resets at 00:00 UTC.
-    const daily = provider === "cloudflare" && typeof body === "string" && /\b3036\b|daily free allocation/i.test(body);
-    return { provider, kind: "rate-limit", statusCode, resetAt: daily ? nextUtcMidnight(Date.now()) : undefined, error: err };
+    return { provider, kind: "rate-limit", statusCode, resetAt: rateLimitResetOf(err)?.resetAt, error: err };
   }
   return { provider, kind: "failed", statusCode, error: err };
+}
+
+// ---- chain-level retry --------------------------------------------------------------------------
+
+const CHAIN_RETRY_MAX_MS = 5_000;
+/** A 5xx carries no reset: a short pause before the one re-run. */
+const SERVER_ERROR_RETRY_MS = 1_000;
+
+const isServerError = (f: ProviderFailure) => f.kind === "failed" && (f.statusCode ?? 0) >= 500;
+
+/**
+ * How long to wait before re-running the whole chain once, or null for no re-run. Only when every
+ * failure (unavailable providers aside: they are skipped anyway) is a limit or a 5xx, and the soonest
+ * known reset is at most 5 s away (or a 5xx without reset info).
+ */
+function chainRetryDelay(failures: ProviderFailure[], now: number): number | null {
+  const relevant = failures.filter((f) => f.kind !== "unavailable");
+  if (relevant.length === 0 || !relevant.every((f) => f.kind === "rate-limit" || isServerError(f))) return null;
+  const resets = relevant.filter((f) => f.resetAt).map((f) => Math.max(0, Date.parse(f.resetAt!) - now));
+  const soonest = resets.length ? Math.min(...resets) : undefined;
+  if (soonest !== undefined && soonest <= CHAIN_RETRY_MAX_MS) return soonest;
+  if (relevant.some((f) => isServerError(f) && !f.resetAt)) return Math.min(soonest ?? Infinity, SERVER_ERROR_RETRY_MS);
+  return null;
+}
+
+/** Resolves after `ms`, or rejects with the abort reason as soon as `signal` aborts. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Runs the chain; when it fails in a way a short wait can fix, waits (abort-aware) and runs it once more. */
+async function withChainRetry<T>(signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (!(err instanceof AiChainError)) throw err;
+    const delay = chainRetryDelay(err.failures, Date.now());
+    if (delay === null) throw err;
+    console.warn("[ai] chain retry", { waitMs: delay });
+    await pause(delay, signal);
+    return run();
+  }
 }
 
 // ---- provider cooldown (401/402/403) ----------------------------------------------------------
@@ -209,7 +290,7 @@ const PREAMBLE_PARTS = new Set<LanguageModelV4StreamPart["type"]>(["stream-start
 
 const isBlocked = (finishReason: { unified: string }) => finishReason.unified === "content-filter";
 
-function chainModel(candidates: Candidate[]): LanguageModelV4 {
+function chainModel(candidates: Candidate[], modelId: ModelId): LanguageModelV4 {
   const first = candidates[0].model;
 
   /** Providers to try now: cooling-down ones are skipped, unless every one is cooling down. */
@@ -227,7 +308,7 @@ function chainModel(candidates: Candidate[]): LanguageModelV4 {
     if (next) console.warn("[ai] fallback", { from: list[i].provider, to: next.provider, statusCode: failure.statusCode });
   };
 
-  async function doGenerate(options: LanguageModelV4CallOptions): Promise<LanguageModelV4GenerateResult> {
+  async function generateOnce(options: LanguageModelV4CallOptions): Promise<LanguageModelV4GenerateResult> {
     const list = order();
     const failures: ProviderFailure[] = [];
     for (let i = 0; i < list.length; i++) {
@@ -241,10 +322,10 @@ function chainModel(candidates: Candidate[]): LanguageModelV4 {
         fail(failures, list, i, err);
       }
     }
-    throw new AiChainError(failures);
+    throw new AiChainError(failures, modelId);
   }
 
-  async function doStream(options: LanguageModelV4CallOptions): Promise<LanguageModelV4StreamResult> {
+  async function streamOnce(options: LanguageModelV4CallOptions): Promise<LanguageModelV4StreamResult> {
     const list = order();
     const failures: ProviderFailure[] = [];
     for (let i = 0; i < list.length; i++) {
@@ -306,8 +387,12 @@ function chainModel(candidates: Candidate[]): LanguageModelV4 {
       });
       return { ...result, stream };
     }
-    throw new AiChainError(failures);
+    throw new AiChainError(failures, modelId);
   }
+
+  const doGenerate = (options: LanguageModelV4CallOptions) =>
+    withChainRetry(options.abortSignal, () => generateOnce(options));
+  const doStream = (options: LanguageModelV4CallOptions) => withChainRetry(options.abortSignal, () => streamOnce(options));
 
   return {
     specificationVersion: "v4",

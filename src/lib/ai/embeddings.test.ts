@@ -62,10 +62,10 @@ describe("embeddings", () => {
     await expect(embedQuery("a")).rejects.toBeInstanceOf(EmbeddingDimensionError);
   });
 
-  it("rejects more than 100 texts per call", async () => {
+  it("rejects more than 50 texts per call (one batch stays well under the 30K tokens/min free tier)", async () => {
     __setEmbeddingModelForTests(mockModel().model);
-    await expect(embedDocuments(Array.from({ length: 101 }, (_, i) => `t${i}`))).rejects.toThrow(/100/);
-    await expect(embedDocuments(Array.from({ length: 100 }, (_, i) => `t${i}`))).resolves.toHaveLength(100);
+    await expect(embedDocuments(Array.from({ length: 51 }, (_, i) => `t${i}`))).rejects.toThrow(/50/);
+    await expect(embedDocuments(Array.from({ length: 50 }, (_, i) => `t${i}`))).resolves.toHaveLength(50);
   });
 
   it("uses maxParallelCalls 2", async () => {
