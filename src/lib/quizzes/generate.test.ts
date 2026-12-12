@@ -19,7 +19,7 @@ describe("generateQuestions", () => {
     );
 
     const { generateQuestions } = await import("./generate");
-    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 5, model: "llama-3.3-70b-versatile" });
+    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 5, model: "gpt-oss-120b" });
 
     expect(result).toHaveLength(5);
     expect(chatCompleteMock).toHaveBeenCalledTimes(1);
@@ -42,7 +42,7 @@ describe("generateQuestions", () => {
     });
 
     const { generateQuestions } = await import("./generate");
-    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 15, model: "llama-3.3-70b-versatile" });
+    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 15, model: "gpt-oss-120b" });
 
     expect(result).toHaveLength(15);
     expect(chatCompleteMock).toHaveBeenCalledTimes(2);
@@ -64,7 +64,7 @@ describe("generateQuestions", () => {
       text: "source material",
       target: 2,
       existing: ["What is 2+2?"],
-      model: "llama-3.3-70b-versatile",
+      model: "gpt-oss-120b",
     });
 
     expect(result).toHaveLength(1);
@@ -75,7 +75,7 @@ describe("generateQuestions", () => {
     chatCompleteMock.mockResolvedValue(JSON.stringify({ questions: [] }));
 
     const { generateQuestions } = await import("./generate");
-    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 20, model: "llama-3.3-70b-versatile" });
+    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 20, model: "gpt-oss-120b" });
 
     expect(result).toHaveLength(0);
     // Should not have looped indefinitely — bounded by maxAttempts, not target.
@@ -90,7 +90,7 @@ describe("generateQuestions", () => {
       .mockRejectedValueOnce(new Error("rate limited"));
 
     const { generateQuestions } = await import("./generate");
-    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 20, model: "llama-3.3-70b-versatile" });
+    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 20, model: "gpt-oss-120b" });
 
     expect(result).toHaveLength(10);
   });
@@ -99,7 +99,7 @@ describe("generateQuestions", () => {
     chatCompleteMock.mockRejectedValue(new Error("AI unavailable"));
     const { generateQuestions } = await import("./generate");
     await expect(
-      generateQuestions({ kind: "mcq", text: "source material", target: 10, model: "llama-3.3-70b-versatile" })
+      generateQuestions({ kind: "mcq", text: "source material", target: 10, model: "gpt-oss-120b" })
     ).rejects.toThrow("AI unavailable");
   });
 
@@ -109,7 +109,7 @@ describe("generateQuestions", () => {
     );
 
     const { generateQuestions } = await import("./generate");
-    const result = await generateQuestions({ kind: "saq", text: "source material", target: 1, model: "llama-3.3-70b-versatile" });
+    const result = await generateQuestions({ kind: "saq", text: "source material", target: 1, model: "gpt-oss-120b" });
 
     expect(result).toEqual([{ question: "Explain X.", answer: "X is..." }]);
   });

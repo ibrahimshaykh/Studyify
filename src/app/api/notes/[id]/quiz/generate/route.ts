@@ -7,7 +7,7 @@ import { noteIdParamSchema } from "@/lib/validators/note.schema";
 import { quizzesRatelimit } from "@/lib/rate-limit";
 import { generateQuestions } from "@/lib/quizzes/generate";
 
-const QUIZ_MODEL = "llama-3.3-70b-versatile";
+const QUIZ_MODEL = "gpt-oss-120b";
 const MAX_CHARS = 12000;
 // Generation time scales directly with question count (~10 per AI call), so
 // the default is a fast, substantial starter quiz — the add controls grow it

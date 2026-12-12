@@ -18,6 +18,7 @@ import { toUserMessage } from "@/lib/ai-providers";
 import { routeQuery } from "@/lib/rag/router";
 import { listNoteTitles, retrieveWithTexts, RetrievalUnavailableError } from "@/lib/rag/retrieve";
 import { buildContextMessage } from "@/lib/rag/context";
+import { topK } from "@/lib/rag/budgets";
 import { buildInstructions } from "@/lib/rag/prompts";
 import type { Citation } from "@/lib/rag/types";
 import {
@@ -36,10 +37,9 @@ import { trimHistory } from "@/lib/chat/history";
 export const maxDuration = 60;
 
 const HISTORY_LIMIT = 20;
-const RETRIEVE_K = 6;
 const NOTE_TITLES_LIMIT = 50;
 const TEMPERATURE = 0.3;
-const MAX_OUTPUT_TOKENS = 1200;
+const MAX_OUTPUT_TOKENS = 2000; // headroom so GPT-OSS reasoning tokens never truncate the answer
 
 function errorJson(code: string, message: string, status: number) {
   return NextResponse.json({ error: { code, message } }, { status });
@@ -116,7 +116,7 @@ export async function POST(request: Request) {
     let retrievalUnavailable = false;
     if (intent !== "chitchat") {
       try {
-        ({ citations, texts } = await retrieveWithTexts({ userId: owner, query, noteIds, k: RETRIEVE_K }));
+        ({ citations, texts } = await retrieveWithTexts({ userId: owner, query, noteIds, k: topK() }));
       } catch (err) {
         if (!(err instanceof RetrievalUnavailableError)) throw err;
         console.warn("[chat] retrieval unavailable", err);
@@ -151,7 +151,7 @@ export async function POST(request: Request) {
   const contextMessage: StudyifyUIMessage[] = context
     ? [{ id: "context", role: "user", parts: [{ type: "text", text: context }] }]
     : [];
-  // Only the model's copy is budgeted (~8k tokens, oldest dropped first); stored history is unchanged.
+  // Only the model's copy is budgeted (env-tunable, oldest dropped first); stored history is unchanged.
   const messages = await convertToModelMessages<StudyifyUIMessage>([
     ...trimHistory(history),
     ...contextMessage,

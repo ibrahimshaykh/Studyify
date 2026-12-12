@@ -48,7 +48,7 @@ function sentBody(i = 0) {
   return JSON.parse(chatCalls()[i][1].body as string);
 }
 
-const defaults = { conversationId: null, model: "llama-3.1-8b-instant" as const, noteIds: [] as string[] };
+const defaults = { conversationId: null, model: "qwen-3.8-27b" as const, noteIds: [] as string[] };
 
 beforeEach(() => {
   replace.mockReset();
@@ -66,7 +66,7 @@ describe("buildChatRequestBody", () => {
       {
         id: "m1",
         role: "user",
-        metadata: { model: "llama-3.1-8b-instant" },
+        metadata: { model: "qwen-3.8-27b" },
         parts: [
           { type: "text", text: "Hello", state: "done" },
           { type: "file", mediaType: "image/png", url: "data:x" },
@@ -75,21 +75,21 @@ describe("buildChatRequestBody", () => {
       },
     ];
     expect(
-      buildChatRequestBody(messages, { conversationId: CONV, noteIds: [NOTE], model: "llama-3.3-70b-versatile", extra: 1 }),
+      buildChatRequestBody(messages, { conversationId: CONV, noteIds: [NOTE], model: "gpt-oss-120b", extra: 1 }),
     ).toStrictEqual({
       conversationId: CONV,
       message: { id: "m1", role: "user", parts: [{ type: "text", text: "Hello" }, { type: "text", text: " there" }] },
       noteIds: [NOTE],
-      model: "llama-3.3-70b-versatile",
+      model: "gpt-oss-120b",
     });
   });
 
   it("omits conversationId for a new chat; All notes is sent as noteIds: []", () => {
     const body = buildChatRequestBody([{ id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }], {
-      model: "llama-3.1-8b-instant",
+      model: "qwen-3.8-27b",
       noteIds: [],
     });
-    expect(body).toStrictEqual({ message: { id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }, noteIds: [], model: "llama-3.1-8b-instant" });
+    expect(body).toStrictEqual({ message: { id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }, noteIds: [], model: "qwen-3.8-27b" });
   });
 });
 
@@ -121,7 +121,7 @@ describe("useStudyifyChat", () => {
     expect(body.message).toStrictEqual({ id: body.message.id, role: "user", parts: [{ type: "text", text: "What is mitosis?" }] });
     expect(typeof body.message.id).toBe("string");
     expect(body.noteIds).toEqual([NOTE]);
-    expect(body.model).toBe("llama-3.1-8b-instant");
+    expect(body.model).toBe("qwen-3.8-27b");
   });
 
   it("All notes sends noteIds: [] (always the exact selection)", async () => {
@@ -197,7 +197,7 @@ describe("useStudyifyChat", () => {
     ];
     fetchMock.mockImplementation(async (url: string) =>
       url === `/api/chat/conversations/${CONV}`
-        ? Response.json({ conversation: { _id: CONV, title: "Old", noteIds: [NOTE], lastModel: "llama-3.3-70b-versatile" }, messages: stored })
+        ? Response.json({ conversation: { _id: CONV, title: "Old", noteIds: [NOTE], lastModel: "gpt-oss-120b" }, messages: stored })
         : streamResponse(reply()),
     );
     const onLoaded = vi.fn();
@@ -206,7 +206,7 @@ describe("useStudyifyChat", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.messages.map((m) => m.id)).toEqual(["s1", "s2"]);
     expect(result.current.conversationId).toBe(CONV);
-    expect(onLoaded).toHaveBeenCalledWith({ noteIds: [NOTE], lastModel: "llama-3.3-70b-versatile" });
+    expect(onLoaded).toHaveBeenCalledWith({ noteIds: [NOTE], lastModel: "gpt-oss-120b" });
   });
 
   it("a conversation that fails to load falls back to a new chat with a message, cleared on the next send", async () => {

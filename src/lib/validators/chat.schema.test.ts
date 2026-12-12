@@ -3,7 +3,7 @@ import { chatRequestSchema } from "./chat.schema";
 
 const msg = (text: string, role = "user") => ({ id: "m1", role, parts: [{ type: "text", text }] });
 const oid = "a".repeat(24);
-const ok = { message: msg("hello"), model: "llama-3.1-8b-instant" };
+const ok = { message: msg("hello"), model: "qwen-3.8-27b" };
 
 describe("chatRequestSchema", () => {
   it("accepts a valid body", () => {
@@ -44,5 +44,21 @@ describe("chatRequestSchema", () => {
   it("rejects step-start and tool parts", () => {
     expect(chatRequestSchema.safeParse(withParts([{ type: "text", text: "a" }, { type: "step-start" }])).success).toBe(false);
     expect(chatRequestSchema.safeParse(withParts([{ type: "text", text: "a" }, { type: "tool-x", toolCallId: "1" }])).success).toBe(false);
+  });
+});
+
+describe("chatRequestSchema model aliases", () => {
+  it("aliases retired ids to the default model", () => {
+    for (const model of ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"]) {
+      const r = chatRequestSchema.safeParse({ ...ok, model });
+      expect(r.success && r.data.model).toBe("qwen-3.8-27b");
+    }
+  });
+  it("accepts the new ids unchanged", () => {
+    const r = chatRequestSchema.safeParse({ ...ok, model: "gpt-oss-120b" });
+    expect(r.success && r.data.model).toBe("gpt-oss-120b");
+  });
+  it("rejects prototype-key ids", () => {
+    expect(chatRequestSchema.safeParse({ ...ok, model: "constructor" }).success).toBe(false);
   });
 });

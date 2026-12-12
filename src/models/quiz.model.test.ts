@@ -6,7 +6,7 @@ describe("Quiz model", () => {
     const quiz = new Quiz({
       userId: "user_123",
       noteId: "507f1f77bcf86cd799439011",
-      aiModel: "llama-3.3-70b-versatile",
+      aiModel: "gpt-oss-120b",
     });
     const err = quiz.validateSync();
     expect(err).toBeUndefined();

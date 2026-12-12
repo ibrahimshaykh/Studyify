@@ -3,7 +3,7 @@ import { streamText, APICallError, RetryError } from "ai";
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { chatComplete, listModels, toUserMessage } from "./ai-providers";
-import { getChatModel, AiNotConfiguredError, isModelId, __setModelFactoryForTests } from "./ai/models";
+import { getChatModel, AiNotConfiguredError, isModelId, ROUTER_MODEL_ID, __setModelFactoryForTests } from "./ai/models";
 
 const USAGE = {
   inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
@@ -86,28 +86,28 @@ describe("models", () => {
     __setModelFactoryForTests(null);
   });
 
-  it("isModelId accepts only the two supported ids", () => {
-    expect(isModelId("llama-3.1-8b-instant")).toBe(true);
-    expect(isModelId("llama-3.3-70b-versatile")).toBe(true);
+  it("isModelId accepts only the two supported ids (retired ids are not valid ids)", () => {
+    expect(isModelId("qwen-3.8-27b")).toBe(true);
+    expect(isModelId("gpt-oss-120b")).toBe(true);
     expect(isModelId("gpt-4")).toBe(false);
     expect(isModelId(undefined)).toBe(false);
   });
 
   it("throws AiNotConfiguredError when no keys", () => {
     clearKeys();
-    expect(() => getChatModel("llama-3.1-8b-instant")).toThrow(AiNotConfiguredError);
+    expect(() => getChatModel("qwen-3.8-27b")).toThrow(AiNotConfiguredError);
   });
 
   it("maps Groq ids to their Cerebras equivalents for the fallback", async () => {
     process.env.GROQ_API_KEY = "g";
     process.env.CEREBRAS_API_KEY = "c";
     const requested = installModels({ groq: failingGenerateModel(apiError(429)), cerebras: textModel("ok") });
-    getChatModel("llama-3.1-8b-instant");
-    getChatModel("llama-3.3-70b-versatile");
+    getChatModel("qwen-3.8-27b");
+    getChatModel("gpt-oss-120b");
     expect(requested).toEqual([
-      ["groq", "llama-3.1-8b-instant"],
-      ["cerebras", "llama3.1-8b"],
-      ["groq", "llama-3.3-70b-versatile"],
+      ["groq", "qwen/qwen3.8-27b"],
+      ["cerebras", "qwen-3.8-27b"],
+      ["groq", "openai/gpt-oss-120b"],
       ["cerebras", "gpt-oss-120b"],
     ]);
   });
@@ -115,7 +115,7 @@ describe("models", () => {
   it("uses Cerebras alone when only CEREBRAS_API_KEY is set", async () => {
     process.env.CEREBRAS_API_KEY = "c";
     const requested = installModels({ cerebras: textModel("from cerebras") });
-    const text = await chatComplete("llama-3.3-70b-versatile", [{ role: "user", content: "hi" }]);
+    const text = await chatComplete("gpt-oss-120b", [{ role: "user", content: "hi" }]);
     expect(text).toBe("from cerebras");
     expect(requested).toEqual([["cerebras", "gpt-oss-120b"]]);
   });
@@ -135,7 +135,7 @@ describe("chatComplete", () => {
     const groq = textModel("The answer is 42.");
     const cerebras = textModel("unused");
     installModels({ groq, cerebras });
-    const result = await chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }]);
+    const result = await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]);
     expect(result).toBe("The answer is 42.");
     expect(cerebras.doGenerateCalls).toHaveLength(0);
   });
@@ -144,7 +144,7 @@ describe("chatComplete", () => {
     const groq = failingGenerateModel(apiError(429, "rate limited"));
     const cerebras = textModel("Fallback answer.");
     installModels({ groq, cerebras });
-    const result = await chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }]);
+    const result = await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]);
     expect(result).toBe("Fallback answer.");
     expect(cerebras.doGenerateCalls).toHaveLength(1);
   });
@@ -152,7 +152,7 @@ describe("chatComplete", () => {
   it("passes system, temperature, maxTokens and JSON mode through to the model", async () => {
     const groq = textModel('{"questions":[]}');
     installModels({ groq, cerebras: textModel("unused") });
-    await chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }], {
+    await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], {
       system: "Be terse.",
       temperature: 0.6,
       maxTokens: 123,
@@ -168,7 +168,7 @@ describe("chatComplete", () => {
   it("uses the default study-assistant system prompt and no JSON mode by default", async () => {
     const groq = textModel("plain");
     installModels({ groq, cerebras: textModel("unused") });
-    await chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }]);
+    await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]);
     const call = groq.doGenerateCalls[0];
     expect(call.prompt[0]).toMatchObject({ role: "system" });
     expect(JSON.stringify(call.prompt[0])).toMatch(/study assistant/i);
@@ -177,7 +177,7 @@ describe("chatComplete", () => {
 
   it("throws when the model returns an empty response", async () => {
     installModels({ groq: textModel(""), cerebras: textModel("unused") });
-    await expect(chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }])).rejects.toThrow(
+    await expect(chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }])).rejects.toThrow(
       /empty response/i
     );
   });
@@ -189,7 +189,7 @@ describe("chatComplete", () => {
 
   it("throws the not-configured message when no keys are set", async () => {
     clearKeys();
-    await expect(chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }])).rejects.toThrow(
+    await expect(chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }])).rejects.toThrow(
       /isn't configured/i
     );
   });
@@ -199,7 +199,7 @@ describe("chatComplete", () => {
       groq: failingGenerateModel(apiError(401, "raw groq secret detail")),
       cerebras: failingGenerateModel(apiError(401, "raw cerebras secret detail")),
     });
-    const err = await chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }]).catch((e) => e);
+    const err = await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]).catch((e) => e);
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toMatch(/key was rejected/i);
     expect(err.message).not.toMatch(/raw .* secret detail/);
@@ -231,7 +231,7 @@ describe("getChatModel streaming fallback", () => {
     const groq = streamModel([{ type: "stream-start", warnings: [] }, { type: "error", error: apiError(429) }]);
     const cerebras = streamModel(textParts("Hello", " world"));
     installModels({ groq, cerebras });
-    const { text, errors } = await collect(getChatModel("llama-3.1-8b-instant"));
+    const { text, errors } = await collect(getChatModel("qwen-3.8-27b"));
     expect(text).toBe("Hello world");
     expect(errors).toEqual([]);
     expect(cerebras.doStreamCalls).toHaveLength(1);
@@ -245,7 +245,7 @@ describe("getChatModel streaming fallback", () => {
     });
     const cerebras = streamModel(textParts("Backup"));
     installModels({ groq, cerebras });
-    const { text, errors } = await collect(getChatModel("llama-3.1-8b-instant"));
+    const { text, errors } = await collect(getChatModel("qwen-3.8-27b"));
     expect(text).toBe("Backup");
     expect(errors).toEqual([]);
   });
@@ -259,7 +259,7 @@ describe("getChatModel streaming fallback", () => {
     ]);
     const cerebras = streamModel(textParts("SHOULD NOT APPEAR"));
     installModels({ groq, cerebras });
-    const { text, errors } = await collect(getChatModel("llama-3.1-8b-instant"));
+    const { text, errors } = await collect(getChatModel("qwen-3.8-27b"));
     expect(text).toBe("Hi");
     expect(errors).toHaveLength(1);
     expect(cerebras.doStreamCalls).toHaveLength(0);
@@ -269,7 +269,7 @@ describe("getChatModel streaming fallback", () => {
     const groq = streamModel(textParts("All", " good"));
     const cerebras = streamModel(textParts("unused"));
     installModels({ groq, cerebras });
-    const { text } = await collect(getChatModel("llama-3.1-8b-instant"));
+    const { text } = await collect(getChatModel("qwen-3.8-27b"));
     expect(text).toBe("All good");
     expect(cerebras.doStreamCalls).toHaveLength(0);
   });
@@ -291,7 +291,7 @@ describe("fallback hardening", () => {
   it("logs provider and statusCode (no message text) when the fallback triggers", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     installModels({ groq: failingGenerateModel(apiError(429, "secret message text")), cerebras: textModel("ok") });
-    await getChatModel("llama-3.1-8b-instant").doGenerate(PARAMS);
+    await getChatModel("qwen-3.8-27b").doGenerate(PARAMS);
     expect(warn).toHaveBeenCalledWith("[ai] fallback", { provider: "groq", statusCode: 429 });
     expect(JSON.stringify(warn.mock.calls)).not.toContain("secret message text");
   });
@@ -302,7 +302,7 @@ describe("fallback hardening", () => {
     const cerebras = textModel("unused");
     installModels({ groq: failingGenerateModel(new Error("aborted")), cerebras });
     await expect(
-      getChatModel("llama-3.1-8b-instant").doGenerate({ ...PARAMS, abortSignal: ac.signal })
+      getChatModel("qwen-3.8-27b").doGenerate({ ...PARAMS, abortSignal: ac.signal })
     ).rejects.toThrow("aborted");
     expect(cerebras.doGenerateCalls).toHaveLength(0);
   });
@@ -315,7 +315,7 @@ describe("fallback hardening", () => {
       groq: streamModel([{ type: "stream-start", warnings: [] }, { type: "error", error: new Error("aborted") }]),
       cerebras,
     });
-    const { stream } = await getChatModel("llama-3.1-8b-instant").doStream({ ...PARAMS, abortSignal: ac.signal });
+    const { stream } = await getChatModel("qwen-3.8-27b").doStream({ ...PARAMS, abortSignal: ac.signal });
     const types: string[] = [];
     const reader = stream.getReader();
     for (;;) {
@@ -343,7 +343,7 @@ describe("fallback hardening", () => {
     const cerebras = streamModel(textParts("Backup"));
     installModels({ groq: primary, cerebras });
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    await getChatModel("llama-3.1-8b-instant").doStream(PARAMS);
+    await getChatModel("qwen-3.8-27b").doStream(PARAMS);
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(cerebras.doStreamCalls).toHaveLength(1);
   });
@@ -362,7 +362,7 @@ describe("fallback hardening", () => {
       }),
     });
     installModels({ groq: primary, cerebras: streamModel(textParts("unused")) });
-    const { stream } = await getChatModel("llama-3.1-8b-instant").doStream(PARAMS);
+    const { stream } = await getChatModel("qwen-3.8-27b").doStream(PARAMS);
     const reader = stream.getReader();
     await reader.read();
     await reader.cancel("user left");
@@ -373,7 +373,7 @@ describe("fallback hardening", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const cerebras = textModel("{}");
     installModels({ groq: failingGenerateModel(apiError(429)), cerebras });
-    await chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }], {
+    await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], {
       responseFormat: { type: "json_object" },
     });
     expect(cerebras.doGenerateCalls[0].responseFormat).toEqual({ type: "json" });
@@ -384,7 +384,7 @@ describe("fallback hardening", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const groq = failingGenerateModel(apiError(503));
     installModels({ groq, cerebras: failingGenerateModel(apiError(503)) });
-    const p = chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }]).catch((e) => e);
+    const p = chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }]).catch((e) => e);
     await vi.advanceTimersByTimeAsync(60_000);
     await p;
     expect(groq.doGenerateCalls).toHaveLength(2);
@@ -431,5 +431,54 @@ describe("toUserMessage", () => {
     const msg = toUserMessage(apiError(500, "upstream 10.0.0.5 exploded at line 42"));
     expect(msg).not.toMatch(/10\.0\.0\.5|exploded/);
     expect(msg.length).toBeGreaterThan(0);
+  });
+});
+
+describe("model rollout (picker ids, labels, providers, reasoning effort)", () => {
+  afterEach(() => {
+    clearKeys();
+    __setModelFactoryForTests(null);
+  });
+  const call = { prompt: [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }] };
+
+  it("listModels exposes plain-language labels and helper lines, no technical names", () => {
+    const models = listModels();
+    expect(models.map((m) => [m.id, m.label, m.description])).toEqual([
+      ["qwen-3.8-27b", "Qwen (fast responses)", "Quick answers for everyday questions"],
+      ["gpt-oss-120b", "GPT (deeper analysis)", "Slower, more thorough explanations"],
+    ]);
+    expect(models.some((m) => /\d+b|llama|oss/i.test(m.label))).toBe(false);
+  });
+
+  it("retired ids alias to the default for chatComplete callers", async () => {
+    process.env.GROQ_API_KEY = "g";
+    const requested = installModels({ groq: textModel("ok") });
+    await expect(chatComplete("llama-3.3-70b-versatile", [{ role: "user", content: "hi" }])).resolves.toBe("ok");
+    expect(requested).toEqual([["groq", "qwen/qwen3.8-27b"]]);
+  });
+
+  it("router uses openai/gpt-oss-20b on Groq with no Cerebras fallback", () => {
+    process.env.GROQ_API_KEY = "g";
+    process.env.CEREBRAS_API_KEY = "c";
+    const requested = installModels({ groq: textModel("ok"), cerebras: textModel("ok") });
+    getChatModel(ROUTER_MODEL_ID);
+    expect(requested).toEqual([["groq", "openai/gpt-oss-20b"]]);
+  });
+
+  it("sends reasoningEffort low to GPT-OSS on both providers, never to Qwen", async () => {
+    process.env.GROQ_API_KEY = "g";
+    process.env.CEREBRAS_API_KEY = "c";
+    const groq = failingGenerateModel(apiError(500));
+    const cerebras = textModel("ok");
+    installModels({ groq, cerebras });
+    await getChatModel("gpt-oss-120b").doGenerate(call);
+    expect(groq.doGenerateCalls[0].providerOptions).toMatchObject({ groq: { reasoningEffort: "low" } });
+    expect(cerebras.doGenerateCalls[0].providerOptions).toMatchObject({ cerebras: { reasoningEffort: "low" } });
+
+    const qGroq = textModel("ok");
+    installModels({ groq: qGroq });
+    delete process.env.CEREBRAS_API_KEY;
+    await getChatModel("qwen-3.8-27b").doGenerate(call);
+    expect(JSON.stringify(qGroq.doGenerateCalls[0].providerOptions ?? {})).not.toContain("reasoningEffort");
   });
 });

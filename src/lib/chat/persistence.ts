@@ -4,7 +4,7 @@ import { Types } from "mongoose";
 import { Conversation } from "@/models/conversation.model";
 import { ChatMessage } from "@/models/chat-message.model";
 import { Note } from "@/models/note.model";
-import { isModelId } from "@/lib/ai/models";
+import { resolveModelId } from "@/lib/ai/models";
 import type { Citation } from "@/lib/rag/types";
 import type { UIMessage } from "ai";
 import type { StudyifyMessageMetadata, StudyifyUIMessage } from "./ui-message";
@@ -104,7 +104,8 @@ function rowToUIMessage(row: MessageRow): StudyifyUIMessage {
 
   const citations = (row.citations ?? []).map(cleanCitation);
   const metadata: StudyifyMessageMetadata = {};
-  if (row.model && isModelId(row.model)) metadata.model = row.model;
+  const model = resolveModelId(row.model);
+  if (model) metadata.model = model;
   if (row.truncated) metadata.truncated = true;
   return {
     id,

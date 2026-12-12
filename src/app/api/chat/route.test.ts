@@ -84,7 +84,7 @@ function installModel(impl: (opts: LanguageModelV4CallOptions) => ReturnType<Moc
 function body(overrides: Record<string, unknown> = {}) {
   return {
     message: { id: "u1", role: "user", parts: [{ type: "text", text: "What is mitosis?" }] },
-    model: "llama-3.1-8b-instant",
+    model: "qwen-3.8-27b",
     ...overrides,
   };
 }
@@ -242,7 +242,7 @@ describe("POST /api/chat - streaming", () => {
 
     const call = doStream.mock.calls[0][0] as LanguageModelV4CallOptions;
     expect(call.temperature).toBe(0.3);
-    expect(call.maxOutputTokens).toBe(1200);
+    expect(call.maxOutputTokens).toBe(2000);
 
     const { system, rest } = sentPrompt();
     expect(system).toContain("Cite every claim");
@@ -335,7 +335,7 @@ describe("POST /api/chat - streaming", () => {
     expect(userTexts(rest).some((t) => t.includes("<notes>"))).toBe(false);
   });
 
-  it("budgets the history sent to the model (oldest dropped first, ~32k chars), stored history untouched", async () => {
+  it("budgets the history sent to the model (oldest dropped first, ~8k chars), stored history untouched", async () => {
     const history = Array.from({ length: 20 }, (_, i) => ({
       id: `h${i}`,
       role: (i % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
@@ -351,11 +351,11 @@ describe("POST /api/chat - streaming", () => {
     const chars = historyPart
       .map((m) => (m.content as { type: string; text?: string }[]).map((p) => p.text ?? "").join(""))
       .join("").length;
-    expect(chars).toBeLessThanOrEqual(32000);
+    expect(chars).toBeLessThanOrEqual(8000);
     expect(historyPart[0].role).toBe("user");
-    expect(historyPart.length).toBe(8); // 8 x 4000 = 32000: the newest four pairs
+    expect(historyPart.length).toBe(2); // 2 x 4000 = 8000: the newest pair
     const first = (historyPart[0].content as { text: string }[])[0].text;
-    expect(first.startsWith("turn12 ")).toBe(true);
+    expect(first.startsWith("turn18 ")).toBe(true);
     // the router still sees the stored history (it caps turns itself)
     expect(vi.mocked(routeQuery).mock.calls[0][0].history).toHaveLength(20);
   });
@@ -391,7 +391,7 @@ describe("POST /api/chat - streaming", () => {
     const res = await POST(req(body({ noteIds: [NOTE, NOTE2] })));
     await readAll(res);
     expect(setConversationNoteIds).toHaveBeenCalledWith(CONV, USER, [NOTE, NOTE2]);
-    expect(retrieveWithTexts).toHaveBeenCalledWith({ userId: USER, query: "What is mitosis?", noteIds: [NOTE, NOTE2], k: 6 });
+    expect(retrieveWithTexts).toHaveBeenCalledWith({ userId: USER, query: "What is mitosis?", noteIds: [NOTE, NOTE2], k: 5 });
   });
 
   it("falls back to the conversation's saved noteIds, then [] (all notes)", async () => {
@@ -457,11 +457,11 @@ describe("POST /api/chat - streaming", () => {
   });
 
   it("saves the assistant message on end with text parts, citations, model, truncated false", async () => {
-    const res = await POST(req(body({ model: "llama-3.3-70b-versatile" })));
+    const res = await POST(req(body({ model: "gpt-oss-120b" })));
     await readAll(res);
     await vi.waitFor(() => expect(saveAssistantMessage).toHaveBeenCalledTimes(1));
     const arg = vi.mocked(saveAssistantMessage).mock.calls[0][0];
-    expect(arg).toMatchObject({ conversationId: CONV, userId: USER, citations: [CITE], model: "llama-3.3-70b-versatile", truncated: false });
+    expect(arg).toMatchObject({ conversationId: CONV, userId: USER, citations: [CITE], model: "gpt-oss-120b", truncated: false });
     const texts = arg.message.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text);
     expect(texts.join("")).toBe("Mitosis is cell division [S1].");
   });

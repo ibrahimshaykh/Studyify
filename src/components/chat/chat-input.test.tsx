@@ -3,8 +3,8 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { ChatInput } from "./chat-input";
 
 const models = [
-  { id: "llama-3.1-8b-instant", label: "Llama 3.1 8B" },
-  { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B" },
+  { id: "qwen-3.8-27b", label: "Qwen (fast responses)", description: "Quick answers for everyday questions" },
+  { id: "gpt-oss-120b", label: "GPT (deeper analysis)", description: "Slower, more thorough explanations" },
 ];
 
 type Props = Parameters<typeof ChatInput>[0];
@@ -88,23 +88,25 @@ describe("ChatInput", () => {
   });
 
   it("shows the selected model on the picker and lists every model when opened", () => {
-    renderInput({ selectedModel: "llama-3.3-70b-versatile" });
+    renderInput({ selectedModel: "gpt-oss-120b" });
     const trigger = screen.getByRole("button", { name: "Model" });
-    expect(trigger).toHaveTextContent("Llama 3.3 70B");
+    expect(trigger).toHaveTextContent("GPT (deeper analysis)");
 
     fireEvent.click(trigger);
     expect(screen.getByRole("listbox")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Llama 3.1 8B" })).toBeInTheDocument();
-    const selected = screen.getByRole("option", { name: "Llama 3.3 70B" });
+    expect(screen.getByRole("option", { name: /^Qwen \(fast responses\)/ })).toBeInTheDocument();
+    const selected = screen.getByRole("option", { name: /^GPT \(deeper analysis\)/ });
     expect(selected).toHaveAttribute("aria-selected", "true");
     expect(selected).toHaveFocus();
+    expect(screen.getByText("Quick answers for everyday questions")).toBeInTheDocument();
+    expect(screen.getByText("Slower, more thorough explanations")).toBeInTheDocument();
   });
 
   it("calls onModelChange and closes the list when a model is picked", () => {
     const { onModelChange } = renderInput();
     fireEvent.click(screen.getByRole("button", { name: "Model" }));
-    fireEvent.click(screen.getByRole("option", { name: "Llama 3.3 70B" }));
-    expect(onModelChange).toHaveBeenCalledWith("llama-3.3-70b-versatile");
+    fireEvent.click(screen.getByRole("option", { name: /^GPT \(deeper analysis\)/ }));
+    expect(onModelChange).toHaveBeenCalledWith("gpt-oss-120b");
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
 

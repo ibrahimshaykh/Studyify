@@ -15,7 +15,7 @@ describe("Summary model", () => {
       userId: "user_123",
       noteId: "507f1f77bcf86cd799439011",
       content: "## Overview\n...",
-      aiModel: "llama-3.3-70b-versatile",
+      aiModel: "gpt-oss-120b",
     });
     const err = summary.validateSync();
     expect(err).toBeUndefined();

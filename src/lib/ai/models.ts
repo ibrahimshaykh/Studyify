@@ -1,4 +1,4 @@
-import { wrapLanguageModel } from "ai";
+import { wrapLanguageModel, defaultSettingsMiddleware } from "ai";
 import type { LanguageModelV4, LanguageModelV4Middleware, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { createGroq } from "@ai-sdk/groq";
 import { createCerebras } from "@ai-sdk/cerebras";
@@ -6,15 +6,18 @@ import { createCerebras } from "@ai-sdk/cerebras";
 import type { ModelId } from "./model-ids";
 
 // The id list lives in a client-safe module; re-exported here for server callers.
-export { MODEL_IDS, DEFAULT_MODEL_ID, isModelId } from "./model-ids";
+export { MODEL_IDS, DEFAULT_MODEL_ID, isModelId, resolveModelId, LEGACY_MODEL_ALIASES } from "./model-ids";
 export type { ModelId } from "./model-ids";
 
-export const ROUTER_MODEL_ID: ModelId = "llama-3.1-8b-instant";
+/** Router-only model: not offered in the picker, no fallback (router failures already degrade to "search"). */
+export const ROUTER_MODEL_ID = "router" as const;
+export type ChatModelId = ModelId | typeof ROUTER_MODEL_ID;
 
-/** Groq is primary; these are the closest Cerebras models used as the fallback. */
-export const CEREBRAS_MODEL_IDS: Record<ModelId, string> = {
-  "llama-3.1-8b-instant": "llama3.1-8b",
-  "llama-3.3-70b-versatile": "gpt-oss-120b",
+type ProviderIds = { groq: string; cerebras?: string; gptOss: boolean };
+const PROVIDER_IDS: Record<ChatModelId, ProviderIds> = {
+  "qwen-3.8-27b": { groq: "qwen/qwen3.8-27b", cerebras: "qwen-3.8-27b", gptOss: false },
+  "gpt-oss-120b": { groq: "openai/gpt-oss-120b", cerebras: "gpt-oss-120b", gptOss: true },
+  router: { groq: "openai/gpt-oss-20b", gptOss: true },
 };
 
 export class AiNotConfiguredError extends Error {
@@ -44,17 +47,28 @@ export function isAiConfigured(): boolean {
   return Boolean(process.env.GROQ_API_KEY || process.env.CEREBRAS_API_KEY);
 }
 
+/** GPT-OSS only: low reasoning effort keeps reasoning tokens (and latency) small. Option name: `reasoningEffort`. */
+function withReasoning(model: LanguageModelV4, provider: ProviderName, gptOss: boolean): LanguageModelV4 {
+  if (!gptOss) return model;
+  return wrapLanguageModel({
+    model,
+    middleware: defaultSettingsMiddleware({ settings: { providerOptions: { [provider]: { reasoningEffort: "low" } } } }),
+  });
+}
+
 /**
  * The chat model for `id`: Groq, falling back to Cerebras when Groq fails before producing any output.
  * With only one provider key set, that provider is used alone.
  */
-export function getChatModel(id: ModelId): LanguageModelV4 {
+export function getChatModel(id: ChatModelId): LanguageModelV4 {
   const hasGroq = Boolean(process.env.GROQ_API_KEY);
   const hasCerebras = Boolean(process.env.CEREBRAS_API_KEY);
   if (!hasGroq && !hasCerebras) throw new AiNotConfiguredError();
 
-  const groq = hasGroq ? factory("groq", id) : undefined;
-  const cerebras = hasCerebras ? factory("cerebras", CEREBRAS_MODEL_IDS[id]) : undefined;
+  const ids = PROVIDER_IDS[id];
+  const groq = hasGroq ? withReasoning(factory("groq", ids.groq), "groq", ids.gptOss) : undefined;
+  const cerebras =
+    hasCerebras && ids.cerebras ? withReasoning(factory("cerebras", ids.cerebras), "cerebras", ids.gptOss) : undefined;
   if (groq && cerebras) return wrapLanguageModel({ model: groq, middleware: fallbackMiddleware(cerebras) });
   return (groq ?? cerebras)!;
 }

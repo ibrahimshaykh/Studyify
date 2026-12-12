@@ -12,7 +12,7 @@ import {
   type ScopeNotesStatus,
 } from "@/components/chat/note-scope-picker";
 import { useStudyifyChat } from "@/components/chat/use-studyify-chat";
-import { DEFAULT_MODEL_ID, isModelId, type ModelId } from "@/lib/ai/model-ids";
+import { DEFAULT_MODEL_ID, isModelId, resolveModelId, type ModelId } from "@/lib/ai/model-ids";
 import { readCache, writeCache } from "@/lib/client-cache";
 
 type ModelInfo = { id: string; label: string; provider: string; available: boolean };
@@ -70,7 +70,8 @@ function ChatView() {
       ]),
     onLoaded: (saved) => {
       setNoteIds(saved.noteIds.slice(0, MAX_SCOPE_NOTES));
-      if (isModelId(saved.lastModel)) setModel(saved.lastModel);
+      const savedModel = resolveModelId(saved.lastModel);
+      if (savedModel) setModel(savedModel);
     },
   });
 

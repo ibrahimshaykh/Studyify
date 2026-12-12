@@ -18,7 +18,7 @@ function ModelPicker({
   onModelChange,
   disabled,
 }: {
-  models: { id: string; label: string }[];
+  models: { id: string; label: string; description?: string }[];
   selectedModel: string;
   onModelChange: (id: string) => void;
   disabled: boolean;
@@ -91,7 +91,10 @@ function ModelPicker({
                     isSelected ? "text-foreground" : "text-muted-foreground"
                   )}
                 >
-                  {m.label}
+                  <span className="flex min-w-0 flex-col">
+                    <span>{m.label}</span>
+                    {m.description && <span className="text-[11px] font-normal text-muted-foreground">{m.description}</span>}
+                  </span>
                   {isSelected && (
                     <span aria-hidden="true" className="h-3.5 w-1 rounded-full bg-accent-gradient" />
                   )}
@@ -122,7 +125,7 @@ export function ChatInput({
   busy: boolean;
   /** Locks the input for other reasons (e.g. a conversation is loading). */
   disabled?: boolean;
-  models: { id: string; label: string }[];
+  models: { id: string; label: string; description?: string }[];
   selectedModel: string;
   onModelChange: (id: string) => void;
   /** Rendered next to the model picker (the note-scope picker). */

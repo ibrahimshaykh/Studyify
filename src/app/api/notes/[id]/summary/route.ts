@@ -68,7 +68,7 @@ export async function POST(_request: Request, { params }: RouteContext) {
 
   const summary = await Summary.findOneAndUpdate(
     { userId, noteId: note._id },
-    { userId, noteId: note._id, content, aiModel: "llama-3.3-70b-versatile", truncated },
+    { userId, noteId: note._id, content, aiModel: "gpt-oss-120b", truncated },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
 

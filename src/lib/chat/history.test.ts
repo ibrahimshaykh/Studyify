@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { trimHistory } from "./history";
 import { textOf, type StudyifyUIMessage } from "./ui-message";
 
@@ -62,5 +62,23 @@ describe("trimHistory", () => {
 
   it("returns [] for empty history", () => {
     expect(trimHistory([], 10)).toEqual([]);
+  });
+});
+
+describe("trimHistory default budget", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const long = () => [user("u1", "x".repeat(5000)), bot("a1", "x".repeat(5000)), user("u2", "y".repeat(3000)), bot("a2", "y".repeat(3000))];
+
+  it("defaults to 8000 chars", () => {
+    const kept = trimHistory(long());
+    expect(kept.map((m) => m.id)).toEqual(["u2", "a2"]);
+  });
+  it("RAG_HISTORY_CHARS overrides the default", () => {
+    vi.stubEnv("RAG_HISTORY_CHARS", "32000");
+    expect(trimHistory(long())).toHaveLength(4);
+  });
+  it("ignores an invalid RAG_HISTORY_CHARS", () => {
+    vi.stubEnv("RAG_HISTORY_CHARS", "nope");
+    expect(trimHistory(long()).map((m) => m.id)).toEqual(["u2", "a2"]);
   });
 });

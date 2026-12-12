@@ -13,7 +13,7 @@ describe("generateSummary", () => {
     const result = await generateSummary("Some short note text.");
     expect(result).toBe("## Overview\nA short summary.");
     expect(chatCompleteMock).toHaveBeenCalledTimes(1);
-    expect(chatCompleteMock.mock.calls[0][0]).toBe("llama-3.3-70b-versatile");
+    expect(chatCompleteMock.mock.calls[0][0]).toBe("gpt-oss-120b");
   });
 
   it("map-reduces long text: summarizes each segment with the fast model, then combines with the reduce model", async () => {
@@ -29,9 +29,9 @@ describe("generateSummary", () => {
     expect(result).toBe("## Overview\nCombined summary.");
     expect(chatCompleteMock).toHaveBeenCalledTimes(3);
     // First two calls use the fast map model, last call uses the reduce model.
-    expect(chatCompleteMock.mock.calls[0][0]).toBe("llama-3.1-8b-instant");
-    expect(chatCompleteMock.mock.calls[1][0]).toBe("llama-3.1-8b-instant");
-    expect(chatCompleteMock.mock.calls[2][0]).toBe("llama-3.3-70b-versatile");
+    expect(chatCompleteMock.mock.calls[0][0]).toBe("qwen-3.8-27b");
+    expect(chatCompleteMock.mock.calls[1][0]).toBe("qwen-3.8-27b");
+    expect(chatCompleteMock.mock.calls[2][0]).toBe("gpt-oss-120b");
   });
 
   it("keeps partial results if a later segment fails, and still produces a combined summary", async () => {

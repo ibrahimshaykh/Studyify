@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { UIMessage } from "ai";
-import { isModelId, type ModelId } from "@/lib/ai/models";
+import { resolveModelId, type ModelId } from "@/lib/ai/models";
 
 export const conversationIdParamSchema = z
   .string()
@@ -27,7 +27,14 @@ export const chatRequestSchema = z.object({
   conversationId: objectId.optional(),
   message: userMessageSchema,
   noteIds: z.array(objectId).max(20).optional(),
-  model: z.string().refine(isModelId, "Unknown model"),
+  // Retired ids from old clients/conversations alias to the default; anything else is rejected.
+  model: z
+    .string()
+    .transform((m, ctx) => {
+      const id = resolveModelId(m);
+      if (!id) ctx.addIssue({ code: "custom", message: "Unknown model" });
+      return id as ModelId;
+    }),
 });
 
 // The schema guarantees a text-only user message, which is a valid UIMessage.

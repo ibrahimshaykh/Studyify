@@ -1,8 +1,8 @@
 import { chatComplete } from "@/lib/ai-providers";
 import { splitSegments } from "./text";
 
-const REDUCE_MODEL = "llama-3.3-70b-versatile"; // final, higher-quality pass
-const MAP_MODEL = "llama-3.1-8b-instant"; // fast pass over each part
+const REDUCE_MODEL = "gpt-oss-120b"; // final, higher-quality pass
+const MAP_MODEL = "qwen-3.8-27b"; // fast pass over each part
 const SINGLE_PASS_CHARS = 18000; // short docs are summarized in one shot
 const SEG_SIZE = 14000; // per-part size when a doc is long
 

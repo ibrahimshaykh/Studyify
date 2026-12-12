@@ -38,8 +38,8 @@ beforeEach(() => {
     if (url === "/api/chat/models")
       return Response.json({
         models: [
-          { id: "llama-3.1-8b-instant", label: "Llama 3.1 8B", provider: "groq", available: true },
-          { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B", provider: "groq", available: true },
+          { id: "qwen-3.8-27b", label: "Qwen (fast responses)", provider: "groq", available: true },
+          { id: "gpt-oss-120b", label: "GPT (deeper analysis)", provider: "groq", available: true },
         ],
       });
     if (url === `/api/chat/conversations/${CONV}`)
@@ -92,7 +92,7 @@ describe("Chat page", () => {
     expect(JSON.parse(call[1].body as string)).toStrictEqual({
       message: { id: expect.any(String), role: "user", parts: [{ type: "text", text: "What is mitosis?" }] },
       noteIds: [NOTE_READY],
-      model: "llama-3.1-8b-instant",
+      model: "qwen-3.8-27b",
     });
     await waitFor(() => expect(replace).toHaveBeenCalledWith(`?c=${CONV}`, { scroll: false }));
     // the new conversation shows up in the sidebar

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { buildContextMessage } from "./context";
 import type { Citation } from "./types";
 
@@ -70,5 +70,25 @@ describe("buildContextMessage", () => {
     const out = buildContextMessage([cit(1, { sourceName: name, sourceUrl: url })], new Map([["S1", "b"]]))!;
     expect(out).toContain(`(${name} `);
     expect(out).toContain(` ${url}\n`);
+  });
+});
+
+describe("buildContextMessage budget", () => {
+  const big = new Map([["S1", "a".repeat(20000)]]);
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("defaults to 12000 chars", () => {
+    expect(buildContextMessage([cit(1)], big)!.length).toBeLessThanOrEqual(12000);
+    expect(buildContextMessage([cit(1)], big)!.length).toBeGreaterThan(11000);
+  });
+  it("RAG_CONTEXT_CHARS overrides the default", () => {
+    vi.stubEnv("RAG_CONTEXT_CHARS", "2000");
+    expect(buildContextMessage([cit(1)], big)!.length).toBeLessThanOrEqual(2000);
+  });
+  it("ignores invalid RAG_CONTEXT_CHARS values", () => {
+    for (const v of ["0", "-5", "abc", "1.5", ""]) {
+      vi.stubEnv("RAG_CONTEXT_CHARS", v);
+      expect(buildContextMessage([cit(1)], big)!.length).toBeGreaterThan(11000);
+    }
   });
 });

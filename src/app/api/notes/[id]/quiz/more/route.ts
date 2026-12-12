@@ -8,7 +8,7 @@ import { quizzesRatelimit } from "@/lib/rate-limit";
 import { generateQuestions } from "@/lib/quizzes/generate";
 import type { Mcq, Saq } from "@/lib/quizzes/sanitize";
 
-const QUIZ_MODEL = "llama-3.3-70b-versatile";
+const QUIZ_MODEL = "gpt-oss-120b";
 const MAX_CHARS = 12000;
 const MORE_MAX = 50;
 const TOTAL_MCQ_CAP = 300;

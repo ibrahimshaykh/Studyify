@@ -1,19 +1,22 @@
 import { generateText, wrapLanguageModel, defaultSettingsMiddleware } from "ai";
+import { MODEL_DESCRIPTIONS, MODEL_IDS, MODEL_LABELS } from "./ai/model-ids";
 import {
   getChatModel,
   isAiConfigured,
-  isModelId,
+  resolveModelId,
   AiNotConfiguredError,
   type ModelId,
 } from "./ai/models";
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
-export type ModelInfo = { id: string; label: string; provider: string; available: boolean };
+export type ModelInfo = { id: string; label: string; description?: string; provider: string; available: boolean };
 
-const MODELS: Array<{ id: ModelId; label: string; provider: string }> = [
-  { id: "llama-3.1-8b-instant", label: "Llama 3.1 8B", provider: "groq" },
-  { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B", provider: "groq" },
-];
+const MODELS: Array<{ id: ModelId; label: string; description: string; provider: string }> = MODEL_IDS.map((id) => ({
+  id,
+  label: MODEL_LABELS[id],
+  description: MODEL_DESCRIPTIONS[id],
+  provider: "groq",
+}));
 
 const SYSTEM_PROMPT =
   "You are Studify's AI study assistant. You help students understand concepts, " +
@@ -71,8 +74,9 @@ export async function chatComplete(
   options: ChatCompleteOptions = {}
 ): Promise<string> {
   try {
-    if (!isModelId(modelId)) throw new AiUserError(MSG_UNKNOWN_MODEL);
-    let model = getChatModel(modelId);
+    const resolved = resolveModelId(modelId);
+    if (!resolved) throw new AiUserError(MSG_UNKNOWN_MODEL);
+    let model = getChatModel(resolved);
     if (options.responseFormat?.type === "json_object") {
       // No schema → Groq and Cerebras both send `response_format: { type: "json_object" }`.
       model = wrapLanguageModel({

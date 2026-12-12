@@ -6,7 +6,7 @@ import { insightsRatelimit } from "@/lib/rate-limit";
 import { getNoteStats, getConversationStats, getSummaryStats, getQuizStats } from "@/lib/analytics/aggregate";
 import { computeStreak } from "@/lib/analytics/streak";
 
-const INSIGHTS_MODEL = "llama-3.1-8b-instant";
+const INSIGHTS_MODEL = "qwen-3.8-27b";
 
 const SYSTEM =
   "You are an encouraging study coach. Given a student's usage stats on the Studify app, " +
