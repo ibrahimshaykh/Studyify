@@ -1,3 +1,4 @@
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
@@ -8,7 +9,7 @@ import { quizzesRatelimit } from "@/lib/rate-limit";
 import { generateQuestions } from "@/lib/quizzes/generate";
 import type { Mcq, Saq } from "@/lib/quizzes/sanitize";
 
-const QUIZ_MODEL = "gpt-oss-120b";
+const QUIZ_MODEL = GENERATION_MODEL_ID;
 const MAX_CHARS = 12000;
 const MORE_MAX = 50;
 const TOTAL_MCQ_CAP = 300;

@@ -4,6 +4,9 @@ export type ModelId = "qwen-3.8-27b" | "gpt-oss-120b";
 export const MODEL_IDS: readonly ModelId[] = ["qwen-3.8-27b", "gpt-oss-120b"];
 export const DEFAULT_MODEL_ID: ModelId = "qwen-3.8-27b";
 
+/** Model for quizzes, summaries and insights: the fast default (no reasoning tokens eating JSON budgets, light on free-tier TPM). */
+export const GENERATION_MODEL_ID: ModelId = DEFAULT_MODEL_ID;
+
 /** Plain-language picker copy; technical ids never reach the UI. */
 export const MODEL_LABELS: Record<ModelId, string> = {
   "qwen-3.8-27b": "Qwen (fast responses)",

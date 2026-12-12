@@ -1,8 +1,7 @@
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { chatComplete } from "@/lib/ai-providers";
 import { splitSegments } from "./text";
 
-const REDUCE_MODEL = "gpt-oss-120b"; // final, higher-quality pass
-const MAP_MODEL = "qwen-3.8-27b"; // fast pass over each part
 const SINGLE_PASS_CHARS = 18000; // short docs are summarized in one shot
 const SEG_SIZE = 14000; // per-part size when a doc is long
 
@@ -55,7 +54,7 @@ function combinePrompt(noteBlocks: string): string {
 // summarize each part, then combine the parts into one clean summary.
 export async function generateSummary(fullText: string): Promise<string> {
   if (fullText.length <= SINGLE_PASS_CHARS) {
-    return chatComplete(REDUCE_MODEL, [{ role: "user", content: finalPrompt(fullText) }], {
+    return chatComplete(GENERATION_MODEL_ID, [{ role: "user", content: finalPrompt(fullText) }], {
       system: SUMMARY_SYSTEM,
     });
   }
@@ -65,7 +64,7 @@ export async function generateSummary(fullText: string): Promise<string> {
   for (let i = 0; i < segments.length; i++) {
     try {
       const part = await chatComplete(
-        MAP_MODEL,
+        GENERATION_MODEL_ID,
         [{ role: "user", content: segmentPrompt(segments[i], i + 1, segments.length) }],
         { system: SUMMARY_SYSTEM, maxTokens: 1300 }
       );
@@ -76,7 +75,7 @@ export async function generateSummary(fullText: string): Promise<string> {
     }
   }
 
-  return chatComplete(REDUCE_MODEL, [{ role: "user", content: combinePrompt(partials.join("\n\n")) }], {
+  return chatComplete(GENERATION_MODEL_ID, [{ role: "user", content: combinePrompt(partials.join("\n\n")) }], {
     system: SUMMARY_SYSTEM,
   });
 }

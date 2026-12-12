@@ -1,3 +1,4 @@
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
@@ -6,7 +7,7 @@ import { insightsRatelimit } from "@/lib/rate-limit";
 import { getNoteStats, getConversationStats, getSummaryStats, getQuizStats } from "@/lib/analytics/aggregate";
 import { computeStreak } from "@/lib/analytics/streak";
 
-const INSIGHTS_MODEL = "qwen-3.8-27b";
+const INSIGHTS_MODEL = GENERATION_MODEL_ID;
 
 const SYSTEM =
   "You are an encouraging study coach. Given a student's usage stats on the Studify app, " +

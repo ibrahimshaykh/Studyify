@@ -14,6 +14,7 @@ const findOneQuizMock = vi.fn();
 vi.mock("@/models/quiz.model", () => ({ Quiz: { findOne: (...args: unknown[]) => findOneQuizMock(...args) } }));
 
 import { auth } from "@clerk/nextjs/server";
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { generateQuestions } from "@/lib/quizzes/generate";
 import { POST } from "./route";
 
@@ -60,5 +61,6 @@ describe("POST /api/notes/[id]/quiz/more", () => {
     const body = await res.json();
     expect(body.added).toBe(1);
     expect(saveMock).toHaveBeenCalled();
+    expect(vi.mocked(generateQuestions).mock.calls[0][0].model).toBe(GENERATION_MODEL_ID);
   });
 });

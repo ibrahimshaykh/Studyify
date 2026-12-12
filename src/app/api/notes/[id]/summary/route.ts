@@ -1,3 +1,4 @@
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
@@ -68,7 +69,7 @@ export async function POST(_request: Request, { params }: RouteContext) {
 
   const summary = await Summary.findOneAndUpdate(
     { userId, noteId: note._id },
-    { userId, noteId: note._id, content, aiModel: "gpt-oss-120b", truncated },
+    { userId, noteId: note._id, content, aiModel: GENERATION_MODEL_ID, truncated },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
 

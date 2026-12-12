@@ -17,6 +17,7 @@ vi.mock("@/models/summary.model", () => ({
   },
 }));
 
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { auth } from "@clerk/nextjs/server";
 import { generateSummary } from "@/lib/summaries/generate";
 import { POST } from "./route";
@@ -81,7 +82,7 @@ describe("POST /api/notes/[id]/summary", () => {
     expect(res.status).toBe(200);
     expect(findOneAndUpdateMock).toHaveBeenCalledWith(
       { userId: "user_123", noteId: "507f1f77bcf86cd799439011" },
-      expect.objectContaining({ content: "## Overview\nA summary." }),
+      expect.objectContaining({ content: "## Overview\nA summary.", aiModel: GENERATION_MODEL_ID }),
       expect.objectContaining({ upsert: true })
     );
   });

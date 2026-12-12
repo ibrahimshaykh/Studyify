@@ -15,6 +15,7 @@ vi.mock("@/models/quiz.model", () => ({
   Quiz: { findOneAndUpdate: (...args: unknown[]) => findOneAndUpdateMock(...args) },
 }));
 
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { auth } from "@clerk/nextjs/server";
 import { generateQuestions } from "@/lib/quizzes/generate";
 import { POST } from "./route";
@@ -98,7 +99,7 @@ describe("POST /api/notes/[id]/quiz/generate", () => {
     // question set and would skew the Analytics performance card.
     expect(findOneAndUpdateMock).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ attempts: [] }),
+      expect.objectContaining({ attempts: [], aiModel: GENERATION_MODEL_ID }),
       expect.anything()
     );
   });

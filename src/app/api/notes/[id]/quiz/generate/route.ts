@@ -1,3 +1,4 @@
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
@@ -7,7 +8,7 @@ import { noteIdParamSchema } from "@/lib/validators/note.schema";
 import { quizzesRatelimit } from "@/lib/rate-limit";
 import { generateQuestions } from "@/lib/quizzes/generate";
 
-const QUIZ_MODEL = "gpt-oss-120b";
+const QUIZ_MODEL = GENERATION_MODEL_ID;
 const MAX_CHARS = 12000;
 // Generation time scales directly with question count (~10 per AI call), so
 // the default is a fast, substantial starter quiz — the add controls grow it

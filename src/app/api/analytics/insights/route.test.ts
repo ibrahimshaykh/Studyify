@@ -14,6 +14,7 @@ vi.mock("@/lib/analytics/aggregate", () => ({
 }));
 
 import { auth } from "@clerk/nextjs/server";
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { chatComplete } from "@/lib/ai-providers";
 import {
   getNoteStats,
@@ -68,7 +69,8 @@ describe("GET /api/analytics/insights", () => {
     const body = await res.json();
     expect(body.insights).toBe("Great work this week! - Keep it up.");
     expect(chatComplete).toHaveBeenCalledTimes(1);
-    const [, messages, options] = vi.mocked(chatComplete).mock.calls[0];
+    const [modelId, messages, options] = vi.mocked(chatComplete).mock.calls[0];
+    expect(modelId).toBe(GENERATION_MODEL_ID);
     expect(messages[0].content).toContain("Notes uploaded: 5");
     expect(options?.system).toMatch(/study coach/i);
   });
