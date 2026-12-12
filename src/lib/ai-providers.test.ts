@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { streamText, APICallError } from "ai";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { streamText, APICallError, RetryError } from "ai";
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { chatComplete, listModels, toUserMessage } from "./ai-providers";
@@ -275,6 +275,122 @@ describe("getChatModel streaming fallback", () => {
   });
 });
 
+describe("fallback hardening", () => {
+  const PARAMS = { prompt: [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }] };
+  beforeEach(() => {
+    process.env.GROQ_API_KEY = "g";
+    process.env.CEREBRAS_API_KEY = "c";
+  });
+  afterEach(() => {
+    clearKeys();
+    __setModelFactoryForTests(null);
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("logs provider and statusCode (no message text) when the fallback triggers", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    installModels({ groq: failingGenerateModel(apiError(429, "secret message text")), cerebras: textModel("ok") });
+    await getChatModel("llama-3.1-8b-instant").doGenerate(PARAMS);
+    expect(warn).toHaveBeenCalledWith("[ai] fallback", { provider: "groq", statusCode: 429 });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret message text");
+  });
+
+  it("generate: an aborted signal does not trigger the fallback", async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const cerebras = textModel("unused");
+    installModels({ groq: failingGenerateModel(new Error("aborted")), cerebras });
+    await expect(
+      getChatModel("llama-3.1-8b-instant").doGenerate({ ...PARAMS, abortSignal: ac.signal })
+    ).rejects.toThrow("aborted");
+    expect(cerebras.doGenerateCalls).toHaveLength(0);
+  });
+
+  it("stream: an aborted signal does not trigger the fallback", async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const cerebras = streamModel(textParts("unused"));
+    installModels({
+      groq: streamModel([{ type: "stream-start", warnings: [] }, { type: "error", error: new Error("aborted") }]),
+      cerebras,
+    });
+    const { stream } = await getChatModel("llama-3.1-8b-instant").doStream({ ...PARAMS, abortSignal: ac.signal });
+    const types: string[] = [];
+    const reader = stream.getReader();
+    for (;;) {
+      const r = await reader.read();
+      if (r.done) break;
+      types.push(r.value.type);
+    }
+    expect(types).toContain("error");
+    expect(cerebras.doStreamCalls).toHaveLength(0);
+  });
+
+  it("stream: the abandoned primary reader is cancelled when falling back", async () => {
+    const cancel = vi.fn();
+    const primary = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
+          start(c) {
+            c.enqueue({ type: "stream-start", warnings: [] });
+            c.enqueue({ type: "error", error: apiError(503) });
+          },
+          cancel,
+        }),
+      }),
+    });
+    const cerebras = streamModel(textParts("Backup"));
+    installModels({ groq: primary, cerebras });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await getChatModel("llama-3.1-8b-instant").doStream(PARAMS);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cerebras.doStreamCalls).toHaveLength(1);
+  });
+
+  it("stream: a downstream cancel is forwarded to the primary stream", async () => {
+    const cancel = vi.fn();
+    const primary = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
+          start(c) {
+            c.enqueue({ type: "stream-start", warnings: [] });
+            c.enqueue({ type: "text-start", id: "t1" });
+          },
+          cancel,
+        }),
+      }),
+    });
+    installModels({ groq: primary, cerebras: streamModel(textParts("unused")) });
+    const { stream } = await getChatModel("llama-3.1-8b-instant").doStream(PARAMS);
+    const reader = stream.getReader();
+    await reader.read();
+    await reader.cancel("user left");
+    expect(cancel).toHaveBeenCalledWith("user left");
+  });
+
+  it("chatComplete JSON mode reaches the Cerebras fallback model call", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const cerebras = textModel("{}");
+    installModels({ groq: failingGenerateModel(apiError(429)), cerebras });
+    await chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }], {
+      responseFormat: { type: "json_object" },
+    });
+    expect(cerebras.doGenerateCalls[0].responseFormat).toEqual({ type: "json" });
+  });
+
+  it("chatComplete retries at most once (maxRetries: 1)", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const groq = failingGenerateModel(apiError(503));
+    installModels({ groq, cerebras: failingGenerateModel(apiError(503)) });
+    const p = chatComplete("llama-3.1-8b-instant", [{ role: "user", content: "hi" }]).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await p;
+    expect(groq.doGenerateCalls).toHaveLength(2);
+  });
+});
+
 describe("toUserMessage", () => {
   it('toUserMessage maps 429 → "The AI is busy right now…"', () => {
     expect(toUserMessage(apiError(429))).toBe(
@@ -298,9 +414,11 @@ describe("toUserMessage", () => {
     expect(toUserMessage(apiError(400, "The model `x` has been decommissioned"))).toMatch(/model isn't available/);
   });
 
-  it("unwraps AI SDK RetryError-style wrappers via lastError", () => {
-    const wrapped = Object.assign(new Error("Failed after 3 attempts. Last error: raw"), {
-      lastError: apiError(429),
+  it("unwraps a real AI SDK RetryError via lastError", () => {
+    const wrapped = new RetryError({
+      message: "Failed after 2 attempts. Last error: raw",
+      reason: "maxRetriesExceeded",
+      errors: [apiError(500), apiError(429)],
     });
     expect(toUserMessage(wrapped)).toMatch(/^The AI is busy right now/);
   });

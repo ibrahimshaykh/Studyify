@@ -64,6 +64,13 @@ export function getChatModel(id: ModelId): LanguageModelV4 {
 /** Stream parts that carry no model output; an error after only these is still safe to retry elsewhere. */
 const PREAMBLE_PARTS = new Set<LanguageModelV4StreamPart["type"]>(["stream-start", "response-metadata", "raw", "ping"]);
 
+/** Logs that the fallback triggered: provider + status code only, never the error message text. */
+function warnFallback(err: unknown) {
+  const raw = (err as { statusCode?: unknown; status?: unknown } | null) ?? {};
+  const statusCode = typeof raw.statusCode === "number" ? raw.statusCode : typeof raw.status === "number" ? raw.status : undefined;
+  console.warn("[ai] fallback", { provider: "groq", statusCode });
+}
+
 function fallbackMiddleware(fallback: LanguageModelV4): LanguageModelV4Middleware {
   return {
     specificationVersion: "v4",
@@ -73,6 +80,7 @@ function fallbackMiddleware(fallback: LanguageModelV4): LanguageModelV4Middlewar
         return await doGenerate();
       } catch (err) {
         if (params.abortSignal?.aborted) throw err;
+        warnFallback(err);
         return fallback.doGenerate(params);
       }
     },
@@ -83,6 +91,7 @@ function fallbackMiddleware(fallback: LanguageModelV4): LanguageModelV4Middlewar
         primary = await doStream();
       } catch (err) {
         if (params.abortSignal?.aborted) throw err;
+        warnFallback(err);
         return fallback.doStream(params);
       }
 
@@ -96,12 +105,14 @@ function fallbackMiddleware(fallback: LanguageModelV4): LanguageModelV4Middlewar
           next = await reader.read();
         } catch (err) {
           if (params.abortSignal?.aborted) throw err;
+          warnFallback(err);
           return fallback.doStream(params);
         }
         if (next.done) break;
         const part = next.value;
         if (part.type === "error" && !params.abortSignal?.aborted) {
           reader.cancel().catch(() => {});
+          warnFallback(part.error);
           return fallback.doStream(params);
         }
         buffered.push(part);

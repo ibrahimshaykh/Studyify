@@ -86,6 +86,7 @@ export async function chatComplete(
       messages,
       temperature: options.temperature,
       maxOutputTokens: options.maxTokens,
+      maxRetries: 1,
     });
     if (!text) throw new AiUserError(MSG_EMPTY);
     return text;
