@@ -139,13 +139,34 @@ describe("Chat page", () => {
     expect(await screen.findByText("1 note unavailable")).toBeInTheDocument();
   });
 
-  it("All notes sends no noteIds key", async () => {
+  it("All notes sends noteIds: []", async () => {
     render(<ChatPage />);
     await screen.findByRole("button", { name: /note scope: all notes/i });
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Anything" } });
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
     await screen.findByText("Answer.");
     const call = fetchMock.mock.calls.find(([url]) => url === "/api/chat")!;
-    expect(Object.keys(JSON.parse(call[1].body as string)).sort()).toEqual(["message", "model"]);
+    expect(JSON.parse(call[1].body as string).noteIds).toEqual([]);
+  });
+
+  it("a conversation loaded with a saved scope, switched to All notes by the user, sends noteIds: [] to clear it", async () => {
+    search = `c=${CONV}`;
+    savedNoteIds = [NOTE_READY];
+    render(<ChatPage />);
+    const box = screen.getByLabelText("Message");
+    await waitFor(() => expect(box).toBeEnabled());
+    const scope = await screen.findByRole("button", { name: /note scope: 1 note$/i });
+    fireEvent.click(scope);
+    await screen.findByRole("option", { name: "Biology" });
+    fireEvent.click(screen.getByRole("option", { name: "All notes" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(scope).toHaveTextContent("All notes");
+
+    fireEvent.change(box, { target: { value: "Widen please" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await screen.findByText("Answer.");
+    const body = JSON.parse(fetchMock.mock.calls.find(([url]) => url === "/api/chat")![1].body as string);
+    expect(body.conversationId).toBe(CONV);
+    expect(body.noteIds).toEqual([]);
   });
 });

@@ -28,8 +28,8 @@ export function buildChatRequestBody(messages: StudyifyUIMessage[], body: object
   return {
     ...(options.conversationId ? { conversationId: options.conversationId } : {}),
     message: { id: last.id, role: "user", parts },
-    // An empty selection means "All notes": no noteIds key at all.
-    ...(options.noteIds && options.noteIds.length > 0 ? { noteIds: options.noteIds } : {}),
+    // Always the exact selection: [] ("All notes") tells the route to clear the conversation's scope.
+    ...(options.noteIds ? { noteIds: options.noteIds } : {}),
     model: options.model as ModelId,
   };
 }
@@ -107,7 +107,7 @@ export type UseStudyifyChatOptions = {
   /** Messages already known for it; when empty, they are fetched. */
   initialMessages?: StudyifyUIMessage[];
   model: ModelId;
-  /** Note scope sent with every request, exactly as selected ([] = all notes: no noteIds key). */
+  /** Note scope sent with every request, exactly as selected ([] = all notes, clears a saved scope). */
   noteIds: string[];
   /** A reply named its conversation (new chats learn their id here). */
   onConversation?: (conversation: StudyifyDataParts["conversation"]) => void;

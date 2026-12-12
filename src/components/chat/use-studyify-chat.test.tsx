@@ -84,13 +84,12 @@ describe("buildChatRequestBody", () => {
     });
   });
 
-  it("omits conversationId for a new chat, and noteIds for All notes (empty selection)", () => {
+  it("omits conversationId for a new chat; All notes is sent as noteIds: []", () => {
     const body = buildChatRequestBody([{ id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }], {
       model: "llama-3.1-8b-instant",
       noteIds: [],
     });
-    expect(body).toStrictEqual({ message: { id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }, model: "llama-3.1-8b-instant" });
-    expect("noteIds" in body).toBe(false);
+    expect(body).toStrictEqual({ message: { id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }, noteIds: [], model: "llama-3.1-8b-instant" });
   });
 });
 
@@ -125,12 +124,13 @@ describe("useStudyifyChat", () => {
     expect(body.model).toBe("llama-3.1-8b-instant");
   });
 
-  it("All notes sends no noteIds key at all", async () => {
+  it("All notes sends noteIds: [] (always the exact selection)", async () => {
     const { result } = renderHook(() => useStudyifyChat({ ...defaults, noteIds: [] }));
     await act(async () => {
       await result.current.send("Hi");
     });
-    expect(Object.keys(sentBody()).sort()).toEqual(["message", "model"]);
+    expect(Object.keys(sentBody()).sort()).toEqual(["message", "model", "noteIds"]);
+    expect(sentBody().noteIds).toEqual([]);
   });
 
   it("adopts the conversation id from data-conversation: URL ?c=, callback, and the next request", async () => {
