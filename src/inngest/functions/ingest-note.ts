@@ -24,6 +24,7 @@ const EXTRACTED_TEXT_CAP = 1_000_000;
 // segments artifact far below MongoDB's 16 MB document limit.
 const SEGMENT_CHARS_CAP = 3_000_000;
 const TITLE_CAP = 200;
+const DOWNLOAD_TIMEOUT_MS = 60_000;
 
 // Retrying these cannot succeed: fail fast instead of burning 3 retries.
 const PERMANENT: ReadonlySet<IngestErrorCode> = new Set<IngestErrorCode>([
@@ -170,7 +171,7 @@ async function downloadBlob(url: string): Promise<Buffer> {
   if (!isBlobStoreUrl(url)) {
     throw new IngestError("EXTRACTION_FAILED", "file URL is not on the blob store");
   }
-  const res = await fetch(url, { redirect: "error" });
+  const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
   if (!res.ok) throw new IngestError("EXTRACTION_FAILED", `file download returned HTTP ${res.status}`);
   const declared = Number(res.headers?.get?.("content-length"));
   if (Number.isFinite(declared) && declared > MAX_FILE_SIZE) {
@@ -189,7 +190,8 @@ async function downloadBlob(url: string): Promise<Buffer> {
     if (done) break;
     total += value.byteLength;
     if (total > MAX_FILE_SIZE) {
-      await reader.cancel();
+      // A failing cancel must not replace the IngestError we are about to throw.
+      await reader.cancel().catch(() => {});
       throw new IngestError("EXTRACTION_FAILED", "file exceeds size cap");
     }
     parts.push(value);

@@ -80,6 +80,10 @@ describe("csv + new schemas", () => {
     expect(createNoteFromBlobSchema.safeParse({ ...ok, blobUrl: "nope" }).success).toBe(false);
     expect(createNoteFromBlobSchema.safeParse({ ...ok, size: 0 }).success).toBe(false);
   });
+  it("createNoteFromBlobSchema treats blobUrl, size and contentType as optional", () => {
+    expect(createNoteFromBlobSchema.safeParse({ pathname: "a", name: "a.pdf" }).success).toBe(true);
+    expect(createNoteFromBlobSchema.safeParse({ name: "a.pdf" }).success).toBe(false);
+  });
   it("addUrlNoteSchema trims and caps", () => {
     expect(addUrlNoteSchema.parse({ url: "  https://a.b " }).url).toBe("https://a.b");
     expect(addUrlNoteSchema.safeParse({ url: "x".repeat(2049) }).success).toBe(false);

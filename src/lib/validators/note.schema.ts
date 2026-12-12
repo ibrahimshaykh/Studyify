@@ -62,12 +62,14 @@ export const noteIdParamSchema = z
   .string()
   .regex(/^[0-9a-fA-F]{24}$/, "Invalid note id");
 
+// blobUrl, size and contentType are ignored server-side (the real values come from
+// head()); clients may still send them, so they stay optional and validated if present.
 export const createNoteFromBlobSchema = z.object({
-  blobUrl: z.url(),
+  blobUrl: z.url().optional(),
   pathname: z.string().max(512),
   name: z.string().min(1).max(255),
-  size: z.number().int().positive().max(MAX_FILE_SIZE),
-  contentType: z.string().max(128),
+  size: z.number().int().positive().max(MAX_FILE_SIZE).optional(),
+  contentType: z.string().max(128).optional(),
 });
 
 export const addUrlNoteSchema = z.object({ url: z.string().trim().max(2048) });

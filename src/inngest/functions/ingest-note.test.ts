@@ -196,7 +196,10 @@ describe("ingest-note", () => {
     expect(n.stage).toBeUndefined();
     expect(n.errorCode).toBeUndefined();
     expect(n.extractedText).toBe(`${page(1).text}\n\n${page(2).text}`);
-    expect(fetchMock).toHaveBeenCalledWith("https://abc.public.blob.vercel-storage.com/notes/bio.pdf", { redirect: "error" });
+    expect(fetchMock).toHaveBeenCalledWith("https://abc.public.blob.vercel-storage.com/notes/bio.pdf", {
+      redirect: "error",
+      signal: expect.any(AbortSignal),
+    });
     expect(extractSegments).toHaveBeenCalledWith("pdf", expect.any(Buffer));
 
     const stored = [...chunks.values()];
@@ -491,6 +494,23 @@ describe("ingest-note", () => {
     });
     const err = await extractStep(ctx, 1).catch((e) => e);
     expect((err as IngestError).code).toBe("EXTRACTION_FAILED");
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("a rejecting reader.cancel() does not replace the IngestError", async () => {
+    seedNote();
+    const cancel = vi.fn().mockRejectedValue(new Error("cancel blew up"));
+    const chunk = new Uint8Array(30 * 1024 * 1024);
+    let n = 0;
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      body: { getReader: () => ({ read: async () => (n++ < 3 ? { done: false, value: chunk } : { done: true }), cancel }) },
+    });
+    const err = await extractStep(ctx, 1).catch((e) => e);
+    expect((err as IngestError).code).toBe("EXTRACTION_FAILED");
+    expect((err as Error).message).not.toMatch(/cancel blew up/);
     expect(cancel).toHaveBeenCalled();
   });
 
