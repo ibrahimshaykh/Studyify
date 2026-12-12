@@ -1,0 +1,281 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import type { StudyifyUIMessage } from "@/lib/chat/ui-message";
+
+const replace = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace, push: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/chat",
+}));
+
+import { buildChatRequestBody, chatErrorMessage, useStudyifyChat } from "./use-studyify-chat";
+
+const CONV = "507f1f77bcf86cd799439011";
+const CONV2 = "507f1f77bcf86cd799439022";
+const NOTE = "507f1f77bcf86cd799439012";
+
+function sseBody(chunks: object[]): string {
+  return chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
+}
+
+function streamResponse(chunks: object[]): Response {
+  return new Response(sseBody(chunks), {
+    headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" },
+  });
+}
+
+const reply = (conversationId = CONV, text = "Mitosis is division [S1].") => [
+  { type: "start" },
+  { type: "data-conversation", data: { conversationId, title: "What is mitosis?" } },
+  { type: "data-citations", data: [{ id: "S1", noteId: NOTE, sourceName: "Biology", locLabel: "p. 4", snippet: "s", score: 0.9 }] },
+  { type: "start-step" },
+  { type: "reasoning-start", id: "r1" },
+  { type: "reasoning-delta", id: "r1", delta: "hidden thoughts" },
+  { type: "reasoning-end", id: "r1" },
+  { type: "text-start", id: "t1" },
+  { type: "text-delta", id: "t1", delta: text },
+  { type: "text-end", id: "t1" },
+  { type: "finish-step" },
+  { type: "finish" },
+];
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+function chatCalls() {
+  return fetchMock.mock.calls.filter(([url]) => url === "/api/chat");
+}
+function sentBody(i = 0) {
+  return JSON.parse(chatCalls()[i][1].body as string);
+}
+
+const defaults = { conversationId: null, model: "llama-3.1-8b-instant" as const, noteIds: [] as string[] };
+
+beforeEach(() => {
+  replace.mockReset();
+  fetchMock = vi.fn(async () => streamResponse(reply()));
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("buildChatRequestBody", () => {
+  it("strips the client message to { id, role, text parts } and copies only known body keys", () => {
+    const messages: StudyifyUIMessage[] = [
+      {
+        id: "m1",
+        role: "user",
+        metadata: { model: "llama-3.1-8b-instant" },
+        parts: [
+          { type: "text", text: "Hello", state: "done" },
+          { type: "file", mediaType: "image/png", url: "data:x" },
+          { type: "text", text: " there" },
+        ],
+      },
+    ];
+    expect(
+      buildChatRequestBody(messages, { conversationId: CONV, noteIds: [NOTE], model: "llama-3.3-70b-versatile", extra: 1 }),
+    ).toStrictEqual({
+      conversationId: CONV,
+      message: { id: "m1", role: "user", parts: [{ type: "text", text: "Hello" }, { type: "text", text: " there" }] },
+      noteIds: [NOTE],
+      model: "llama-3.3-70b-versatile",
+    });
+  });
+
+  it("omits conversationId for a new chat; All notes is sent as noteIds: []", () => {
+    const body = buildChatRequestBody([{ id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }], {
+      model: "llama-3.1-8b-instant",
+      noteIds: [],
+    });
+    expect(body).toStrictEqual({ message: { id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }, noteIds: [], model: "llama-3.1-8b-instant" });
+  });
+});
+
+describe("chatErrorMessage", () => {
+  it("uses the JSON error message of a failed request", () => {
+    const err = Object.assign(new Error(JSON.stringify({ error: { code: "RATE_LIMITED", message: "Too many messages." } })), { statusCode: 429 });
+    expect(chatErrorMessage(err)).toBe("Too many messages.");
+  });
+
+  it("keeps stream error text, but never shows raw HTML / non-JSON HTTP bodies", () => {
+    expect(chatErrorMessage(new Error("The AI service is busy. Try again."))).toBe("The AI service is busy. Try again.");
+    const html = Object.assign(new Error("<!DOCTYPE html><html>500</html>"), { statusCode: 500 });
+    expect(chatErrorMessage(html)).toBe("Something went wrong. Please try again.");
+    expect(chatErrorMessage(new TypeError("Failed to fetch"))).toMatch(/connection/i);
+  });
+});
+
+describe("useStudyifyChat", () => {
+  it("POSTs exactly { message, noteIds, model } for a new chat (no metadata, no part state, no chat id)", async () => {
+    const { result } = renderHook(() => useStudyifyChat({ ...defaults, noteIds: [NOTE] }));
+    await act(async () => {
+      await result.current.send("What is mitosis?");
+    });
+    expect(chatCalls()).toHaveLength(1);
+    const [, init] = chatCalls()[0];
+    expect(init.method).toBe("POST");
+    const body = sentBody();
+    expect(Object.keys(body).sort()).toEqual(["message", "model", "noteIds"]);
+    expect(body.message).toStrictEqual({ id: body.message.id, role: "user", parts: [{ type: "text", text: "What is mitosis?" }] });
+    expect(typeof body.message.id).toBe("string");
+    expect(body.noteIds).toEqual([NOTE]);
+    expect(body.model).toBe("llama-3.1-8b-instant");
+  });
+
+  it("All notes sends noteIds: [] (always the exact selection)", async () => {
+    const { result } = renderHook(() => useStudyifyChat({ ...defaults, noteIds: [] }));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    expect(Object.keys(sentBody()).sort()).toEqual(["message", "model", "noteIds"]);
+    expect(sentBody().noteIds).toEqual([]);
+  });
+
+  it("adopts the conversation id from data-conversation: URL ?c=, callback, and the next request", async () => {
+    const onConversation = vi.fn();
+    const { result } = renderHook(() => useStudyifyChat({ ...defaults, onConversation }));
+    await act(async () => {
+      await result.current.send("What is mitosis?");
+    });
+    await waitFor(() => expect(result.current.conversationId).toBe(CONV));
+    expect(replace).toHaveBeenCalledWith(`?c=${CONV}`, { scroll: false });
+    expect(onConversation).toHaveBeenCalledWith({ conversationId: CONV, title: "What is mitosis?" });
+    // streamed text and citations arrive in the assistant message; the chat was not reset by the adoption
+    const last = result.current.messages.at(-1)!;
+    expect(last.role).toBe("assistant");
+    expect(last.parts.some((p) => p.type === "text" && p.text === "Mitosis is division [S1].")).toBe(true);
+    expect(result.current.messages).toHaveLength(2);
+
+    await act(async () => {
+      await result.current.send("And meiosis?");
+    });
+    expect(sentBody(1).conversationId).toBe(CONV);
+    expect(sentBody(1).message.parts).toEqual([{ type: "text", text: "And meiosis?" }]);
+  });
+
+  it("a 429 JSON error surfaces its message; Retry regenerates by resending the same user message", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { code: "RATE_LIMITED", message: "Too many messages. Please wait a few minutes and try again." } }), {
+        status: 429,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    const { result } = renderHook(() => useStudyifyChat(defaults));
+    await act(async () => {
+      await result.current.send("What is mitosis?");
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.errorText).toBe("Too many messages. Please wait a few minutes and try again.");
+
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(chatCalls()).toHaveLength(2);
+    expect(sentBody(1).message).toStrictEqual(sentBody(0).message);
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.errorText).toBeNull();
+    expect(result.current.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+  });
+
+  it("an error part during streaming shows its (user-safe) text", async () => {
+    fetchMock.mockResolvedValueOnce(
+      streamResponse([{ type: "start" }, { type: "data-conversation", data: { conversationId: CONV, title: "t" } }, { type: "error", errorText: "The AI service is busy. Try again." }]),
+    );
+    const { result } = renderHook(() => useStudyifyChat(defaults));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    await waitFor(() => expect(result.current.errorText).toBe("The AI service is busy. Try again."));
+  });
+
+  it("loads the ?c= conversation on mount, then reports its saved scope and model", async () => {
+    const stored: StudyifyUIMessage[] = [
+      { id: "s1", role: "user", parts: [{ type: "text", text: "Old question" }] },
+      { id: "s2", role: "assistant", parts: [{ type: "text", text: "Old answer" }] },
+    ];
+    fetchMock.mockImplementation(async (url: string) =>
+      url === `/api/chat/conversations/${CONV}`
+        ? Response.json({ conversation: { _id: CONV, title: "Old", noteIds: [NOTE], lastModel: "llama-3.3-70b-versatile" }, messages: stored })
+        : streamResponse(reply()),
+    );
+    const onLoaded = vi.fn();
+    const { result } = renderHook(() => useStudyifyChat({ ...defaults, conversationId: CONV, onLoaded }));
+    expect(result.current.loading).toBe(true);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.messages.map((m) => m.id)).toEqual(["s1", "s2"]);
+    expect(result.current.conversationId).toBe(CONV);
+    expect(onLoaded).toHaveBeenCalledWith({ noteIds: [NOTE], lastModel: "llama-3.3-70b-versatile" });
+  });
+
+  it("a conversation that fails to load falls back to a new chat with a message, cleared on the next send", async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url === `/api/chat/conversations/${CONV}` ? Response.json({ message: "Conversation not found." }, { status: 404 }) : streamResponse(reply(CONV2)),
+    );
+    const { result } = renderHook(() => useStudyifyChat({ ...defaults, conversationId: CONV }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.loadError).toBe("That conversation no longer exists.");
+    expect(result.current.conversationId).toBeNull();
+    expect(replace).toHaveBeenCalledWith("/chat", { scroll: false });
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    expect(result.current.loadError).toBeNull();
+    expect(sentBody().conversationId).toBeUndefined();
+  });
+
+  it("switching conversations stops the running stream first, then loads the other conversation", async () => {
+    let streamSignal: AbortSignal | undefined;
+    const order: string[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/chat") {
+        streamSignal = init?.signal ?? undefined;
+        streamSignal?.addEventListener("abort", () => order.push("abort"));
+        // a stream that never finishes on its own
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(sseBody([{ type: "start" }, { type: "text-start", id: "t1" }, { type: "text-delta", id: "t1", delta: "partial" }]).replace("data: [DONE]\n\n", "")));
+            streamSignal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+          },
+        });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      }
+      order.push(`load ${url}`);
+      return Response.json({ conversation: { _id: CONV2, title: "Other", noteIds: [] }, messages: [{ id: "o1", role: "user", parts: [{ type: "text", text: "Other chat" }] }] });
+    });
+    const { result } = renderHook(() => useStudyifyChat(defaults));
+    act(() => {
+      void result.current.send("Long question");
+    });
+    await waitFor(() => expect(result.current.status).toBe("streaming"));
+
+    await act(async () => {
+      await result.current.openConversation(CONV2);
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(order).toEqual(["abort", `load /api/chat/conversations/${CONV2}`]);
+    expect(streamSignal?.aborted).toBe(true);
+    expect(replace).toHaveBeenCalledWith(`?c=${CONV2}`, { scroll: false });
+    expect(result.current.conversationId).toBe(CONV2);
+    expect(result.current.messages.map((m) => m.id)).toEqual(["o1"]);
+  });
+
+  it("New chat stops, clears the thread and the URL", async () => {
+    const { result } = renderHook(() => useStudyifyChat(defaults));
+    await act(async () => {
+      await result.current.send("What is mitosis?");
+    });
+    await waitFor(() => expect(result.current.conversationId).toBe(CONV));
+    await act(async () => {
+      await result.current.newChat();
+    });
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.conversationId).toBeNull();
+    expect(replace).toHaveBeenLastCalledWith("/chat", { scroll: false });
+    await act(async () => {
+      await result.current.send("Fresh");
+    });
+    expect(sentBody(1).conversationId).toBeUndefined();
+  });
+});

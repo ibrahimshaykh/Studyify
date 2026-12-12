@@ -13,7 +13,8 @@ const conversationSchema = new Schema(
   {
     userId: { type: String, required: true, index: true },
     title: { type: String, default: "New conversation" },
-    messages: [messageSchema],
+    messages: [messageSchema], // legacy; read only for one-time migration to ChatMessage
+    noteIds: [{ type: Schema.Types.ObjectId, ref: "Note" }],
     lastModel: { type: String, default: "llama-3.1-8b-instant" },
   },
   { timestamps: true }

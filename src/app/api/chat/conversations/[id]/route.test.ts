@@ -3,21 +3,50 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
-const findByIdMock = vi.fn();
+const findOneMock = vi.fn();
+const deleteOneMock = vi.fn();
 vi.mock("@/models/conversation.model", () => ({
-  Conversation: { findById: (...args: unknown[]) => findByIdMock(...args) },
+  Conversation: {
+    findOne: (...args: unknown[]) => findOneMock(...args),
+    deleteOne: (...args: unknown[]) => deleteOneMock(...args),
+  },
 }));
 
+const deleteManyMock = vi.fn();
+vi.mock("@/models/chat-message.model", () => ({
+  ChatMessage: { deleteMany: (...args: unknown[]) => deleteManyMock(...args) },
+}));
+
+vi.mock("@/lib/chat/persistence", () => ({ loadHistory: vi.fn() }));
+
 import { auth } from "@clerk/nextjs/server";
+import { loadHistory } from "@/lib/chat/persistence";
 import { GET, DELETE } from "./route";
+
+const ID = "507f1f77bcf86cd799439011";
 
 function ctx(id: string) {
   return { params: Promise.resolve({ id }) };
 }
 
+/** findOne(...).select(...).lean() stand-in. */
+function found(doc: unknown) {
+  const q = { select: vi.fn(() => q), lean: vi.fn(() => Promise.resolve(doc)) };
+  return q;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
+  deleteManyMock.mockResolvedValue({ deletedCount: 2 });
+  deleteOneMock.mockResolvedValue({ deletedCount: 1 });
+});
+
 describe("GET /api/chat/conversations/[id]", () => {
-  beforeEach(() => {
-    vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
+  it("returns 401 when unauthenticated", async () => {
+    vi.mocked(auth).mockResolvedValue({ userId: null } as never);
+    const res = await GET(new Request("http://localhost"), ctx(ID));
+    expect(res.status).toBe(401);
   });
 
   it("returns 400 for a malformed id", async () => {
@@ -25,56 +54,45 @@ describe("GET /api/chat/conversations/[id]", () => {
     expect(res.status).toBe(400);
   });
 
-  it("returns 404 when the conversation doesn't exist", async () => {
-    findByIdMock.mockResolvedValue(null);
-    const res = await GET(
-      new Request("http://localhost/api/chat/conversations/507f1f77bcf86cd799439011"),
-      ctx("507f1f77bcf86cd799439011")
-    );
+  it("returns 404 (never 403) when missing or owned by another user, filtering by userId", async () => {
+    findOneMock.mockReturnValue(found(null));
+    const res = await GET(new Request("http://localhost"), ctx(ID));
     expect(res.status).toBe(404);
+    expect(findOneMock).toHaveBeenCalledWith({ _id: ID, userId: "user_123" });
+    expect(loadHistory).not.toHaveBeenCalled();
   });
 
-  it("returns 403 when owned by another user", async () => {
-    findByIdMock.mockResolvedValue({ userId: "someone_else" });
-    const res = await GET(
-      new Request("http://localhost/api/chat/conversations/507f1f77bcf86cd799439011"),
-      ctx("507f1f77bcf86cd799439011")
-    );
-    expect(res.status).toBe(403);
-  });
+  it("returns { conversation, messages } with messages from loadHistory (limit 200), without legacy embedded messages", async () => {
+    const q = found({ _id: ID, userId: "user_123", title: "Chat 1" });
+    findOneMock.mockReturnValue(q);
+    const messages = [{ id: "m1", role: "user", parts: [{ type: "text", text: "hi" }] }];
+    vi.mocked(loadHistory).mockResolvedValue(messages as never);
 
-  it("returns the full conversation when owned by the caller", async () => {
-    findByIdMock.mockResolvedValue({ userId: "user_123", title: "Chat 1", messages: [] });
-    const res = await GET(
-      new Request("http://localhost/api/chat/conversations/507f1f77bcf86cd799439011"),
-      ctx("507f1f77bcf86cd799439011")
-    );
+    const res = await GET(new Request("http://localhost"), ctx(ID));
     expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(q.select).toHaveBeenCalledWith("-messages");
+    expect(loadHistory).toHaveBeenCalledWith(ID, "user_123", 200);
+    expect(json.conversation.title).toBe("Chat 1");
+    expect(json.messages).toEqual(messages);
   });
 });
 
 describe("DELETE /api/chat/conversations/[id]", () => {
-  beforeEach(() => {
-    vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
+  it("returns 404 (never 403) when owned by another user, deleting nothing", async () => {
+    findOneMock.mockReturnValue(found(null));
+    const res = await DELETE(new Request("http://localhost", { method: "DELETE" }), ctx(ID));
+    expect(res.status).toBe(404);
+    expect(findOneMock).toHaveBeenCalledWith({ _id: ID, userId: "user_123" });
+    expect(deleteManyMock).not.toHaveBeenCalled();
+    expect(deleteOneMock).not.toHaveBeenCalled();
   });
 
-  it("returns 403 when owned by another user", async () => {
-    findByIdMock.mockResolvedValue({ userId: "someone_else" });
-    const res = await DELETE(
-      new Request("http://localhost/api/chat/conversations/507f1f77bcf86cd799439011", { method: "DELETE" }),
-      ctx("507f1f77bcf86cd799439011")
-    );
-    expect(res.status).toBe(403);
-  });
-
-  it("deletes the conversation when owned by the caller", async () => {
-    const deleteOneMock = vi.fn().mockResolvedValue(undefined);
-    findByIdMock.mockResolvedValue({ userId: "user_123", _id: "507f1f77bcf86cd799439011", deleteOne: deleteOneMock });
-    const res = await DELETE(
-      new Request("http://localhost/api/chat/conversations/507f1f77bcf86cd799439011", { method: "DELETE" }),
-      ctx("507f1f77bcf86cd799439011")
-    );
+  it("deletes the conversation and its ChatMessages, both filtered by userId", async () => {
+    findOneMock.mockReturnValue(found({ _id: ID, userId: "user_123" }));
+    const res = await DELETE(new Request("http://localhost", { method: "DELETE" }), ctx(ID));
     expect(res.status).toBe(200);
-    expect(deleteOneMock).toHaveBeenCalled();
+    expect(deleteManyMock).toHaveBeenCalledWith({ conversationId: ID, userId: "user_123" });
+    expect(deleteOneMock).toHaveBeenCalledWith({ _id: ID, userId: "user_123" });
   });
 });

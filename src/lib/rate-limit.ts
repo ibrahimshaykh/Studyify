@@ -40,3 +40,7 @@ export const quizzesRatelimit = createLazyRatelimit("ratelimit:quizzes", 10, "15
 // 20 insights requests per 15 minutes per user — one AI call per request, generous
 // since it's a lightweight, infrequently-refreshed summary blurb.
 export const insightsRatelimit = createLazyRatelimit("ratelimit:insights", 20, "15 m");
+
+// 10 URL notes per hour per user — each one triggers an outbound page fetch
+// during ingestion.
+export const urlNotesRatelimit = createLazyRatelimit("ratelimit:url-notes", 10, "1 h");

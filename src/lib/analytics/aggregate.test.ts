@@ -9,6 +9,11 @@ vi.mock("@/models/conversation.model", () => ({
   Conversation: { aggregate: (...args: unknown[]) => conversationAggregateMock(...args) },
 }));
 
+const chatMessageCountMock = vi.fn();
+vi.mock("@/models/chat-message.model", () => ({
+  ChatMessage: { countDocuments: (...args: unknown[]) => chatMessageCountMock(...args) },
+}));
+
 const summaryAggregateMock = vi.fn();
 vi.mock("@/models/summary.model", () => ({
   Summary: { aggregate: (...args: unknown[]) => summaryAggregateMock(...args) },
@@ -65,10 +70,11 @@ describe("getNoteStats", () => {
 describe("getConversationStats", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("sums message counts and uses updatedAt for activeDays", async () => {
+  it("counts messages from ChatMessage by userId and uses updatedAt for activeDays", async () => {
+    chatMessageCountMock.mockResolvedValue(20);
     conversationAggregateMock.mockResolvedValue([
       {
-        totals: [{ _id: null, count: 3, messages: 20 }],
+        totals: [{ _id: null, count: 3 }],
         daily: [{ _id: "2026-03-10", count: 1 }],
         activeDays: [{ _id: "2026-03-10" }],
       },
@@ -84,8 +90,13 @@ describe("getConversationStats", () => {
       activeDays: ["2026-03-10"],
     });
 
+    expect(chatMessageCountMock).toHaveBeenCalledWith({ userId: "user_123" });
+
     const pipeline = conversationAggregateMock.mock.calls[0][0];
+    expect(pipeline[0]).toEqual({ $match: { userId: "user_123" } });
     const facet = pipeline[1].$facet;
+    // Message counts no longer come from the legacy embedded Conversation.messages array.
+    expect(JSON.stringify(facet.totals)).not.toContain("$messages");
     // activeDays facet must group by updatedAt, not createdAt.
     const activeDaysStage = facet.activeDays.find((s: Record<string, unknown>) => "$group" in s);
     expect(JSON.stringify(activeDaysStage)).toContain("updatedAt");

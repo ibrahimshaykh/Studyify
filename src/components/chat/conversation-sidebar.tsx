@@ -1,8 +1,9 @@
+import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
-type ConversationSummary = { _id: string; title: string; updatedAt: string };
+export type ConversationSummary = { _id: string; title: string; updatedAt: string };
 
 export function ConversationSidebar({
   conversations,
@@ -22,7 +23,8 @@ export function ConversationSidebar({
   className?: string;
 }) {
   return (
-    <div
+    <nav
+      aria-label="Conversations"
       className={cn(
         "flex w-64 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-border p-3",
         className
@@ -53,22 +55,26 @@ export function ConversationSidebar({
               />
             )}
             <button
+              type="button"
               onClick={() => onSelect(c._id)}
               aria-current={isActive || undefined}
-              className="flex-1 truncate text-left"
+              title={c.title}
+              dir="auto"
+              className="flex-1 truncate rounded-sm text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-from/60"
             >
               {c.title}
             </button>
             <button
+              type="button"
               onClick={() => onDelete(c._id)}
               aria-label={`Delete ${c.title}`}
-              className="text-muted-foreground opacity-0 transition-opacity duration-150 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
+              className="rounded-sm text-muted-foreground opacity-0 transition-opacity duration-150 hover:text-destructive focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent-from/60 group-hover:opacity-100"
             >
-              ×
+              <X aria-hidden="true" className="h-3.5 w-3.5" />
             </button>
           </div>
         );
       })}
-    </div>
+    </nav>
   );
 }

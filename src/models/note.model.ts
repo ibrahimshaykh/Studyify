@@ -8,18 +8,32 @@ const noteSchema = new Schema(
     fileType: {
       type: String,
       required: true,
-      enum: ["pdf", "pptx", "docx", "txt", "image"],
+      enum: ["pdf", "pptx", "docx", "txt", "image", "csv", "html"],
     },
+    sourceType: { type: String, enum: ["file", "url"], default: "file" },
+    sourceUrl: { type: String },
     sizeBytes: { type: Number, required: true },
     status: {
       type: String,
       enum: ["processing", "ready", "failed"],
       default: "processing",
     },
+    stage: {
+      type: String,
+      enum: ["queued", "extracting", "embedding", "finalizing", "reindexing"],
+    },
+    errorMessage: { type: String },
+    errorCode: { type: String },
+    chunkCount: { type: Number, default: 0 },
+    ingestVersion: { type: Number, default: 0 },
+    embeddingModel: { type: String },
+    truncated: { type: Boolean, default: false },
     extractedText: { type: String, default: "" },
   },
   { timestamps: true }
 );
+
+noteSchema.index({ userId: 1, createdAt: -1 });
 
 export type NoteDoc = InferSchemaType<typeof noteSchema>;
 export const Note = (models.Note as Model<NoteDoc>) || model<NoteDoc>("Note", noteSchema);

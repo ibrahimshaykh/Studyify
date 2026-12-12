@@ -60,3 +60,32 @@ describe("noteIdParamSchema", () => {
     expect(result.success).toBe(false);
   });
 });
+
+import {
+  createNoteFromBlobSchema,
+  addUrlNoteSchema,
+} from "./note.schema";
+
+describe("csv + new schemas", () => {
+  it("accepts csv by extension and MIME", () => {
+    expect(validateNoteFile({ name: "a.csv", type: "", size: 1 })).toEqual({ valid: true, fileType: "csv" });
+    expect(validateNoteFile({ name: "a", type: "text/csv", size: 1 })).toEqual({ valid: true, fileType: "csv" });
+  });
+  it("rejects .exe", () => {
+    expect(validateNoteFile({ name: "a.exe", type: "application/x-msdownload", size: 1 }).valid).toBe(false);
+  });
+  it("createNoteFromBlobSchema validates", () => {
+    const ok = { blobUrl: "https://x.test/a", pathname: "a", name: "a.pdf", size: 5, contentType: "application/pdf" };
+    expect(createNoteFromBlobSchema.safeParse(ok).success).toBe(true);
+    expect(createNoteFromBlobSchema.safeParse({ ...ok, blobUrl: "nope" }).success).toBe(false);
+    expect(createNoteFromBlobSchema.safeParse({ ...ok, size: 0 }).success).toBe(false);
+  });
+  it("createNoteFromBlobSchema treats blobUrl, size and contentType as optional", () => {
+    expect(createNoteFromBlobSchema.safeParse({ pathname: "a", name: "a.pdf" }).success).toBe(true);
+    expect(createNoteFromBlobSchema.safeParse({ name: "a.pdf" }).success).toBe(false);
+  });
+  it("addUrlNoteSchema trims and caps", () => {
+    expect(addUrlNoteSchema.parse({ url: "  https://a.b " }).url).toBe("https://a.b");
+    expect(addUrlNoteSchema.safeParse({ url: "x".repeat(2049) }).success).toBe(false);
+  });
+});

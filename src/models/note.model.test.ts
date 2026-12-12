@@ -39,3 +39,19 @@ describe("Note model", () => {
     expect(err?.errors.fileType).toBeUndefined();
   });
 });
+
+describe("Note model (rag rebuild)", () => {
+  const base = { userId: "u", title: "t", storageKey: "k", sizeBytes: 1 };
+  it("has rag defaults", () => {
+    const n = new Note({ ...base, fileType: "pdf" });
+    expect(n.sourceType).toBe("file");
+    expect(n.chunkCount).toBe(0);
+    expect(n.ingestVersion).toBe(0);
+    expect(n.truncated).toBe(false);
+  });
+  it("accepts csv/html and reindexing stage", () => {
+    for (const fileType of ["csv", "html"]) {
+      expect(new Note({ ...base, fileType, stage: "reindexing" }).validateSync()).toBeUndefined();
+    }
+  });
+});

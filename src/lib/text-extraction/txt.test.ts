@@ -1,9 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { extractTxtText } from "./txt";
+import { extractTxtSegments } from "./txt";
 
-describe("extractTxtText", () => {
-  it("decodes a UTF-8 buffer to a string", () => {
-    const result = extractTxtText(Buffer.from("Hello, notes!", "utf-8"));
-    expect(result).toBe("Hello, notes!");
+describe("extractTxtSegments", () => {
+  it("returns one none-kind segment", () => {
+    expect(extractTxtSegments(Buffer.from("Hello, notes!", "utf-8"))).toEqual([
+      { text: "Hello, notes!", loc: { kind: "none", label: "" } },
+    ]);
+  });
+  it("drops empty-after-normalize content", () => {
+    expect(extractTxtSegments(Buffer.from(" \u0000\n "))).toEqual([]);
   });
 });

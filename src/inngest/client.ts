@@ -10,5 +10,12 @@ export const inngest = new Inngest({
   isDev: process.env.NODE_ENV === "development",
 });
 
-export const NOTE_UPLOADED_EVENT = "note/uploaded";
-export const NOTE_TEXT_EXTRACTED_EVENT = "note/text-extracted";
+export const NOTE_INGEST_REQUESTED = "note/ingest.requested";
+export type NoteIngestRequestedData = {
+  noteId: string;
+  userId: string;
+  reason: "created" | "retry" | "reindex";
+};
+
+export const NOTE_DELETED = "note/deleted";
+export type NoteDeletedData = { noteId: string; userId: string };

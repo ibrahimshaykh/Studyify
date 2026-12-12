@@ -1,0 +1,206 @@
+// POST /api/chat - grounded, streaming chat with persistence (spec 5.9).
+import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
+import {
+  convertToModelMessages,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  streamText,
+  toUIMessageStream,
+  type LanguageModel,
+  type ToolSet,
+} from "ai";
+import { connectDB } from "@/lib/db";
+import { chatRatelimit } from "@/lib/rate-limit";
+import { chatRequestSchema, type ChatRequest } from "@/lib/validators/chat.schema";
+import { AiNotConfiguredError, getChatModel } from "@/lib/ai/models";
+import { toUserMessage } from "@/lib/ai-providers";
+import { routeQuery } from "@/lib/rag/router";
+import { listNoteTitles, retrieveWithTexts, RetrievalUnavailableError } from "@/lib/rag/retrieve";
+import { buildContextMessage } from "@/lib/rag/context";
+import { buildInstructions } from "@/lib/rag/prompts";
+import type { Citation } from "@/lib/rag/types";
+import {
+  ConversationNotFoundError,
+  getOrCreateConversation,
+  lastCitations,
+  loadHistory,
+  revalidateCitations,
+  saveAssistantMessage,
+  saveUserMessage,
+  setConversationNoteIds,
+} from "@/lib/chat/persistence";
+import { textOf, type StudyifyUIMessage } from "@/lib/chat/ui-message";
+import { trimHistory } from "@/lib/chat/history";
+
+export const maxDuration = 60;
+
+const HISTORY_LIMIT = 20;
+const RETRIEVE_K = 6;
+const NOTE_TITLES_LIMIT = 50;
+const TEMPERATURE = 0.3;
+const MAX_OUTPUT_TOKENS = 1200;
+
+function errorJson(code: string, message: string, status: number) {
+  return NextResponse.json({ error: { code, message } }, { status });
+}
+
+/** User-safe stream error text; the raw error is only logged. */
+function streamErrorText(err: unknown): string {
+  console.error("[chat] stream error", err);
+  return toUserMessage(err);
+}
+
+export async function POST(request: Request) {
+  const { userId } = await auth();
+  if (!userId) return errorJson("UNAUTHORIZED", "Unauthorized", 401);
+
+  const { success } = await chatRatelimit.limit(userId);
+  if (!success) return errorJson("RATE_LIMITED", "Too many messages. Please wait a few minutes and try again.", 429);
+
+  let raw: unknown;
+  try {
+    raw = await request.json();
+  } catch {
+    return errorJson("INVALID_JSON", "Request body must be valid JSON.", 400);
+  }
+  const parsed = chatRequestSchema.safeParse(raw);
+  if (!parsed.success) return errorJson("INVALID_BODY", "Invalid chat request.", 400);
+  const body = parsed.data as ChatRequest;
+
+  let model: LanguageModel;
+  try {
+    model = getChatModel(body.model);
+  } catch (err) {
+    if (err instanceof AiNotConfiguredError) return errorJson("AI_NOT_CONFIGURED", err.message, 503);
+    throw err;
+  }
+
+  await connectDB();
+
+  const userText = textOf(body.message);
+  let conversation;
+  try {
+    conversation = await getOrCreateConversation(userId, body.conversationId, userText);
+  } catch (err) {
+    if (err instanceof ConversationNotFoundError) return errorJson("NOT_FOUND", "Conversation not found.", 404);
+    throw err;
+  }
+  const conversationId = String(conversation._id);
+  const title = conversation.title;
+
+  if (body.noteIds) await setConversationNoteIds(conversationId, userId, body.noteIds);
+
+  // History is loaded before the new message is saved, so it never contains it.
+  const stored = await loadHistory(conversationId, userId, HISTORY_LIMIT);
+  // A retry (client regenerate) resends the last user message: when the newest stored row is that same
+  // user text, reuse it instead of saving a duplicate, and keep it out of the history sent to the model.
+  const newest = stored.at(-1);
+  const isRetry = newest?.role === "user" && textOf(newest) === userText;
+  const history = isRetry ? stored.slice(0, -1) : stored;
+  if (!isRetry) await saveUserMessage({ conversationId, userId, message: body.message });
+
+  const { intent, query } = await routeQuery({
+    message: userText,
+    history: history
+      .filter((m) => m.role === "user" || m.role === "assistant")
+      .map((m) => ({ role: m.role as "user" | "assistant", text: textOf(m) })),
+  });
+
+  const noteIds = body.noteIds ?? (conversation.noteIds ?? []).map(String);
+
+  const owner = userId; // narrowed const: closures lose the null-check on `userId`
+  async function runRetrieval() {
+    let citations: Citation[] = [];
+    let texts = new Map<string, string>();
+    let retrievalUnavailable = false;
+    if (intent !== "chitchat") {
+      try {
+        ({ citations, texts } = await retrieveWithTexts({ userId: owner, query, noteIds, k: RETRIEVE_K }));
+      } catch (err) {
+        if (!(err instanceof RetrievalUnavailableError)) throw err;
+        console.warn("[chat] retrieval unavailable", err);
+        retrievalUnavailable = true;
+      }
+      if (intent === "followup" && citations.length === 0) {
+        // Reused citations are re-checked (deleted / out-of-scope notes dropped, survivors renumbered).
+        // Chunk texts can't be re-loaded here, so the stored snippets stand in for them.
+        citations = await revalidateCitations(owner, await lastCitations(conversationId, owner), noteIds);
+        texts = new Map(citations.map((c) => [c.id, c.snippet]));
+      }
+    }
+    return { citations, texts, retrievalUnavailable };
+  }
+
+  // The note-title lookup is independent of retrieval, so the two run concurrently.
+  const [{ citations, texts, retrievalUnavailable }, noteTitles] = await Promise.all([
+    runRetrieval(),
+    listNoteTitles(userId, NOTE_TITLES_LIMIT),
+  ]);
+
+  const instructions = buildInstructions({
+    intent,
+    hasHits: citations.length > 0,
+    noteTitles,
+    // Reused follow-up citations still ground the answer, so only flag search as down when nothing grounds it.
+    retrievalUnavailable: retrievalUnavailable && citations.length === 0,
+  });
+
+  // Note text goes in a user-role context message right before the question, never in the instructions.
+  const context = buildContextMessage(citations, texts);
+  const contextMessage: StudyifyUIMessage[] = context
+    ? [{ id: "context", role: "user", parts: [{ type: "text", text: context }] }]
+    : [];
+  // Only the model's copy is budgeted (~8k tokens, oldest dropped first); stored history is unchanged.
+  const messages = await convertToModelMessages<StudyifyUIMessage>([
+    ...trimHistory(history),
+    ...contextMessage,
+    body.message as StudyifyUIMessage,
+  ]);
+
+  let streamFailed = false;
+
+  const stream = createUIMessageStream<StudyifyUIMessage>({
+    onError: streamErrorText,
+    execute: ({ writer }) => {
+      writer.write({ type: "start", messageMetadata: { model: body.model } });
+      writer.write({ type: "data-conversation", data: { conversationId, title } });
+      writer.write({ type: "data-citations", data: citations });
+
+      const result = streamText({
+        model,
+        instructions,
+        messages,
+        temperature: TEMPERATURE,
+        maxOutputTokens: MAX_OUTPUT_TOKENS,
+        abortSignal: request.signal,
+        onError: ({ error }) => {
+          streamFailed = true;
+          console.error("[chat] model error", error);
+        },
+      });
+      // Drain the model stream even if the client disconnects, so onEnd still runs and persists.
+      void result.consumeStream({ onError: () => {} });
+
+      writer.merge(
+        toUIMessageStream<ToolSet, StudyifyUIMessage>({
+          stream: result.stream,
+          sendStart: false,
+          onError: streamErrorText,
+        }),
+      );
+    },
+    onEnd: async ({ responseMessage, isAborted, isCancelled, outcome }) => {
+      // Nothing generated (e.g. the provider failed before the first token): store no assistant row.
+      if (!textOf(responseMessage).trim()) return;
+      const truncated = isAborted || isCancelled === true || outcome.status === "failed" || streamFailed;
+      try {
+        await saveAssistantMessage({ conversationId, userId, message: responseMessage, citations, model: body.model, truncated });
+      } catch (err) {
+        console.error("[chat] failed to save the assistant message", err);
+      }
+    },
+  });
+
+  return createUIMessageStreamResponse({ stream });
+}
