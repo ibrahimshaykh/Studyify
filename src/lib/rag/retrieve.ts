@@ -9,13 +9,21 @@ import { Types } from "mongoose";
 import { Chunk } from "@/models/chunk.model";
 import { Note } from "@/models/note.model";
 import { embedQuery } from "@/lib/ai/embeddings";
+import { isRateLimitError, rateLimitResetOf } from "@/lib/ai/rate-limit-info";
 import { rerank, type Hit } from "./rerank";
 import type { Citation, Loc } from "./types";
 
+/** Assumed wait when an embedding 429 carries no reset info (Gemini's limits are mostly per minute). */
+const UNKNOWN_RESET_MS = 60_000;
+
 export class RetrievalUnavailableError extends Error {
-  constructor(message = "Note search is temporarily unavailable.", options?: { cause?: unknown }) {
+  /** Set when search is paused by the embedding rate limit: when it resets (ISO). */
+  readonly resetAt?: string;
+
+  constructor(message = "Note search is temporarily unavailable.", options?: { cause?: unknown; resetAt?: string }) {
     super(message, options);
     this.name = "RetrievalUnavailableError";
+    this.resetAt = options?.resetAt;
   }
 }
 
@@ -140,7 +148,10 @@ export async function retrieveWithTexts(opts: RetrieveOptions): Promise<Retrieva
   try {
     queryVector = await embedQuery(query);
   } catch (cause) {
-    throw new RetrievalUnavailableError("Could not embed the query.", { cause });
+    const resetAt = isRateLimitError(cause)
+      ? (rateLimitResetOf(cause)?.resetAt ?? new Date(Date.now() + UNKNOWN_RESET_MS).toISOString())
+      : undefined;
+    throw new RetrievalUnavailableError("Could not embed the query.", { cause, resetAt });
   }
 
   const filter: Record<string, unknown> = { userId };

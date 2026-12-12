@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Types } from "mongoose";
+import { APICallError } from "ai";
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
 import type { LanguageModelV4CallOptions, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import type { Citation } from "@/lib/rag/types";
@@ -158,6 +159,7 @@ beforeEach(() => {
 afterEach(() => {
   __setModelFactoryForTests(null);
   delete process.env.GROQ_API_KEY;
+  vi.restoreAllMocks(); // console spies only (vitest 4 leaves vi.fn mocks alone)
 });
 
 describe("POST /api/chat - errors before streaming", () => {
@@ -178,6 +180,28 @@ describe("POST /api/chat - errors before streaming", () => {
     expect(res.status).toBe(429);
     expect((await res.json()).error.code).toBe("RATE_LIMITED");
     expect(chatRatelimit.limit).toHaveBeenCalledWith(USER);
+  });
+
+  it("429 JSON carries the limiter's reset: retryAfterSeconds + resetAt (+ Retry-After header)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T15:00:00Z"));
+    try {
+      const reset = Date.parse("2026-12-12T15:04:30Z");
+      vi.mocked(chatRatelimit.limit).mockResolvedValue({ success: false, reset } as never);
+      const res = await POST(req(body()));
+      expect(res.status).toBe(429);
+      expect(res.headers.get("retry-after")).toBe("270");
+      expect(await res.json()).toEqual({
+        error: {
+          code: "RATE_LIMITED",
+          message: "You've sent a lot of messages.",
+          retryAfterSeconds: 270,
+          resetAt: "2026-12-12T15:04:30.000Z",
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("400 INVALID_JSON on a malformed body", async () => {
@@ -542,6 +566,67 @@ describe("POST /api/chat - streaming", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(saveAssistantMessage).not.toHaveBeenCalled();
     expect(saveUserMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("model limit reached: a data-rate-limit part, then the error 'Limit reached.'; no provider text, nothing saved", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T15:00:00Z"));
+    try {
+      const limited = new APICallError({
+        message: "secret groq text: org_abc limit 8000 TPM",
+        url: "https://api.groq.test",
+        requestBodyValues: {},
+        statusCode: 429,
+        responseHeaders: { "x-ratelimit-reset-tokens": "2m59.56s" },
+        responseBody: '{"error":{"message":"secret groq body"}}',
+      });
+      installModel(async () => {
+        throw limited;
+      });
+      const { text, chunks } = await readAll(await POST(req(body({ model: "gpt-oss-120b" }))));
+
+      const types = chunks.map((c) => c.type);
+      const iLimit = types.indexOf("data-rate-limit");
+      const iErr = types.indexOf("error");
+      expect(iLimit).toBeGreaterThanOrEqual(0);
+      expect(iLimit).toBeLessThan(iErr);
+      expect(chunks[iLimit].data).toEqual({
+        scope: "model",
+        modelId: "gpt-oss-120b",
+        modelLabel: "GPT (deeper analysis)",
+        retryAfterSeconds: 180,
+        resetAt: "2026-12-12T15:02:59.560Z",
+      });
+      expect(chunks[iLimit].transient).toBe(true);
+      expect(chunks[iErr].errorText).toBe("Limit reached.");
+      expect(text).not.toMatch(/secret|org_abc|8000/);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(saveAssistantMessage).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("search paused by an embedding limit: data-rate-limit scope search, the answer still streams", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(retrieveWithTexts).mockRejectedValue(
+      new RetrievalUnavailableError("Could not embed the query.", { resetAt: "2099-01-01T00:00:00.000Z" }),
+    );
+    const { chunks } = await readAll(await POST(req(body())));
+    const limit = chunks.find((c) => c.type === "data-rate-limit");
+    expect(limit?.data).toMatchObject({ scope: "search", resetAt: "2099-01-01T00:00:00.000Z" });
+    expect(limit?.transient).toBeUndefined(); // attached to the answer, shown above it
+    expect(chunks.filter((c) => c.type === "text-delta").length).toBeGreaterThan(0);
+    expect(sentPrompt().system).toContain("temporarily unavailable");
+  });
+
+  it("search unavailable for other reasons: no data-rate-limit part", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(retrieveWithTexts).mockRejectedValue(new RetrievalUnavailableError("Vector search failed."));
+    const { chunks } = await readAll(await POST(req(body())));
+    expect(chunks.some((c) => c.type === "data-rate-limit")).toBe(false);
   });
 
   it("a persistence failure on end is logged, never surfaced into the stream", async () => {

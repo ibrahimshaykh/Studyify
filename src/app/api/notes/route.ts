@@ -7,6 +7,7 @@ import { createNoteFromBlobSchema } from "@/lib/validators/note.schema";
 import { head, del, BlobNotFoundError } from "@vercel/blob";
 import { checkNotePathname, isBlobStoreUrl } from "@/lib/blob-path";
 import { notesRatelimit } from "@/lib/rate-limit";
+import { rateLimitedResponse } from "@/lib/rate-limited";
 import { inngest, NOTE_INGEST_REQUESTED } from "@/inngest/client";
 import { MAX_FILE_SIZE, MAX_USER_STORAGE_BYTES } from "@/lib/constants";
 import { INGEST_ERROR_MESSAGES } from "@/lib/rag/types";
@@ -26,10 +27,8 @@ export async function POST(request: Request) {
   const { userId } = await auth();
   if (!userId) return errorJson("UNAUTHORIZED", "Unauthorized", 401);
 
-  const { success } = await notesRatelimit.limit(userId);
-  if (!success) {
-    return errorJson("RATE_LIMITED", "Too many uploads. Please wait a few minutes and try again.", 429);
-  }
+  const { success, reset } = await notesRatelimit.limit(userId);
+  if (!success) return rateLimitedResponse("You've uploaded a lot of files.", reset);
 
   let raw: unknown;
   try {

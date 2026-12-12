@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Types } from "mongoose";
+import { APICallError } from "ai";
 
 const embedQueryMock = vi.fn();
 vi.mock("@/lib/ai/embeddings", () => ({ embedQuery: (...a: unknown[]) => embedQueryMock(...a) }));
@@ -222,6 +223,38 @@ describe("retrieve filtering", () => {
     aggregateMock.mockRejectedValue(new Error("boom"));
     await expect(retrieve({ userId: USER, query: "q words" })).rejects.toBeInstanceOf(RetrievalUnavailableError);
     expect(chunkFindMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("embedding rate limit", () => {
+  const limited = (headers?: Record<string, string>, body?: string) =>
+    new APICallError({ message: "quota", url: "u", requestBodyValues: {}, statusCode: 429, responseHeaders: headers, responseBody: body });
+
+  it("an embedding 429 -> RetrievalUnavailableError with the parsed resetAt", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T15:00:00Z"));
+    try {
+      const body = JSON.stringify({
+        error: { code: 429, message: "q", status: "RESOURCE_EXHAUSTED", details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "34s" }] },
+      });
+      embedQueryMock.mockRejectedValue(limited(undefined, body));
+      const err = await retrieveWithTexts({ userId: USER, query: "q words" }).catch((e) => e);
+      expect(err).toBeInstanceOf(RetrievalUnavailableError);
+      expect(err.resetAt).toBe("2026-12-12T15:00:34.000Z");
+
+      embedQueryMock.mockRejectedValue(limited()); // no reset info: assume a minute
+      const err2 = await retrieveWithTexts({ userId: USER, query: "q words" }).catch((e) => e);
+      expect(err2.resetAt).toBe("2026-12-12T15:01:00.000Z");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("other embedding failures carry no resetAt", async () => {
+    embedQueryMock.mockRejectedValue(new Error("network down"));
+    const err = await retrieveWithTexts({ userId: USER, query: "q words" }).catch((e) => e);
+    expect(err).toBeInstanceOf(RetrievalUnavailableError);
+    expect(err.resetAt).toBeUndefined();
   });
 });
 

@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/db";
 import { Note } from "@/models/note.model";
 import { addUrlNoteSchema } from "@/lib/validators/note.schema";
 import { urlNotesRatelimit } from "@/lib/rate-limit";
+import { rateLimitedResponse } from "@/lib/rate-limited";
 import { inngest, NOTE_INGEST_REQUESTED } from "@/inngest/client";
 import { assertFetchableUrl } from "@/lib/net/ip-policy";
 import { IngestError } from "@/lib/rag/errors";
@@ -25,10 +26,8 @@ export async function POST(request: Request) {
   const { userId } = await auth();
   if (!userId) return errorJson("UNAUTHORIZED", "Unauthorized", 401);
 
-  const { success } = await urlNotesRatelimit.limit(userId);
-  if (!success) {
-    return errorJson("RATE_LIMITED", "Too many links added. Please wait a while and try again.", 429);
-  }
+  const { success, reset } = await urlNotesRatelimit.limit(userId);
+  if (!success) return rateLimitedResponse("You've added a lot of links.", reset);
 
   let raw: unknown;
   try {

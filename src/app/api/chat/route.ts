@@ -12,8 +12,10 @@ import {
 } from "ai";
 import { connectDB } from "@/lib/db";
 import { chatRatelimit } from "@/lib/rate-limit";
+import { rateLimitedResponse } from "@/lib/rate-limited";
 import { chatRequestSchema, type ChatRequest } from "@/lib/validators/chat.schema";
-import { AiNotConfiguredError, getChatModel } from "@/lib/ai/models";
+import { AiChainError, AiNotConfiguredError, getChatModel } from "@/lib/ai/models";
+import { MODEL_LABELS } from "@/lib/ai/model-ids";
 import { toUserMessage } from "@/lib/ai-providers";
 import { routeQuery } from "@/lib/rag/router";
 import { listNoteTitles, retrieveWithTexts, RetrievalUnavailableError } from "@/lib/rag/retrieve";
@@ -31,7 +33,7 @@ import {
   saveUserMessage,
   setConversationNoteIds,
 } from "@/lib/chat/persistence";
-import { textOf, type StudyifyUIMessage } from "@/lib/chat/ui-message";
+import { textOf, type RateLimitData, type StudyifyUIMessage } from "@/lib/chat/ui-message";
 import { trimHistory } from "@/lib/chat/history";
 
 export const maxDuration = 60;
@@ -45,18 +47,37 @@ function errorJson(code: string, message: string, status: number) {
   return NextResponse.json({ error: { code, message } }, { status });
 }
 
+/** Stream error text when the chosen model's limit is reached; the client shows the reset time itself. */
+const LIMIT_REACHED_TEXT = "Limit reached.";
+
 /** User-safe stream error text; the raw error is only logged. */
 function streamErrorText(err: unknown): string {
   console.error("[chat] stream error", err);
   return toUserMessage(err);
 }
 
+/** The `data-rate-limit` payload when every provider for the chosen model hit its limit, else null. */
+function modelLimitOf(err: unknown): RateLimitData | null {
+  const inner = (err as { lastError?: unknown } | null)?.lastError;
+  const chain = err instanceof AiChainError ? err : inner instanceof AiChainError ? inner : null;
+  if (!chain || chain.kind !== "rate-limit" || !chain.modelId) return null;
+  return {
+    scope: "model",
+    modelId: chain.modelId,
+    modelLabel: MODEL_LABELS[chain.modelId],
+    ...(chain.resetAt ? { retryAfterSeconds: chain.retryAfterSeconds, resetAt: chain.resetAt } : {}),
+  };
+}
+
+/** Seconds until `resetAt` (never negative). */
+const secondsUntil = (resetAt: string) => Math.max(0, Math.ceil((Date.parse(resetAt) - Date.now()) / 1000));
+
 export async function POST(request: Request) {
   const { userId } = await auth();
   if (!userId) return errorJson("UNAUTHORIZED", "Unauthorized", 401);
 
-  const { success } = await chatRatelimit.limit(userId);
-  if (!success) return errorJson("RATE_LIMITED", "Too many messages. Please wait a few minutes and try again.", 429);
+  const { success, reset } = await chatRatelimit.limit(userId);
+  if (!success) return rateLimitedResponse("You've sent a lot of messages.", reset);
 
   let raw: unknown;
   try {
@@ -114,6 +135,7 @@ export async function POST(request: Request) {
     let citations: Citation[] = [];
     let texts = new Map<string, string>();
     let retrievalUnavailable = false;
+    let searchLimit: RateLimitData | null = null;
     if (intent !== "chitchat") {
       try {
         ({ citations, texts } = await retrieveWithTexts({ userId: owner, query, noteIds, k: topK() }));
@@ -121,6 +143,7 @@ export async function POST(request: Request) {
         if (!(err instanceof RetrievalUnavailableError)) throw err;
         console.warn("[chat] retrieval unavailable", err);
         retrievalUnavailable = true;
+        if (err.resetAt) searchLimit = { scope: "search", retryAfterSeconds: secondsUntil(err.resetAt), resetAt: err.resetAt };
       }
       if (intent === "followup" && citations.length === 0) {
         // Reused citations are re-checked (deleted / out-of-scope notes dropped, survivors renumbered).
@@ -129,11 +152,11 @@ export async function POST(request: Request) {
         texts = new Map(citations.map((c) => [c.id, c.snippet]));
       }
     }
-    return { citations, texts, retrievalUnavailable };
+    return { citations, texts, retrievalUnavailable, searchLimit };
   }
 
   // The note-title lookup is independent of retrieval, so the two run concurrently.
-  const [{ citations, texts, retrievalUnavailable }, noteTitles] = await Promise.all([
+  const [{ citations, texts, retrievalUnavailable, searchLimit }, noteTitles] = await Promise.all([
     runRetrieval(),
     listNoteTitles(userId, NOTE_TITLES_LIMIT),
   ]);
@@ -166,6 +189,8 @@ export async function POST(request: Request) {
       writer.write({ type: "start", messageMetadata: { model: body.model } });
       writer.write({ type: "data-conversation", data: { conversationId, title } });
       writer.write({ type: "data-citations", data: citations });
+      // Not transient: it stays on this answer, which the client marks as not using the notes.
+      if (searchLimit) writer.write({ type: "data-rate-limit", data: searchLimit });
 
       const result = streamText({
         model,
@@ -186,7 +211,15 @@ export async function POST(request: Request) {
         toUIMessageStream<ToolSet, StudyifyUIMessage>({
           stream: result.stream,
           sendStart: false,
-          onError: streamErrorText,
+          onError: (err) => {
+            const limit = modelLimitOf(err);
+            if (!limit) return streamErrorText(err);
+            // Written before the error part (the merge enqueues that after this returns). Only safe fields
+            // are logged; the provider errors inside the chain error are not.
+            console.warn("[chat] model limit reached", { modelId: body.model, resetAt: limit.resetAt });
+            writer.write({ type: "data-rate-limit", data: limit, transient: true });
+            return LIMIT_REACHED_TEXT;
+          },
         }),
       );
     },
