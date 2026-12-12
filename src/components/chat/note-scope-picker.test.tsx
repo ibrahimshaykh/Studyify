@@ -88,6 +88,42 @@ describe("NoteScopePicker", () => {
     expect(trigger()).toHaveTextContent(`${MAX_SCOPE_NOTES} notes`);
   });
 
+  it("keeps selected ids that have no fetched name, counting them as unavailable", () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} initial={["n1", "gone1", "gone2"]} />);
+    expect(trigger()).toHaveTextContent("3 notes");
+    fireEvent.click(trigger());
+    expect(screen.getByText("2 notes unavailable")).toBeInTheDocument();
+    // toggling a known note keeps the unavailable ids in the selection
+    fireEvent.click(screen.getByRole("option", { name: "Chemistry" }));
+    expect(onChange).toHaveBeenLastCalledWith(["n1", "gone1", "gone2", "n2"]);
+  });
+
+  it("singular unavailable label", () => {
+    render(<Harness initial={["gone1"]} />);
+    fireEvent.click(trigger());
+    expect(screen.getByText("1 note unavailable")).toBeInTheDocument();
+  });
+
+  it("when the notes list fails to load: shows an inline error with Retry and leaves the selection alone", () => {
+    const onRetry = vi.fn();
+    const onChange = vi.fn();
+    render(<NoteScopePicker notes={[]} selected={["n1"]} onChange={onChange} status="error" onRetry={onRetry} />);
+    expect(trigger()).toHaveTextContent("1 note");
+    fireEvent.click(trigger());
+    expect(screen.getByText(/couldn't load notes/i)).toBeInTheDocument();
+    expect(screen.queryByText(/unavailable/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("says notes are loading while the list loads", () => {
+    render(<NoteScopePicker notes={[]} selected={[]} onChange={vi.fn()} status="loading" />);
+    fireEvent.click(trigger());
+    expect(screen.getByText(/loading notes/i)).toBeInTheDocument();
+  });
+
   it("says when there are no ready notes yet", () => {
     render(<Harness list={[]} />);
     fireEvent.click(trigger());

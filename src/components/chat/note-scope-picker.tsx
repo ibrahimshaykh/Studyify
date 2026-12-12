@@ -10,25 +10,35 @@ export const MAX_SCOPE_NOTES = 20;
 
 export type ScopeNote = { id: string; title: string };
 
+/** State of the fetched notes list, which only supplies names and choices (never filters the selection). */
+export type ScopeNotesStatus = "loading" | "ready" | "error";
+
 function scopeLabel(count: number): string {
   if (count === 0) return "All notes";
   return count === 1 ? "1 note" : `${count} notes`;
 }
 
 /**
- * Which notes the chat searches: "All notes" (empty selection) or up to 20 chosen ready notes.
+ * Which notes the chat searches: "All notes" (empty selection) or up to 20 chosen notes.
  * Same hand-rolled listbox as the model picker, multi-select: it stays open while picking.
+ * `selected` is the source of truth: ids the fetched list doesn't name are kept and counted as
+ * unavailable, never dropped (the server enforces ownership and readiness).
  */
 export function NoteScopePicker({
   notes,
   selected,
   onChange,
   disabled = false,
+  status = "ready",
+  onRetry,
 }: {
   notes: ScopeNote[];
   selected: string[];
   onChange: (ids: string[]) => void;
   disabled?: boolean;
+  status?: ScopeNotesStatus;
+  /** Reloads the notes list after a failed load. */
+  onRetry?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -36,6 +46,8 @@ export function NoteScopePicker({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const chosen = new Set(selected);
   const full = selected.length >= MAX_SCOPE_NOTES;
+  const known = new Set(notes.map((n) => n.id));
+  const unavailable = status === "ready" ? selected.filter((id) => !known.has(id)).length : 0;
 
   useEffect(() => {
     if (!open) return;
@@ -128,7 +140,25 @@ export function NoteScopePicker({
               );
             })}
           </ul>
-          {notes.length === 0 ? (
+          {unavailable > 0 && (
+            <p className="px-2.5 py-1 text-[0.7rem] text-muted-foreground">
+              {unavailable === 1 ? "1 note unavailable" : `${unavailable} notes unavailable`}
+            </p>
+          )}
+          {status === "error" ? (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-destructive">
+              <span>Couldn&apos;t load notes.</span>
+              <button
+                type="button"
+                onClick={onRetry}
+                className="rounded-md border border-border px-2 py-0.5 text-foreground transition-colors duration-150 hover:border-accent-from/60 focus:outline-none focus-visible:border-accent-from/60"
+              >
+                Retry
+              </button>
+            </div>
+          ) : status === "loading" ? (
+            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">{"Loading notes\u2026"}</p>
+          ) : notes.length === 0 ? (
             <p className="px-2.5 py-1.5 text-xs text-muted-foreground">No ready notes yet.</p>
           ) : (
             <p className="border-t border-border px-2.5 pt-1.5 pb-1 text-[0.7rem] text-muted-foreground">

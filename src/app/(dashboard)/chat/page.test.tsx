@@ -15,6 +15,10 @@ import ChatPage from "./page";
 const CONV = "507f1f77bcf86cd799439011";
 const NOTE_READY = "507f1f77bcf86cd799439012";
 const NOTE_BUSY = "507f1f77bcf86cd799439013";
+const NOTE_GONE = "507f1f77bcf86cd799439014";
+
+let notesFail = false;
+let savedNoteIds: string[] = [];
 
 function sse(chunks: object[]): Response {
   const text = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
@@ -27,6 +31,8 @@ beforeEach(() => {
   clearCache();
   replace.mockReset();
   search = "";
+  notesFail = false;
+  savedNoteIds = [];
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/chat/conversations") return Response.json({ conversations: [] });
     if (url === "/api/chat/models")
@@ -36,6 +42,9 @@ beforeEach(() => {
           { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B", provider: "groq", available: true },
         ],
       });
+    if (url === `/api/chat/conversations/${CONV}`)
+      return Response.json({ conversation: { _id: CONV, title: "Saved", noteIds: savedNoteIds }, messages: [] });
+    if (url.startsWith("/api/notes?") && notesFail) return Response.json({ error: { code: "X", message: "down" } }, { status: 500 });
     if (url.startsWith("/api/notes?"))
       return Response.json({
         notes: [
@@ -88,5 +97,55 @@ describe("Chat page", () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith(`?c=${CONV}`, { scroll: false }));
     // the new conversation shows up in the sidebar
     expect(screen.getAllByRole("button", { name: "What is mitosis?" }).length).toBeGreaterThan(0);
+  });
+
+  async function sendFromSavedConversation() {
+    const box = screen.getByLabelText("Message");
+    await waitFor(() => expect(box).toBeEnabled());
+    await screen.findByRole("button", { name: /note scope: 1 note$/i });
+    fireEvent.change(box, { target: { value: "Scoped question" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await screen.findByText("Answer.");
+    const call = fetchMock.mock.calls.find(([url]) => url === "/api/chat")!;
+    return JSON.parse(call[1].body as string);
+  }
+
+  it("a failed /api/notes load leaves the saved scope untouched: the request still carries the original noteIds", async () => {
+    search = `c=${CONV}`;
+    savedNoteIds = [NOTE_READY];
+    notesFail = true;
+    render(<ChatPage />);
+    const body = await sendFromSavedConversation();
+    expect(body.conversationId).toBe(CONV);
+    expect(body.noteIds).toEqual([NOTE_READY]);
+
+    // the picker says so inline and can retry; the selection is unchanged
+    fireEvent.click(screen.getByRole("button", { name: /note scope/i }));
+    expect(screen.getByText(/couldn't load notes/i)).toBeInTheDocument();
+    notesFail = false;
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    expect(await screen.findByRole("option", { name: "Biology" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: /note scope/i })).toHaveTextContent("1 note");
+  });
+
+  it("a selected note missing from the fetched list is still sent (shown as unavailable)", async () => {
+    search = `c=${CONV}`;
+    savedNoteIds = [NOTE_GONE];
+    render(<ChatPage />);
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("/api/notes?"))).toBe(true));
+    const body = await sendFromSavedConversation();
+    expect(body.noteIds).toEqual([NOTE_GONE]);
+    fireEvent.click(screen.getByRole("button", { name: /note scope/i }));
+    expect(await screen.findByText("1 note unavailable")).toBeInTheDocument();
+  });
+
+  it("All notes sends no noteIds key", async () => {
+    render(<ChatPage />);
+    await screen.findByRole("button", { name: /note scope: all notes/i });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Anything" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await screen.findByText("Answer.");
+    const call = fetchMock.mock.calls.find(([url]) => url === "/api/chat")!;
+    expect(Object.keys(JSON.parse(call[1].body as string)).sort()).toEqual(["message", "model"]);
   });
 });

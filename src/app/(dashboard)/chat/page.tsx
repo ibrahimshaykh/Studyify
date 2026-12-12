@@ -5,7 +5,12 @@ import { useSearchParams } from "next/navigation";
 import { ChatInput } from "@/components/chat/chat-input";
 import { ChatThread } from "@/components/chat/chat-thread";
 import { ConversationSidebar, type ConversationSummary } from "@/components/chat/conversation-sidebar";
-import { MAX_SCOPE_NOTES, NoteScopePicker, type ScopeNote } from "@/components/chat/note-scope-picker";
+import {
+  MAX_SCOPE_NOTES,
+  NoteScopePicker,
+  type ScopeNote,
+  type ScopeNotesStatus,
+} from "@/components/chat/note-scope-picker";
 import { useStudyifyChat } from "@/components/chat/use-studyify-chat";
 import { DEFAULT_MODEL_ID, isModelId, type ModelId } from "@/lib/ai/model-ids";
 import { readCache, writeCache } from "@/lib/client-cache";
@@ -18,12 +23,15 @@ const OBJECT_ID = /^[0-9a-f]{24}$/i;
 const NOTES_PAGE_SIZE = 50;
 const NOTES_MAX_PAGES = 4;
 
-/** Ready notes for the scope picker (first few pages of the notes list). */
+/**
+ * Ready notes for the scope picker's names and choices (first few pages of the notes list).
+ * Never used to filter the selection. Rejects when the list can't be loaded.
+ */
 async function fetchReadyNotes(): Promise<ScopeNote[]> {
   const ready: ScopeNote[] = [];
   for (let page = 1; page <= NOTES_MAX_PAGES; page++) {
     const res = await fetch(`/api/notes?page=${page}&limit=${NOTES_PAGE_SIZE}`);
-    if (!res.ok) break;
+    if (!res.ok) throw new Error(`notes list failed (${res.status})`);
     const body = (await res.json()) as { notes?: { _id: string; title: string; status: string }[]; hasMore?: boolean };
     for (const n of body.notes ?? []) if (n.status === "ready") ready.push({ id: n._id, title: n.title });
     if (!body.hasMore) break;
@@ -38,7 +46,11 @@ function ChatView() {
   const [loaded, setLoaded] = useState(() => readCache(CONVERSATIONS_KEY) !== undefined);
   const [models, setModels] = useState<ModelInfo[]>(() => readCache(MODELS_KEY) ?? []);
   const [model, setModel] = useState<ModelId>(DEFAULT_MODEL_ID);
-  const [scopeNotes, setScopeNotes] = useState<ScopeNote[] | null>(null);
+  const [scopeNotes, setScopeNotes] = useState<{ status: ScopeNotesStatus; notes: ScopeNote[] }>({
+    status: "loading",
+    notes: [],
+  });
+  // The selected scope is the source of truth: sent exactly as chosen, never filtered by the notes list.
   const [noteIds, setNoteIds] = useState<string[]>([]);
   // Phone layout: the conversation list lives in an overlay drawer.
   const [listOpen, setListOpen] = useState(false);
@@ -47,13 +59,10 @@ function ChatView() {
     setConversationsState((prev) => writeCache(CONVERSATIONS_KEY, next(prev)));
   }, []);
 
-  // Saved scopes may name notes that were deleted since: only ready notes count.
-  const scope = scopeNotes ? noteIds.filter((id) => scopeNotes.some((n) => n.id === id)) : noteIds;
-
   const chat = useStudyifyChat({
     conversationId: urlId && OBJECT_ID.test(urlId) ? urlId : null,
     model,
-    noteIds: scope,
+    noteIds,
     onConversation: ({ conversationId, title }) =>
       setConversations((prev) => [
         { _id: conversationId, title, updatedAt: new Date().toISOString() },
@@ -86,10 +95,19 @@ function ChatView() {
   }, []);
 
   useEffect(() => {
-    fetchReadyNotes()
-      .then(setScopeNotes)
-      .catch(() => setScopeNotes([]));
+    fetchReadyNotes().then(
+      (notes) => setScopeNotes({ status: "ready", notes }),
+      () => setScopeNotes({ status: "error", notes: [] }),
+    );
   }, []);
+
+  function retryNotes() {
+    setScopeNotes({ status: "loading", notes: [] });
+    fetchReadyNotes().then(
+      (notes) => setScopeNotes({ status: "ready", notes }),
+      () => setScopeNotes({ status: "error", notes: [] }),
+    );
+  }
 
   function openConversation(id: string) {
     setListOpen(false);
@@ -157,8 +175,10 @@ function ChatView() {
           onModelChange={(id) => isModelId(id) && setModel(id)}
           scopePicker={
             <NoteScopePicker
-              notes={scopeNotes ?? []}
-              selected={scope}
+              notes={scopeNotes.notes}
+              status={scopeNotes.status}
+              onRetry={retryNotes}
+              selected={noteIds}
               onChange={setNoteIds}
               disabled={chat.busy || chat.loading}
             />
