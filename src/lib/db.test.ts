@@ -51,4 +51,50 @@ describe("connectDB", () => {
     await connectDB();
     expect(dns.setServers).not.toHaveBeenCalled();
   });
+
+  it("rejects (never throws) on an invalid DNS server and stays unconfigured", async () => {
+    process.env.MONGODB_DNS_SERVERS = "not-an-ip";
+    const dns = await import("node:dns");
+    const mongoose = (await import("mongoose")).default;
+    (dns.setServers as any).mockImplementationOnce(() => {
+      throw new TypeError("Invalid IP address: not-an-ip");
+    });
+    const { connectDB } = await import("./db");
+    let p: Promise<unknown> | undefined;
+    expect(() => {
+      p = connectDB();
+    }).not.toThrow();
+    await expect(p).rejects.toThrow("MONGODB_DNS_SERVERS");
+    expect(mongoose.connect).not.toHaveBeenCalled();
+    // not marked configured: a later call with a valid value applies it
+    process.env.MONGODB_DNS_SERVERS = "1.1.1.1";
+    await connectDB();
+    expect(dns.setServers).toHaveBeenLastCalledWith(["1.1.1.1"]);
+  });
+
+  it("drops empty entries from the list", async () => {
+    process.env.MONGODB_DNS_SERVERS = "1.1.1.1,,";
+    const dns = await import("node:dns");
+    const { connectDB } = await import("./db");
+    await connectDB();
+    expect(dns.setServers).toHaveBeenCalledWith(["1.1.1.1"]);
+  });
+
+  it("treats a whitespace-only value as unset", async () => {
+    process.env.MONGODB_DNS_SERVERS = "   ";
+    const dns = await import("node:dns");
+    const { connectDB } = await import("./db");
+    await connectDB();
+    expect(dns.setServers).not.toHaveBeenCalled();
+  });
+
+  it("applies the DNS override once per process", async () => {
+    process.env.MONGODB_DNS_SERVERS = "1.1.1.1";
+    const dns = await import("node:dns");
+    const { connectDB } = await import("./db");
+    await connectDB();
+    delete (globalThis as any)._mongooseConn;
+    await connectDB();
+    expect(dns.setServers).toHaveBeenCalledTimes(1);
+  });
 });
