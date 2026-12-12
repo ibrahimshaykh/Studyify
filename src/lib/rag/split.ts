@@ -151,7 +151,8 @@ export function splitSegments(
       return true;
     };
     if (loc.kind === "rows" && seg.text.length <= size) {
-      if (seg.text.trim() !== "" && !emit(seg.text)) break;
+      const trimmed = seg.text.trim();
+      if (trimmed !== "" && !emit(trimmed)) break;
       continue;
     }
     if (!splitText(seg.text, size, overlap, emit)) break;

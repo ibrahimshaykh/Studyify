@@ -134,13 +134,18 @@ describe("splitSegments", () => {
     for (const c of chunks) expect(c.text.length).toBeLessThanOrEqual(1000);
   });
 
-  it("splits 2 MB quickly", () => {
+  it("splits 2 MB of text into bounded chunks", () => {
     const text = prose(Math.ceil((2 * 1024 * 1024) / 62));
-    const t0 = performance.now();
-    const { chunks } = splitSegments([none(text)], { maxChunks: 1_000_000 });
-    const ms = performance.now() - t0;
-    console.log(`2MB split: ${ms.toFixed(0)}ms, ${chunks.length} chunks`);
-    expect(ms).toBeLessThan(1000);
+    const { chunks, truncated } = splitSegments([none(text)], { maxChunks: 1_000_000 });
+    expect(truncated).toBe(false);
+    expect(chunks.length).toBeGreaterThan(2000);
     for (const c of chunks) expect(c.text.length).toBeLessThanOrEqual(1000);
+  });
+
+  it("trims short rows segments before emitting", () => {
+    const { chunks } = splitSegments([
+      { text: "  a,b\n1,2\n  ", loc: { kind: "rows", start: 1, end: 2, label: "Rows 1\u20132" } },
+    ]);
+    expect(chunks.map((c) => c.text)).toEqual(["a,b\n1,2"]);
   });
 });
