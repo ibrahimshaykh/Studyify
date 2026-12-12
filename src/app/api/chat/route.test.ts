@@ -360,6 +360,21 @@ describe("POST /api/chat - streaming", () => {
     expect(vi.mocked(routeQuery).mock.calls[0][0].history).toHaveLength(20);
   });
 
+  it("looks up note titles concurrently with retrieval", async () => {
+    let releaseRetrieval!: () => void;
+    vi.mocked(retrieveWithTexts).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseRetrieval = () => resolve({ citations: [CITE], texts: new Map([["S1", "t"]]) });
+        }),
+    );
+    const pending = POST(req(body()));
+    await vi.waitFor(() => expect(listNoteTitles).toHaveBeenCalled());
+    expect(retrieveWithTexts).toHaveBeenCalled();
+    releaseRetrieval();
+    expect((await pending).status).toBe(200);
+  });
+
   it("RetrievalUnavailableError: still streams, instructions flag it, internal message not leaked", async () => {
     vi.mocked(retrieveWithTexts).mockRejectedValue(new RetrievalUnavailableError('Vector index "secret_idx" is missing.'));
     const res = await POST(req(body()));

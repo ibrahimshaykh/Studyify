@@ -102,30 +102,40 @@ export async function POST(request: Request) {
       .map((m) => ({ role: m.role as "user" | "assistant", text: textOf(m) })),
   });
 
-  let citations: Citation[] = [];
-  let texts = new Map<string, string>();
-  let retrievalUnavailable = false;
-  if (intent !== "chitchat") {
-    const noteIds = body.noteIds ?? (conversation.noteIds ?? []).map(String);
-    try {
-      ({ citations, texts } = await retrieveWithTexts({ userId, query, noteIds, k: RETRIEVE_K }));
-    } catch (err) {
-      if (!(err instanceof RetrievalUnavailableError)) throw err;
-      console.warn("[chat] retrieval unavailable", err);
-      retrievalUnavailable = true;
+  const noteIds = body.noteIds ?? (conversation.noteIds ?? []).map(String);
+
+  async function runRetrieval() {
+    let citations: Citation[] = [];
+    let texts = new Map<string, string>();
+    let retrievalUnavailable = false;
+    if (intent !== "chitchat") {
+      try {
+        ({ citations, texts } = await retrieveWithTexts({ userId, query, noteIds, k: RETRIEVE_K }));
+      } catch (err) {
+        if (!(err instanceof RetrievalUnavailableError)) throw err;
+        console.warn("[chat] retrieval unavailable", err);
+        retrievalUnavailable = true;
+      }
+      if (intent === "followup" && citations.length === 0) {
+        // Reused citations are re-checked (deleted / out-of-scope notes dropped, survivors renumbered).
+        // Chunk texts can't be re-loaded here, so the stored snippets stand in for them.
+        citations = await revalidateCitations(userId, await lastCitations(conversationId, userId), noteIds);
+        texts = new Map(citations.map((c) => [c.id, c.snippet]));
+      }
     }
-    if (intent === "followup" && citations.length === 0) {
-      // Reused citations are re-checked (deleted / out-of-scope notes dropped, survivors renumbered).
-      // Chunk texts can't be re-loaded here, so the stored snippets stand in for them.
-      citations = await revalidateCitations(userId, await lastCitations(conversationId, userId), noteIds);
-      texts = new Map(citations.map((c) => [c.id, c.snippet]));
-    }
+    return { citations, texts, retrievalUnavailable };
   }
+
+  // The note-title lookup is independent of retrieval, so the two run concurrently.
+  const [{ citations, texts, retrievalUnavailable }, noteTitles] = await Promise.all([
+    runRetrieval(),
+    listNoteTitles(userId, NOTE_TITLES_LIMIT),
+  ]);
 
   const instructions = buildInstructions({
     intent,
     hasHits: citations.length > 0,
-    noteTitles: await listNoteTitles(userId, NOTE_TITLES_LIMIT),
+    noteTitles,
     // Reused follow-up citations still ground the answer, so only flag search as down when nothing grounds it.
     retrievalUnavailable: retrievalUnavailable && citations.length === 0,
   });
