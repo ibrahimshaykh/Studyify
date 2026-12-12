@@ -10,6 +10,12 @@ describe("queryKeywords", () => {
     expect(queryKeywords("What is the Krebs cycle in a CELL, the cell?")).toEqual(["krebs", "cycle", "cell"]);
   });
 
+  it("keeps an Urdu word containing a combining mark as one token", () => {
+    const word = "\u06A9\u0651\u062A\u0627\u0628"; // kaf + shadda (U+0651, a combining mark) + "taab"
+    expect(queryKeywords(word)).toEqual([word]);
+    expect(queryKeywords(`${word} \u06A9\u0627`)).toEqual([word]);
+  });
+
   it("returns [] for a query of only stopwords / short words", () => {
     expect(queryKeywords("what is it to be")).toEqual([]);
   });

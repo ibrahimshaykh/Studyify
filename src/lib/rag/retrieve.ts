@@ -1,8 +1,9 @@
 // Tenant-safe vector retrieval (spec sections 5.8 and 7). Callers must have connected to MongoDB (connectDB()).
 //
-// Tenant isolation has two independent barriers:
+// Tenant isolation has three independent barriers:
 //  1. `$vectorSearch.filter.userId` is always set, so Atlas only scores this user's chunks.
-//  2. Every hit's note is re-loaded with `{ _id, userId, status: "ready" }`; hits whose note is not
+//  2. Every hit's chunk is projected with its own `userId`; hits whose chunk userId differs are dropped.
+//  3. Every hit's note is re-loaded with `{ _id, userId, status: "ready" }`; hits whose note is not
 //     found for this user (or whose ingestVersion is not the note's live version) are dropped.
 import { Types } from "mongoose";
 import { Chunk } from "@/models/chunk.model";
@@ -101,6 +102,7 @@ export function makeSnippet(text: string): string {
 type RawHit = {
   _id: unknown;
   noteId: unknown;
+  userId?: unknown;
   ingestVersion: number;
   text: string;
   sourceName?: string | null;
@@ -161,6 +163,7 @@ export async function retrieveWithTexts(opts: RetrieveOptions): Promise<Retrieva
         $project: {
           _id: 1,
           noteId: 1,
+          userId: 1,
           ingestVersion: 1,
           text: 1,
           sourceName: 1,
@@ -175,7 +178,9 @@ export async function retrieveWithTexts(opts: RetrieveOptions): Promise<Retrieva
   }
 
   const threshold = minScore();
-  const above = raw.filter((h) => typeof h.score === "number" && h.score >= threshold);
+  const above = raw.filter(
+    (h) => h.userId === userId && typeof h.score === "number" && h.score >= threshold,
+  );
   if (above.length === 0) return empty;
 
   // Live-version post-filter: chunks of an in-progress (or superseded) ingestion are already in the

@@ -26,7 +26,7 @@ const STOPWORDS = new Set(
 );
 
 function tokenize(text: string): string[] {
-  return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 }
 
 /** Query keywords: lowercased, unique, >= 3 chars, stopwords removed. */

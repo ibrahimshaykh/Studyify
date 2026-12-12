@@ -52,12 +52,13 @@ function indexes(list: unknown[]) {
 }
 const READY_INDEX = [{ name: "chunk_vector_index", queryable: true, status: "READY" }];
 
-type Row = { noteId: string; text: string; score: number; ingestVersion?: number; label?: string; sourceName?: string };
+type Row = { userId?: string; noteId: string; text: string; score: number; ingestVersion?: number; label?: string; sourceName?: string };
 let seq = 0;
 function row(r: Row) {
   return {
     _id: new Types.ObjectId(),
     noteId: new Types.ObjectId(r.noteId),
+    userId: r.userId ?? USER,
     ingestVersion: r.ingestVersion ?? 1,
     text: r.text ?? `chunk ${seq++}`,
     sourceName: r.sourceName ?? "Biology.pdf",
@@ -193,6 +194,16 @@ describe("retrieve filtering", () => {
     const filter = noteFindMock.mock.calls.at(-1)![0];
     expect(filter).toMatchObject({ userId: USER, status: "ready" });
     expect(filter._id.$in.map(String)).toEqual([N1]);
+  });
+
+  it("drops a hit whose chunk userId differs from the caller (third tenant check)", async () => {
+    aggregateMock.mockResolvedValue([
+      row({ noteId: N1, text: "mine", score: 0.9 }),
+      row({ noteId: N1, text: "someone else's", score: 0.95, userId: "user_other" }),
+    ]);
+    const out = await retrieveWithTexts({ userId: USER, query: "q words" });
+    expect([...out.texts.values()]).toEqual(["mine"]);
+    expect(pipeline()[1].$project).toMatchObject({ userId: 1 });
   });
 
   it("drops hits of a note that is not ready (or not found for this user)", async () => {
