@@ -1,190 +1,134 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { ChatInput } from "@/components/chat/chat-input";
-import { ChatMessage } from "@/components/chat/chat-message";
-import { ConversationSidebar } from "@/components/chat/conversation-sidebar";
+import { ChatThread } from "@/components/chat/chat-thread";
+import { ConversationSidebar, type ConversationSummary } from "@/components/chat/conversation-sidebar";
+import { MAX_SCOPE_NOTES, NoteScopePicker, type ScopeNote } from "@/components/chat/note-scope-picker";
+import { useStudyifyChat } from "@/components/chat/use-studyify-chat";
+import { DEFAULT_MODEL_ID, isModelId, type ModelId } from "@/lib/ai/model-ids";
 import { readCache, writeCache } from "@/lib/client-cache";
 
-type Message = {
-  role: "user" | "assistant";
-  content: string;
-  sources?: { noteId: string; noteName: string }[];
-  isError?: boolean;
-  pending?: boolean;
-};
-type ConversationSummary = { _id: string; title: string; updatedAt: string };
 type ModelInfo = { id: string; label: string; provider: string; available: boolean };
 
-const DEFAULT_MODEL = "llama-3.1-8b-instant";
+const CONVERSATIONS_KEY = "api:/api/chat/conversations";
+const MODELS_KEY = "api:/api/chat/models";
+const OBJECT_ID = /^[0-9a-f]{24}$/i;
+const NOTES_PAGE_SIZE = 50;
+const NOTES_MAX_PAGES = 4;
 
-export default function ChatPage() {
-  // Conversations + models seed from the session cache so revisits paint
-  // instantly and refresh in the background.
-  const [conversations, setConversationsState] = useState<ConversationSummary[]>(
-    () => readCache<ConversationSummary[]>("api:/api/chat/conversations") ?? []
-  );
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [sending, setSending] = useState(false);
-  const [models, setModels] = useState<ModelInfo[]>(
-    () => readCache<ModelInfo[]>("api:/api/chat/models") ?? []
-  );
-  const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL);
-  // Sidebar skeletons show only on the true first visit (nothing cached yet).
-  const [loaded, setLoaded] = useState(
-    () => readCache<ConversationSummary[]>("api:/api/chat/conversations") !== undefined
-  );
-  // Phone layout: the conversation list lives in an overlay drawer instead
-  // of a fixed 256px pane that would crush the chat area.
+/** Ready notes for the scope picker (first few pages of the notes list). */
+async function fetchReadyNotes(): Promise<ScopeNote[]> {
+  const ready: ScopeNote[] = [];
+  for (let page = 1; page <= NOTES_MAX_PAGES; page++) {
+    const res = await fetch(`/api/notes?page=${page}&limit=${NOTES_PAGE_SIZE}`);
+    if (!res.ok) break;
+    const body = (await res.json()) as { notes?: { _id: string; title: string; status: string }[]; hasMore?: boolean };
+    for (const n of body.notes ?? []) if (n.status === "ready") ready.push({ id: n._id, title: n.title });
+    if (!body.hasMore) break;
+  }
+  return ready;
+}
+
+function ChatView() {
+  const urlId = useSearchParams().get("c");
+  // Conversations + models seed from the session cache so revisits paint instantly, then refresh.
+  const [conversations, setConversationsState] = useState<ConversationSummary[]>(() => readCache(CONVERSATIONS_KEY) ?? []);
+  const [loaded, setLoaded] = useState(() => readCache(CONVERSATIONS_KEY) !== undefined);
+  const [models, setModels] = useState<ModelInfo[]>(() => readCache(MODELS_KEY) ?? []);
+  const [model, setModel] = useState<ModelId>(DEFAULT_MODEL_ID);
+  const [scopeNotes, setScopeNotes] = useState<ScopeNote[] | null>(null);
+  const [noteIds, setNoteIds] = useState<string[]>([]);
+  // Phone layout: the conversation list lives in an overlay drawer.
   const [listOpen, setListOpen] = useState(false);
 
-  const setConversations = useCallback(
-    (next: ConversationSummary[] | ((prev: ConversationSummary[]) => ConversationSummary[])) => {
-      setConversationsState((prev) =>
-        writeCache("api:/api/chat/conversations", typeof next === "function" ? next(prev) : next)
-      );
-    },
-    []
-  );
+  const setConversations = useCallback((next: (prev: ConversationSummary[]) => ConversationSummary[]) => {
+    setConversationsState((prev) => writeCache(CONVERSATIONS_KEY, next(prev)));
+  }, []);
 
-  const loadConversations = useCallback(async () => {
-    const res = await fetch("/api/chat/conversations");
-    const body = await res.json();
-    setConversations(body.conversations ?? []);
-    setLoaded(true);
-  }, [setConversations]);
+  // Saved scopes may name notes that were deleted since: only ready notes count.
+  const scope = scopeNotes ? noteIds.filter((id) => scopeNotes.some((n) => n.id === id)) : noteIds;
+
+  const chat = useStudyifyChat({
+    conversationId: urlId && OBJECT_ID.test(urlId) ? urlId : null,
+    model,
+    noteIds: scope,
+    onConversation: ({ conversationId, title }) =>
+      setConversations((prev) => [
+        { _id: conversationId, title, updatedAt: new Date().toISOString() },
+        ...prev.filter((c) => c._id !== conversationId),
+      ]),
+    onLoaded: (saved) => {
+      setNoteIds(saved.noteIds.slice(0, MAX_SCOPE_NOTES));
+      if (isModelId(saved.lastModel)) setModel(saved.lastModel);
+    },
+  });
 
   useEffect(() => {
-    loadConversations();
-  }, [loadConversations]);
+    fetch("/api/chat/conversations")
+      .then((res) => res.json())
+      .then((body) => setConversations(() => body.conversations ?? []))
+      .catch(() => {})
+      .finally(() => setLoaded(true));
+  }, [setConversations]);
 
   useEffect(() => {
     fetch("/api/chat/models")
       .then((res) => res.json())
       .then((body) => {
         const list: ModelInfo[] = body.models ?? [];
-        setModels(writeCache("api:/api/chat/models", list));
-        if (list.length > 0 && !list.some((m) => m.id === DEFAULT_MODEL)) {
-          setSelectedModel(list[0].id);
-        }
+        setModels(writeCache(MODELS_KEY, list));
+        const first = list.find((m) => isModelId(m.id));
+        setModel((current) => (list.some((m) => m.id === current) || !first ? current : (first.id as ModelId)));
       })
       .catch(() => {});
   }, []);
 
-  async function selectConversation(id: string) {
-    setActiveId(id);
-    const res = await fetch(`/api/chat/conversations/${id}`);
-    const body = await res.json();
-    setMessages(body.conversation?.messages ?? []);
+  useEffect(() => {
+    fetchReadyNotes()
+      .then(setScopeNotes)
+      .catch(() => setScopeNotes([]));
+  }, []);
+
+  function openConversation(id: string) {
+    setListOpen(false);
+    void chat.openConversation(id);
   }
 
-  function startNewConversation() {
-    setActiveId(null);
-    setMessages([]);
-    setSelectedModel(models.some((m) => m.id === DEFAULT_MODEL) ? DEFAULT_MODEL : (models[0]?.id ?? DEFAULT_MODEL));
+  function startNewChat() {
+    setListOpen(false);
+    setNoteIds([]);
+    void chat.newChat();
   }
 
   async function deleteConversation(id: string) {
-    await fetch(`/api/chat/conversations/${id}`, { method: "DELETE" });
+    const res = await fetch(`/api/chat/conversations/${id}`, { method: "DELETE" });
+    if (!res.ok) return;
     setConversations((prev) => prev.filter((c) => c._id !== id));
-    if (activeId === id) startNewConversation();
+    if (chat.conversationId === id) startNewChat();
   }
 
-  async function sendMessage(content: string) {
-    setMessages((prev) => [...prev, { role: "user", content }]);
-    setSending(true);
-
-    const res = await fetch("/api/chat/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversationId: activeId, model: selectedModel, content }),
-    });
-
-    if (!res.body) {
-      setSending(false);
-      return;
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let assistantText = "";
-    let sources: { noteId: string; noteName: string }[] = [];
-
-    setMessages((prev) => [...prev, { role: "assistant", content: "", pending: true }]);
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        const event = JSON.parse(line);
-        if (event.type === "start") {
-          sources = event.sources ?? [];
-          setActiveId(event.conversationId);
-        } else if (event.type === "delta") {
-          assistantText += event.text;
-          setMessages((prev) => {
-            const next = [...prev];
-            next[next.length - 1] = { role: "assistant", content: assistantText, sources, pending: false };
-            return next;
-          });
-        } else if (event.type === "done") {
-          loadConversations();
-        } else if (event.type === "error") {
-          setMessages((prev) => {
-            const next = [...prev];
-            next[next.length - 1] = { role: "assistant", content: event.message, isError: true };
-            return next;
-          });
-        }
-      }
-    }
-
-    setSending(false);
-  }
+  const sidebarProps = {
+    conversations,
+    activeId: chat.conversationId,
+    onSelect: openConversation,
+    onNew: startNewChat,
+    onDelete: deleteConversation,
+    loading: !loaded,
+  };
 
   return (
-    // Fixed height (viewport minus header + main padding) so messages scroll
-    // INSIDE this pane and the input stays pinned at the bottom -- with an
-    // auto height the whole page scrolled under the sticky header instead.
+    // Fixed height (viewport minus header + main padding) so messages scroll inside this pane and the
+    // input stays pinned at the bottom.
     <div className="flex h-[calc(100dvh-7.25rem)]">
-      <ConversationSidebar
-        className="hidden md:flex"
-        conversations={conversations}
-        activeId={activeId}
-        onSelect={selectConversation}
-        onNew={startNewConversation}
-        onDelete={deleteConversation}
-        loading={!loaded}
-      />
-      {/* Phone drawer: same list as an overlay, closing after any action. */}
+      <ConversationSidebar className="hidden md:flex" {...sidebarProps} />
       {listOpen && (
         <div className="fixed inset-0 z-30 md:hidden">
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-black/50"
-            onClick={() => setListOpen(false)}
-          />
+          <div aria-hidden="true" className="absolute inset-0 bg-black/50" onClick={() => setListOpen(false)} />
           <ConversationSidebar
             className="absolute inset-y-0 left-0 w-72 border-r border-border bg-background shadow-2xl"
-            conversations={conversations}
-            activeId={activeId}
-            onSelect={(id) => {
-              void selectConversation(id);
-              setListOpen(false);
-            }}
-            onNew={() => {
-              startNewConversation();
-              setListOpen(false);
-            }}
-            onDelete={deleteConversation}
-            loading={!loaded}
+            {...sidebarProps}
           />
         </div>
       )}
@@ -192,23 +136,44 @@ export default function ChatPage() {
         <button
           type="button"
           onClick={() => setListOpen(true)}
-          className="self-start rounded-lg border border-border bg-card/60 px-3 py-1.5 text-xs text-foreground transition-colors duration-150 hover:border-accent-from/60 md:hidden"
+          className="self-start rounded-lg border border-border bg-card/60 px-3 py-1.5 text-xs text-foreground transition-colors duration-150 hover:border-accent-from/60 focus:outline-none focus-visible:border-accent-from/60 md:hidden"
         >
           Chats
         </button>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
-          {messages.map((m, i) => (
-            <ChatMessage key={i} message={m} />
-          ))}
-        </div>
+        <ChatThread
+          messages={chat.messages}
+          status={chat.status}
+          errorText={chat.errorText ?? chat.loadError}
+          onRetry={chat.errorText ? () => void chat.retry() : undefined}
+          loading={chat.loading}
+        />
         <ChatInput
-          onSend={sendMessage}
-          disabled={sending}
+          onSend={(text) => void chat.send(text)}
+          onStop={() => void chat.stop()}
+          busy={chat.busy}
+          disabled={chat.loading}
           models={models.map((m) => ({ id: m.id, label: m.label }))}
-          selectedModel={selectedModel}
-          onModelChange={setSelectedModel}
+          selectedModel={model}
+          onModelChange={(id) => isModelId(id) && setModel(id)}
+          scopePicker={
+            <NoteScopePicker
+              notes={scopeNotes ?? []}
+              selected={scope}
+              onChange={setNoteIds}
+              disabled={chat.busy || chat.loading}
+            />
+          }
         />
       </div>
     </div>
+  );
+}
+
+export default function ChatPage() {
+  // useSearchParams (the `?c=` conversation) needs a Suspense boundary.
+  return (
+    <Suspense fallback={null}>
+      <ChatView />
+    </Suspense>
   );
 }

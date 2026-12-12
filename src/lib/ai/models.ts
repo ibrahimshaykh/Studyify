@@ -3,15 +3,13 @@ import type { LanguageModelV4, LanguageModelV4Middleware, LanguageModelV4StreamP
 import { createGroq } from "@ai-sdk/groq";
 import { createCerebras } from "@ai-sdk/cerebras";
 
-export type ModelId = "llama-3.1-8b-instant" | "llama-3.3-70b-versatile";
+import type { ModelId } from "./model-ids";
 
-export const MODEL_IDS: readonly ModelId[] = ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"];
-export const DEFAULT_MODEL_ID: ModelId = "llama-3.1-8b-instant";
+// The id list lives in a client-safe module; re-exported here for server callers.
+export { MODEL_IDS, DEFAULT_MODEL_ID, isModelId } from "./model-ids";
+export type { ModelId } from "./model-ids";
+
 export const ROUTER_MODEL_ID: ModelId = "llama-3.1-8b-instant";
-
-export function isModelId(x: unknown): x is ModelId {
-  return typeof x === "string" && (MODEL_IDS as readonly string[]).includes(x);
-}
 
 /** Groq is primary; these are the closest Cerebras models used as the fallback. */
 export const CEREBRAS_MODEL_IDS: Record<ModelId, string> = {

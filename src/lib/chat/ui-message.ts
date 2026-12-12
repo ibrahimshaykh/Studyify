@@ -1,5 +1,5 @@
 import type { UIMessage } from "ai";
-import type { ModelId } from "@/lib/ai/models";
+import type { ModelId } from "@/lib/ai/model-ids";
 import type { Citation } from "@/lib/rag/types";
 
 export type StudyifyMessageMetadata = { model?: ModelId; truncated?: boolean };

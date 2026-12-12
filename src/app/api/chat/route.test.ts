@@ -422,6 +422,40 @@ describe("POST /api/chat - streaming", () => {
     expect(loadHistory).toHaveBeenCalledWith(CONV, USER, 20);
   });
 
+  it("retry: reuses the stored user message when the newest stored row is the same user text (no duplicate save)", async () => {
+    vi.mocked(loadHistory).mockResolvedValue([
+      { id: "h1", role: "user", parts: [{ type: "text", text: "Earlier question" }] },
+      { id: "h2", role: "assistant", parts: [{ type: "text", text: "Earlier answer" }] },
+      { id: "h3", role: "user", parts: [{ type: "text", text: "What is mitosis?" }] },
+    ]);
+    const res = await POST(req(body()));
+    await readAll(res);
+
+    expect(saveUserMessage).not.toHaveBeenCalled();
+    // the reused message is sent to the model once, not twice
+    const { rest } = sentPrompt();
+    expect(rest.map((m) => m.role)).toEqual(["user", "assistant", "user", "user"]);
+    expect(userTexts(rest).filter((t) => t === "What is mitosis?")).toHaveLength(1);
+    expect(vi.mocked(routeQuery).mock.calls[0][0].history).toEqual([
+      { role: "user", text: "Earlier question" },
+      { role: "assistant", text: "Earlier answer" },
+    ]);
+    await vi.waitFor(() => expect(saveAssistantMessage).toHaveBeenCalledTimes(1));
+  });
+
+  it("retry dedupe only applies to an identical newest user row: different text or an assistant row is saved", async () => {
+    vi.mocked(loadHistory).mockResolvedValue([{ id: "h1", role: "user", parts: [{ type: "text", text: "Something else" }] }]);
+    await readAll(await POST(req(body())));
+    expect(saveUserMessage).toHaveBeenCalledTimes(1);
+
+    vi.mocked(loadHistory).mockResolvedValue([
+      { id: "h1", role: "user", parts: [{ type: "text", text: "What is mitosis?" }] },
+      { id: "h2", role: "assistant", parts: [{ type: "text", text: "Mitosis is..." }] },
+    ]);
+    await readAll(await POST(req(body())));
+    expect(saveUserMessage).toHaveBeenCalledTimes(2);
+  });
+
   it("saves the assistant message on end with text parts, citations, model, truncated false", async () => {
     const res = await POST(req(body({ model: "llama-3.3-70b-versatile" })));
     await readAll(res);

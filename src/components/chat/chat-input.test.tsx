@@ -7,17 +7,24 @@ const models = [
   { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B" },
 ];
 
-function renderInput(overrides: Partial<Parameters<typeof ChatInput>[0]> = {}) {
-  const props = {
+type Props = Parameters<typeof ChatInput>[0];
+
+function props(overrides: Partial<Props> = {}): Props {
+  return {
     onSend: vi.fn(),
-    disabled: false,
+    onStop: vi.fn(),
+    busy: false,
     models,
     selectedModel: models[0].id,
     onModelChange: vi.fn(),
     ...overrides,
   };
-  render(<ChatInput {...props} />);
-  return props;
+}
+
+function renderInput(overrides: Partial<Props> = {}) {
+  const p = props(overrides);
+  const utils = render(<ChatInput {...p} />);
+  return { ...p, ...utils };
 }
 
 describe("ChatInput", () => {
@@ -26,6 +33,17 @@ describe("ChatInput", () => {
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
     expect(onSend).toHaveBeenCalledWith("Hello");
+    expect(screen.getByLabelText("Message")).toHaveValue("");
+  });
+
+  it("sends on Enter but not Shift+Enter", () => {
+    const { onSend } = renderInput();
+    const box = screen.getByLabelText("Message");
+    fireEvent.change(box, { target: { value: "Hi" } });
+    fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("Hi");
   });
 
   it("does not call onSend for empty or whitespace-only input", () => {
@@ -35,10 +53,38 @@ describe("ChatInput", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("disables the send button and model picker while disabled", () => {
-    renderInput({ disabled: true });
-    expect(screen.getByRole("button", { name: /send/i })).toBeDisabled();
+  it("while busy: shows Stop (calls onStop) instead of Send, disables the input and model picker", () => {
+    const { onStop } = renderInput({ busy: true });
+    expect(screen.queryByRole("button", { name: /^send/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /stop/i }));
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Message")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Model" })).toBeDisabled();
+  });
+
+  it("is enabled when not busy, with no Stop button", () => {
+    renderInput();
+    expect(screen.queryByRole("button", { name: /stop/i })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toBeEnabled();
+  });
+
+  it("re-focuses the input after a send once the reply settles", () => {
+    const p = props();
+    const { rerender } = render(<ChatInput {...p} />);
+    const box = screen.getByLabelText("Message");
+    fireEvent.change(box, { target: { value: "Hello" } });
+    const send = screen.getByRole("button", { name: /send/i });
+    send.focus();
+    fireEvent.click(send);
+    rerender(<ChatInput {...p} busy />);
+    expect(box).toBeDisabled();
+    rerender(<ChatInput {...p} busy={false} />);
+    expect(box).toHaveFocus();
+  });
+
+  it("renders the scope picker slot next to the model picker", () => {
+    renderInput({ scopePicker: <button type="button">Scope slot</button> });
+    expect(screen.getByRole("button", { name: "Scope slot" })).toBeInTheDocument();
   });
 
   it("shows the selected model on the picker and lists every model when opened", () => {
@@ -51,6 +97,7 @@ describe("ChatInput", () => {
     expect(screen.getByRole("option", { name: "Llama 3.1 8B" })).toBeInTheDocument();
     const selected = screen.getByRole("option", { name: "Llama 3.3 70B" });
     expect(selected).toHaveAttribute("aria-selected", "true");
+    expect(selected).toHaveFocus();
   });
 
   it("calls onModelChange and closes the list when a model is picked", () => {
@@ -59,6 +106,17 @@ describe("ChatInput", () => {
     fireEvent.click(screen.getByRole("option", { name: "Llama 3.3 70B" }));
     expect(onModelChange).toHaveBeenCalledWith("llama-3.3-70b-versatile");
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("moves between models with the arrow keys", () => {
+    renderInput();
+    fireEvent.click(screen.getByRole("button", { name: "Model" }));
+    const [first, second] = screen.getAllByRole("option");
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(second, { key: "ArrowUp" });
+    expect(first).toHaveFocus();
   });
 
   it("closes the list on Escape without changing the model", () => {

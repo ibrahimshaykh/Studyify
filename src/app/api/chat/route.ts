@@ -92,8 +92,13 @@ export async function POST(request: Request) {
   if (body.noteIds) await setConversationNoteIds(conversationId, userId, body.noteIds);
 
   // History is loaded before the new message is saved, so it never contains it.
-  const history = await loadHistory(conversationId, userId, HISTORY_LIMIT);
-  await saveUserMessage({ conversationId, userId, message: body.message });
+  const stored = await loadHistory(conversationId, userId, HISTORY_LIMIT);
+  // A retry (client regenerate) resends the last user message: when the newest stored row is that same
+  // user text, reuse it instead of saving a duplicate, and keep it out of the history sent to the model.
+  const newest = stored.at(-1);
+  const isRetry = newest?.role === "user" && textOf(newest) === userText;
+  const history = isRetry ? stored.slice(0, -1) : stored;
+  if (!isRetry) await saveUserMessage({ conversationId, userId, message: body.message });
 
   const { intent, query } = await routeQuery({
     message: userText,
