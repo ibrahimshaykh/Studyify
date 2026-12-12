@@ -1,45 +1,126 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+const uploadMock = vi.fn();
+vi.mock("@vercel/blob/client", () => ({ upload: (...args: unknown[]) => uploadMock(...args) }));
+vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: "user_1" }) }));
+
 import { NoteUpload } from "./note-upload";
 
+type ProgressCb = (e: { loaded: number; total: number; percentage: number }) => void;
+
+function reply(ok: boolean, body: unknown, status = ok ? 201 : 400) {
+  return { ok, status, json: async () => body };
+}
+
+function pick(file: File) {
+  fireEvent.change(screen.getByLabelText(/upload a note/i), { target: { files: [file] } });
+}
+
+function sized(name: string, type: string, size: number) {
+  const f = new File(["x"], name, { type });
+  Object.defineProperty(f, "size", { value: size });
+  return f;
+}
+
+let fetchMock: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  uploadMock.mockReset();
+  fetchMock = vi.fn();
+  global.fetch = fetchMock as never;
+});
+
 describe("NoteUpload", () => {
-  it("uploads the selected file and calls onUploaded with the result", async () => {
-    const onUploaded = vi.fn();
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ note: { _id: "1", title: "lecture.pdf", status: "processing" } }),
-    }) as never;
-
-    render(<NoteUpload onUploaded={onUploaded} />);
-
-    const file = new File(["pdf bytes"], "lecture.pdf", { type: "application/pdf" });
-    const input = screen.getByLabelText(/upload a note/i);
-    fireEvent.change(input, { target: { files: [file] } });
-
-    await waitFor(() => expect(onUploaded).toHaveBeenCalledWith({
-      _id: "1",
-      title: "lecture.pdf",
-      status: "processing",
-    }));
-
-    expect(global.fetch).toHaveBeenCalledWith(
-      "/api/notes",
-      expect.objectContaining({ method: "POST" })
-    );
+  it("accepts CSV alongside the other note types", () => {
+    render(<NoteUpload onUploaded={vi.fn()} />);
+    const accept = screen.getByLabelText(/upload a note/i).getAttribute("accept") ?? "";
+    expect(accept.split(",")).toEqual(expect.arrayContaining([".csv", ".pdf", ".pptx", ".docx", ".txt", ".png"]));
   });
 
-  it("shows the server's error message when the upload fails", async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: false,
-      json: async () => ({ message: "Files must be 50MB or smaller." }),
-    }) as never;
+  it("uploads straight to Blob with progress, then registers the note", async () => {
+    let finish!: () => void;
+    uploadMock.mockImplementation(async (_path: string, _body: File, opts: { onUploadProgress: ProgressCb }) => {
+      opts.onUploadProgress({ loaded: 42, total: 100, percentage: 42 });
+      await new Promise<void>((r) => (finish = r));
+      return {
+        url: "https://abc.public.blob.vercel-storage.com/notes/user_1/My-Lecture-1-xyz.pdf",
+        pathname: "notes/user_1/My-Lecture-1-xyz.pdf",
+        contentType: "application/pdf",
+      };
+    });
+    const note = { _id: "1", title: "My Lecture (1)", status: "processing" };
+    fetchMock.mockResolvedValue(reply(true, { note }));
+    const onUploaded = vi.fn();
+    render(<NoteUpload onUploaded={onUploaded} />);
 
+    pick(new File(["pdf bytes"], "My Lecture (1).PDF", { type: "application/pdf" }));
+
+    const bar = await screen.findByRole("progressbar");
+    expect(bar).toHaveAttribute("aria-valuenow", "42");
+    expect(screen.getByText("42%")).toBeInTheDocument();
+
+    const [pathname, body, opts] = uploadMock.mock.calls[0];
+    expect(pathname).toBe("notes/user_1/My-Lecture-1.pdf");
+    expect(body).toBeInstanceOf(File);
+    expect(opts).toMatchObject({ access: "public", handleUploadUrl: "/api/notes/upload" });
+
+    finish();
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledWith(note));
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/notes");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toMatchObject({
+      blobUrl: "https://abc.public.blob.vercel-storage.com/notes/user_1/My-Lecture-1-xyz.pdf",
+      pathname: "notes/user_1/My-Lecture-1-xyz.pdf",
+      name: "My Lecture (1).PDF",
+    });
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("falls back to a safe pathname for names with no usable characters", async () => {
+    uploadMock.mockResolvedValue({ url: "https://x.public.blob.vercel-storage.com/a", pathname: "notes/user_1/a" });
+    fetchMock.mockResolvedValue(reply(true, { note: { _id: "1" } }));
     render(<NoteUpload onUploaded={vi.fn()} />);
+    pick(new File(["a,b"], "محاضرة.csv", { type: "text/csv" }));
+    await waitFor(() => expect(uploadMock).toHaveBeenCalled());
+    expect(uploadMock.mock.calls[0][0]).toBe("notes/user_1/note.csv");
+  });
 
-    const file = new File(["x"], "huge.pdf", { type: "application/pdf" });
-    const input = screen.getByLabelText(/upload a note/i);
-    fireEvent.change(input, { target: { files: [file] } });
+  it("rejects files over 50 MB before uploading", async () => {
+    render(<NoteUpload onUploaded={vi.fn()} />);
+    pick(sized("huge.pdf", "application/pdf", 51 * 1024 * 1024));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Files must be 50MB or smaller.");
+    expect(uploadMock).not.toHaveBeenCalled();
+  });
 
-    expect(await screen.findByText("Files must be 50MB or smaller.")).toBeInTheDocument();
+  it("rejects unsupported types before uploading", async () => {
+    render(<NoteUpload onUploaded={vi.fn()} />);
+    pick(new File(["MZ"], "setup.exe", { type: "application/x-msdownload" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/only pdf, powerpoint, word, image, text, and csv/i);
+    expect(uploadMock).not.toHaveBeenCalled();
+  });
+
+  it("shows a generic refusal when the upload token is denied", async () => {
+    uploadMock.mockRejectedValue(
+      Object.assign(new Error("Vercel Blob: Failed to  retrieve the client token"), { name: "BlobError" }),
+    );
+    render(<NoteUpload onUploaded={vi.fn()} />);
+    pick(new File(["x"], "notes.txt", { type: "text/plain" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Upload was refused (limit reached or file not allowed).",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's message when registering the note fails", async () => {
+    uploadMock.mockResolvedValue({ url: "https://x.public.blob.vercel-storage.com/a", pathname: "notes/user_1/a.pdf" });
+    fetchMock.mockResolvedValue(
+      reply(false, { error: { code: "STORAGE_LIMIT", message: "You've reached your 400MB storage limit." } }, 413),
+    );
+    const onUploaded = vi.fn();
+    render(<NoteUpload onUploaded={onUploaded} />);
+    pick(new File(["x"], "a.pdf", { type: "application/pdf" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("You've reached your 400MB storage limit.");
+    expect(onUploaded).not.toHaveBeenCalled();
   });
 });

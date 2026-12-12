@@ -2,39 +2,109 @@
 
 import { useState } from "react";
 import { UploadCloud } from "lucide-react";
-import { TentacleLoader } from "@/components/ui/tentacle-loader";
+import { upload } from "@vercel/blob/client";
+import { useAuth } from "@clerk/nextjs";
+import { validateNoteFile } from "@/lib/validators/note.schema";
 import { cn } from "@/lib/utils";
+import type { NoteRow } from "./note-list";
 
-type UploadedNote = { _id: string; title: string; status: string };
+const ACCEPT = [".pdf", ".pptx", ".docx", ".txt", ".csv", ".jpg", ".jpeg", ".png", ".webp"];
+const EXT_BY_MIME: Record<string, string> = {
+  "application/pdf": ".pdf",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "text/plain": ".txt",
+  "text/csv": ".csv",
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+};
 
-export function NoteUpload({ onUploaded }: { onUploaded: (note: UploadedNote) => void }) {
+// upload() reports every refusal from the token route as one generic BlobError,
+// so the server's specific reason (rate limit, quota, type) can't be shown here.
+const REFUSED = "Upload was refused (limit reached or file not allowed).";
+const UPLOAD_FAILED = "Upload failed. Please check your connection and try again.";
+
+/**
+ * Blob pathname the token route accepts: `notes/<userId>/<one safe segment>`
+ * with a supported extension. The original name is sent separately as the title.
+ */
+export function blobPathname(userId: string, file: { name: string; type: string }): string {
+  const dot = file.name.lastIndexOf(".");
+  const rawExt = dot > 0 ? file.name.slice(dot).toLowerCase() : "";
+  const ext = ACCEPT.includes(rawExt) ? rawExt : (EXT_BY_MIME[file.type] ?? "");
+  const base =
+    (dot > 0 ? file.name.slice(0, dot) : file.name)
+      .replace(/[^A-Za-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 100) || "note";
+  return `notes/${userId}/${base}${ext}`;
+}
+
+export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void }) {
+  const { userId } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [dragging, setDragging] = useState(false);
 
   async function uploadFile(file: File) {
     setError(null);
+    const check = validateNoteFile({ name: file.name, type: file.type, size: file.size });
+    if (!check.valid) {
+      setError(check.error);
+      return;
+    }
+    if (!userId) {
+      setError("Still signing you in. Please try again in a moment.");
+      return;
+    }
+
     setUploading(true);
+    setProgress(0);
     try {
-      const formData = new FormData();
-      formData.set("file", file);
-      const res = await fetch("/api/notes", { method: "POST", body: formData });
-      const body = await res.json();
-      if (!res.ok) {
-        setError(body.message ?? "Upload failed.");
+      let blob: Awaited<ReturnType<typeof upload>>;
+      try {
+        blob = await upload(blobPathname(userId, file), file, {
+          access: "public",
+          handleUploadUrl: "/api/notes/upload",
+          onUploadProgress: ({ percentage }) => setProgress(Math.round(percentage)),
+        });
+      } catch (err) {
+        setError(err instanceof Error && /client token/i.test(err.message) ? REFUSED : UPLOAD_FAILED);
+        return;
+      }
+
+      const res = await fetch("/api/notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          blobUrl: blob.url,
+          pathname: blob.pathname,
+          name: file.name.slice(0, 255),
+          size: file.size,
+          contentType: blob.contentType,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.note) {
+        setError(body.error?.message ?? "Upload failed. Please try again.");
         return;
       }
       onUploaded(body.note);
+    } catch {
+      setError(UPLOAD_FAILED);
     } finally {
       setUploading(false);
     }
   }
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
     await uploadFile(file);
-    e.target.value = "";
+    input.value = "";
   }
 
   function handleDrop(e: React.DragEvent) {
@@ -65,7 +135,7 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: UploadedNote) =>
         dragging
           ? "border-accent-from bg-accent/50"
           : "border-border bg-card/60 hover:border-accent-from hover:bg-accent/30",
-        uploading && "pointer-events-none opacity-70",
+        uploading && "pointer-events-none opacity-80",
       )}
     >
       {/* Soft accent glow that breathes in on hover/drag. */}
@@ -84,18 +154,39 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: UploadedNote) =>
       />
       <span className="relative text-sm font-semibold">Upload a note</span>
       <span className="relative text-xs text-muted-foreground">
-        Drag &amp; drop or click — PDF, PPTX, DOCX, TXT, or images
+        Drag &amp; drop or click: PDF, PPTX, DOCX, TXT, CSV, or images (up to 50MB)
       </span>
       <input
         id="note-file"
         type="file"
-        accept=".pdf,.pptx,.docx,.txt,.jpg,.jpeg,.png,.webp"
+        accept={ACCEPT.join(",")}
         onChange={handleFileChange}
         disabled={uploading}
         className="sr-only"
       />
-      {uploading && <TentacleLoader label="Uploading" className="relative" />}
-      {error && <p className="relative text-sm text-destructive">{error}</p>}
+      {uploading && (
+        <span className="relative flex w-full max-w-xs items-center gap-3">
+          <span
+            role="progressbar"
+            aria-label="Upload progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress}
+            className="h-1.5 flex-1 overflow-hidden rounded-full bg-border"
+          >
+            <span
+              className="block h-full rounded-full bg-accent-gradient transition-[width] duration-200"
+              style={{ width: `${progress}%` }}
+            />
+          </span>
+          <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">{progress}%</span>
+        </span>
+      )}
+      {error && (
+        <p role="alert" className="relative text-sm text-destructive">
+          {error}
+        </p>
+      )}
     </label>
   );
 }
