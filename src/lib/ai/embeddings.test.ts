@@ -30,6 +30,13 @@ function mockModel(opts: { dims?: number; maxEmbeddingsPerCall?: number; delayMs
 afterEach(() => __setEmbeddingModelForTests(null));
 
 describe("embeddings", () => {
+  it("embedDocuments([]) returns [] without calling the model", async () => {
+    const { model } = mockModel();
+    __setEmbeddingModelForTests(model);
+    await expect(embedDocuments([])).resolves.toEqual([]);
+    expect(model.doEmbedCalls).toHaveLength(0);
+  });
+
   it('prefixes documents with "title: none | text: " and queries with "task: search result | query: "', async () => {
     const { model } = mockModel();
     __setEmbeddingModelForTests(model);
