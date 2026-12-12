@@ -54,4 +54,21 @@ describe("buildContextMessage", () => {
     expect(out).not.toContain("[S9]");
     expect(out).not.toContain("[S12]");
   });
+
+  it("caps long sourceName at 200 chars and sourceUrl at 300 chars with an ellipsis", () => {
+    const out = buildContextMessage(
+      [cit(1, { sourceName: "N".repeat(500), sourceUrl: "https://x.test/" + "u".repeat(500) })],
+      new Map([["S1", "body"]]),
+    )!;
+    const head = out.split("\n")[1];
+    expect(head).toBe(`[S1] (${"N".repeat(199)}\u2026 \u2014 p. 4) https://x.test/${"u".repeat(284)}\u2026`);
+  });
+
+  it("leaves names and urls at or under the caps untouched", () => {
+    const name = "N".repeat(200);
+    const url = "https://x.test/" + "u".repeat(285); // exactly 300
+    const out = buildContextMessage([cit(1, { sourceName: name, sourceUrl: url })], new Map([["S1", "b"]]))!;
+    expect(out).toContain(`(${name} `);
+    expect(out).toContain(` ${url}\n`);
+  });
 });

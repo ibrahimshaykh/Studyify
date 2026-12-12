@@ -12,10 +12,22 @@ export function neutralise(s: string): string {
     .replace(/\[S(\d+)\]/g, "(S$1)");
 }
 
+const MAX_SOURCE_NAME_CHARS = 200;
+const MAX_SOURCE_URL_CHARS = 300;
+
+/** At most `max` chars including the trailing "\u2026" when cut. */
+function capChars(s: string, max: number): string {
+  if (s.length <= max) return s;
+  let end = max - 1;
+  const c = s.charCodeAt(end - 1);
+  if (c >= 0xd800 && c <= 0xdbff) end--; // don't leave half a surrogate pair
+  return s.slice(0, end) + "\u2026";
+}
+
 function header(c: Citation): string {
   const loc = c.locLabel ? ` — ${neutralise(c.locLabel)}` : "";
-  const url = c.sourceUrl ? ` ${neutralise(c.sourceUrl)}` : "";
-  return `[${c.id}] (${neutralise(c.sourceName)}${loc})${url}`;
+  const url = c.sourceUrl ? ` ${capChars(neutralise(c.sourceUrl), MAX_SOURCE_URL_CHARS)}` : "";
+  return `[${c.id}] (${capChars(neutralise(c.sourceName), MAX_SOURCE_NAME_CHARS)}${loc})${url}`;
 }
 
 export function buildContextMessage(

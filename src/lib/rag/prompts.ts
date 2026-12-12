@@ -34,7 +34,8 @@ export function buildInstructions(input: {
 
   const titles = noteTitles
     .slice(0, MAX_TITLES)
-    .map((t) => `- ${neutralise(t.slice(0, MAX_TITLE_CHARS))}`);
+    // Collapse every whitespace run (newlines included) so a title can't start a new prompt line.
+    .map((t) => `- ${neutralise(t.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE_CHARS))}`);
   if (titles.length) {
     parts.push(`The student's notes:\n${titles.join("\n")}`);
   }
