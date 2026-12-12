@@ -78,6 +78,15 @@ describe("routeQuery classifier", () => {
     expect(r).toEqual({ intent: "chitchat", query: "who are you" });
   });
 
+  it.each(["thanks, now explain mitosis", "how are you able to divide cells"])(
+    "a classifier chitchat verdict for the longer message %j is treated as search",
+    async (message) => {
+      const classify = mk({ intent: "chitchat", standaloneQuery: "" });
+      const r = await routeQuery({ message, history }, { classify });
+      expect(r).toEqual({ intent: "search", query: message });
+    },
+  );
+
   it("classifier search uses its standalone query", async () => {
     const classify = mk({ intent: "search", standaloneQuery: "meiosis stages" });
     const r = await routeQuery({ message: "what about meiosis", history }, { classify });

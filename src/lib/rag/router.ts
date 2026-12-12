@@ -15,10 +15,12 @@ export type Classification = z.infer<typeof classifierSchema>;
 const MAX_HISTORY_TURNS = 6;
 const MAX_TURN_CHARS = 500;
 const SHORT_MESSAGE_WORDS = 8;
+// A classifier "chitchat" verdict is only trusted for messages this short.
+const MAX_CHITCHAT_WORDS = 3;
 const DEFAULT_TIMEOUT_MS = 2000;
 
 // Greeting / thanks / acknowledgement phrases (regex source, matched on normalised text).
-// Urdu-script entries use \u escapes so the source stays ASCII.
+// Urdu-script entries are literal UTF-8 (the file must stay valid UTF-8).
 const CHITCHAT_PATTERNS = [
   "hi", "hello", "hey", "yo", "thanks", "thank you", "thx", "ok", "okay", "cool", "great", "nice", "bye",
   "good (?:morning|afternoon|evening|night)", "how are you",
@@ -93,7 +95,11 @@ export async function routeQuery(
     const parsed = classifierSchema.safeParse(raw);
     if (!parsed.success) return { intent: "search", query: message };
     const { intent, standaloneQuery } = parsed.data;
-    if (intent === "chitchat") return { intent, query: message };
+    if (intent === "chitchat") {
+      // Longer messages usually carry study content ("thanks, now explain mitosis"): search them.
+      const words = message.trim().split(/\s+/).filter(Boolean).length;
+      return words > MAX_CHITCHAT_WORDS ? { intent: "search", query: message } : { intent, query: message };
+    }
     return { intent, query: standaloneQuery.trim() || message };
   } catch {
     return { intent: "search", query: message };
