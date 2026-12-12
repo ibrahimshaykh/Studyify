@@ -81,7 +81,7 @@ describe("NoteUpload", () => {
     uploadMock.mockResolvedValue({ url: "https://x.public.blob.vercel-storage.com/a", pathname: "notes/user_1/a" });
     fetchMock.mockResolvedValue(reply(true, { note: { _id: "1" } }));
     render(<NoteUpload onUploaded={vi.fn()} />);
-    pick(new File(["a,b"], "محاضرة.csv", { type: "text/csv" }));
+    pick(new File(["a,b"], "\u0645\u062d\u0627\u0636\u0631\u0629.csv", { type: "text/csv" }));
     await waitFor(() => expect(uploadMock).toHaveBeenCalled());
     expect(uploadMock.mock.calls[0][0]).toBe("notes/user_1/note.csv");
   });
@@ -110,6 +110,75 @@ describe("NoteUpload", () => {
       "Upload was refused (limit reached or file not allowed).",
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts several files at once", () => {
+    render(<NoteUpload onUploaded={vi.fn()} />);
+    expect(screen.getByLabelText(/upload a note/i)).toHaveAttribute("multiple");
+  });
+
+  it("uploads picked files one after another; one failure doesn't stop the rest", async () => {
+    const order: string[] = [];
+    uploadMock.mockImplementation(async (path: string) => {
+      order.push(path);
+      if (path.endsWith("bad.pdf")) throw new Error("network down");
+      return { url: `https://x.public.blob.vercel-storage.com/${path}`, pathname: path };
+    });
+    fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      const { name } = JSON.parse(String(init.body));
+      return reply(true, { note: { _id: name, title: name } });
+    });
+    const onUploaded = vi.fn();
+    render(<NoteUpload onUploaded={onUploaded} />);
+
+    fireEvent.change(screen.getByLabelText(/upload a note/i), {
+      target: {
+        files: [
+          new File(["a"], "bad.pdf", { type: "application/pdf" }),
+          new File(["b"], "setup.exe", { type: "application/x-msdownload" }),
+          new File(["c"], "good.txt", { type: "text/plain" }),
+        ],
+      },
+    });
+
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+    expect(onUploaded).toHaveBeenCalledWith({ _id: "good.txt", title: "good.txt" });
+    expect(order).toEqual(["notes/user_1/bad.pdf", "notes/user_1/good.txt"]);
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toHaveTextContent("bad.pdf");
+    expect(alerts[0]).toHaveTextContent(/check your connection/i);
+    expect(alerts[1]).toHaveTextContent("setup.exe");
+    expect(alerts[1]).toHaveTextContent(/only pdf/i);
+  });
+
+  it("gives each queued file its own progress", async () => {
+    const finishers: (() => void)[] = [];
+    uploadMock.mockImplementation(
+      async (path: string, _b: File, opts: { onUploadProgress: ProgressCb }) => {
+        opts.onUploadProgress({ loaded: 10, total: 100, percentage: 10 });
+        await new Promise<void>((r) => finishers.push(r));
+        return { url: `https://x.public.blob.vercel-storage.com/${path}`, pathname: path };
+      },
+    );
+    fetchMock.mockResolvedValue(reply(true, { note: { _id: "n" } }));
+    render(<NoteUpload onUploaded={vi.fn()} />);
+    fireEvent.drop(screen.getByLabelText(/upload a note/i).closest("label")!, {
+      dataTransfer: {
+        files: [new File(["a"], "one.pdf", { type: "application/pdf" }), new File(["b"], "two.pdf", { type: "application/pdf" })],
+      },
+    });
+
+    expect(await screen.findByRole("progressbar", { name: /one\.pdf/ })).toHaveAttribute("aria-valuenow", "10");
+    expect(screen.getByText("two.pdf")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar", { name: /two\.pdf/ })).not.toBeInTheDocument();
+
+    finishers[0]();
+    expect(await screen.findByRole("progressbar", { name: /two\.pdf/ })).toHaveAttribute("aria-valuenow", "10");
+    await waitFor(() => expect(screen.queryByRole("progressbar", { name: /one\.pdf/ })).not.toBeInTheDocument());
+    finishers[1]();
+    await waitFor(() => expect(screen.queryByRole("progressbar")).not.toBeInTheDocument());
   });
 
   it("shows the server's message when registering the note fails", async () => {

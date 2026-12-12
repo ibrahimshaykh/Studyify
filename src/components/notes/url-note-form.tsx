@@ -75,7 +75,7 @@ export function UrlNoteForm({ onAdded }: { onAdded: (note: NoteRow) => void }) {
           />
         </div>
         <Button type="submit" disabled={submitting || !value.trim()}>
-          {submitting ? "Adding…" : "Add link"}
+          {submitting ? "Adding\u2026" : "Add link"}
         </Button>
       </div>
       <p id="note-url-hint" className="text-xs text-muted-foreground">

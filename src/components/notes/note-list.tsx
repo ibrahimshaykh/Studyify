@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { FileText, FolderOpen, Link2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -19,14 +19,15 @@ export type NoteRow = {
   chunkCount?: number;
   sourceType?: "file" | "url";
   sourceUrl?: string | null;
+  truncated?: boolean;
 };
 
 const STAGE_LABEL: Record<NoteStage, string> = {
-  queued: "Queued…",
-  extracting: "Reading…",
-  embedding: "Indexing…",
-  finalizing: "Finishing up…",
-  reindexing: "Re-indexing…",
+  queued: "Queued\u2026",
+  extracting: "Reading\u2026",
+  embedding: "Indexing\u2026",
+  finalizing: "Finishing\u2026",
+  reindexing: "Re-indexing\u2026",
 };
 
 /** A note whose ingestion is still running (including a re-index of a ready note). */
@@ -37,10 +38,12 @@ export function isNoteBusy(n: Pick<NoteRow, "status" | "stage">): boolean {
 
 function statusOf(n: NoteRow): { text: string; tone: "muted" | "busy" | "error" | "warn" } {
   if (n.status === "failed") return { text: n.errorMessage || "Processing failed.", tone: "error" };
-  if (isNoteBusy(n)) return { text: (n.stage && STAGE_LABEL[n.stage]) || "Processing…", tone: "busy" };
+  if (isNoteBusy(n)) return { text: (n.stage && STAGE_LABEL[n.stage]) || "Processing\u2026", tone: "busy" };
   if (n.errorMessage) return { text: `Last re-index failed: ${n.errorMessage}`, tone: "warn" };
-  if (n.chunkCount === undefined) return { text: "Ready", tone: "muted" };
-  return { text: `Ready · ${n.chunkCount} ${n.chunkCount === 1 ? "chunk" : "chunks"}`, tone: "muted" };
+  let text = "Ready";
+  if (n.chunkCount !== undefined) text += ` \u00b7 ${n.chunkCount} ${n.chunkCount === 1 ? "chunk" : "chunks"}`;
+  if (n.truncated) text += " \u00b7 partially indexed";
+  return { text, tone: "muted" };
 }
 
 /** Parsed http(s) source of a web note, or null. */
@@ -73,6 +76,21 @@ export function NoteList({
   const rowRefs = useRef(new Map<string, HTMLElement>());
   const scrolledTo = useRef<string | null>(null);
   const focusPresent = !!focusId && notes.some((n) => n._id === focusId);
+  // In-row delete confirmation: focus moves to its Cancel, and back to the
+  // row's Delete button when it closes without the row going away.
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
+  const cancelButton = useRef<HTMLButtonElement | null>(null);
+  const restoreFocusTo = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (confirmingId) {
+      cancelButton.current?.focus();
+    } else if (restoreFocusTo.current) {
+      deleteButtons.current.get(restoreFocusTo.current)?.focus();
+      restoreFocusTo.current = null;
+    }
+  }, [confirmingId]);
 
   // Bring the note opened from a chat citation (/notes?focus=<id>) into view once.
   useEffect(() => {
@@ -84,8 +102,15 @@ export function NoteList({
     });
   }, [focusId, focusPresent, prefersReducedMotion]);
 
-  function confirmDelete(n: NoteRow) {
-    if (window.confirm(`Delete "${n.title}"? Its summary, quiz and search index are removed too.`)) onDelete(n._id);
+  function closeConfirm(id: string) {
+    restoreFocusTo.current = id;
+    setConfirmingId(null);
+  }
+
+  function confirmDelete(id: string) {
+    // If the delete fails the row stays, and focus returns to its Delete button.
+    closeConfirm(id);
+    onDelete(id);
   }
 
   if (notes.length === 0) {
@@ -145,25 +170,30 @@ export function NoteList({
                   {web ? <Link2 aria-hidden="true" className="h-5 w-5" /> : <FileText aria-hidden="true" className="h-5 w-5" />}
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate font-medium" dir="auto">
-                    {note.title}
-                  </p>
+                  {web ? (
+                    <a
+                      href={web.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      dir="auto"
+                      className="block truncate font-medium underline-offset-2 hover:underline"
+                    >
+                      {note.title}
+                    </a>
+                  ) : (
+                    <p className="truncate font-medium" dir="auto">
+                      {note.title}
+                    </p>
+                  )}
                   <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-sm text-muted-foreground">
                     {web ? (
-                      <a
-                        href={web.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="truncate underline-offset-2 hover:text-foreground hover:underline"
-                      >
-                        {web.hostname}
-                      </a>
+                      <span className="truncate">{web.hostname}</span>
                     ) : (
                       <span>
-                        {note.fileType.toUpperCase()} {"·"} {(note.sizeBytes / (1024 * 1024)).toFixed(1)}MB
+                        {note.fileType.toUpperCase()} {"\u00b7"} {(note.sizeBytes / (1024 * 1024)).toFixed(1)}MB
                       </span>
                     )}
-                    <span aria-hidden="true">{"·"}</span>
+                    <span aria-hidden="true">{"\u00b7"}</span>
                     <span
                       className={cn(
                         status.tone === "error" && "text-destructive",
@@ -176,26 +206,52 @@ export function NoteList({
                   </p>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {canRetry(note) && onRetry && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={retryingId === note._id}
-                    onClick={() => onRetry(note._id)}
-                  >
-                    {retryingId === note._id ? "Retrying…" : "Retry"}
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-muted-foreground hover:text-destructive"
-                  onClick={() => confirmDelete(note)}
+              {confirmingId === note._id ? (
+                <div
+                  role="group"
+                  aria-label={`Confirm deleting ${note.title}`}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      closeConfirm(note._id);
+                    }
+                  }}
+                  className="flex shrink-0 flex-wrap items-center justify-end gap-1"
                 >
-                  Delete
-                </Button>
-              </div>
+                  <span className="px-1 text-sm">Delete this note?</span>
+                  <Button variant="destructive" size="sm" onClick={() => confirmDelete(note._id)}>
+                    Delete
+                  </Button>
+                  <Button ref={cancelButton} variant="ghost" size="sm" onClick={() => closeConfirm(note._id)}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex shrink-0 items-center gap-1">
+                  {canRetry(note) && onRetry && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={retryingId === note._id}
+                      onClick={() => onRetry(note._id)}
+                    >
+                      {retryingId === note._id ? "Retrying\u2026" : "Retry"}
+                    </Button>
+                  )}
+                  <Button
+                    ref={(el: HTMLButtonElement | null) => {
+                      if (el) deleteButtons.current.set(note._id, el);
+                      else deleteButtons.current.delete(note._id);
+                    }}
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground hover:text-destructive"
+                    onClick={() => setConfirmingId(note._id)}
+                  >
+                    Delete
+                  </Button>
+                </div>
+              )}
             </Card>
           </motion.div>
         );

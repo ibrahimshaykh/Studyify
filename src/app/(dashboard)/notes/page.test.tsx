@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent, act, within } from "@testing-library/react";
 
 let search = "";
 vi.mock("next/navigation", () => ({
@@ -28,6 +28,15 @@ async function flush(ms = 0) {
   });
 }
 
+/** Clicks the row's Delete for `title`, then the in-row confirm. */
+async function confirmDelete(title = "Note a") {
+  const rowEl = screen.getByText(title).closest("[data-note-id]") as HTMLElement;
+  fireEvent.click(within(rowEl).getByRole("button", { name: "Delete" }));
+  const group = within(rowEl).getByRole("group", { name: /confirm deleting/i });
+  fireEvent.click(within(group).getByRole("button", { name: "Delete" }));
+  await flush();
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   clearCache();
@@ -37,7 +46,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
-  vi.restoreAllMocks();
 });
 
 describe("NotesPage", () => {
@@ -67,12 +75,12 @@ describe("NotesPage", () => {
     });
     render(<NotesPage />);
     await flush();
-    expect(screen.getByText(/Indexing…/)).toBeInTheDocument();
+    expect(screen.getByText(/Indexing\u2026/)).toBeInTheDocument();
     expect(listCalls()).toHaveLength(1);
 
     await flush(2500);
     expect(listCalls()).toHaveLength(2);
-    expect(screen.getByText(/Ready · 3 chunks/)).toBeInTheDocument();
+    expect(screen.getByText(/Ready \u00b7 3 chunks/)).toBeInTheDocument();
 
     await flush(20000);
     expect(listCalls()).toHaveLength(2);
@@ -118,31 +126,39 @@ describe("NotesPage", () => {
   });
 
   it("keeps the row and explains when a delete fails", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (init?.method === "DELETE") return reply(false, { error: { code: "X", message: "nope" } });
       return reply(true, { notes: [row("a")], page: 1, hasMore: false });
     });
     render(<NotesPage />);
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    await flush();
+    await confirmDelete();
     expect(fetchMock).toHaveBeenCalledWith("/api/notes/a", { method: "DELETE" });
     expect(screen.getByText("Note a")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(/couldn't delete/i);
   });
 
   it("removes the row when the delete succeeds", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
       if (init?.method === "DELETE") return reply(true, { message: "Note deleted." });
       return reply(true, { notes: [row("a")], page: 1, hasMore: false });
     });
     render(<NotesPage />);
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    await flush();
+    await confirmDelete();
     expect(screen.queryByText("Note a")).not.toBeInTheDocument();
+  });
+
+  it("treats a 404 on delete as already deleted", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") return reply(false, { error: { code: "NOT_FOUND", message: "Note not found." } }, 404);
+      return reply(true, { notes: [row("a")], page: 1, hasMore: false });
+    });
+    render(<NotesPage />);
+    await flush();
+    await confirmDelete();
+    expect(screen.queryByText("Note a")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("switches between file upload and the web URL form, which sits outside the dropzone label", async () => {
@@ -167,6 +183,60 @@ describe("NotesPage", () => {
     render(<NotesPage />);
     await flush();
     expect(document.querySelector('[data-note-id="b"]')).toHaveAttribute("aria-current", "true");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("loads more pages until the ?focus note is found", async () => {
+    search = "focus=p3";
+    fetchMock.mockImplementation(async (url: string) => {
+      const page = Number(new URL(url, "http://x").searchParams.get("page"));
+      return reply(true, { notes: [row(`p${page}`)], page, hasMore: page < 5 });
+    });
+    render(<NotesPage />);
+    for (let i = 0; i < 5; i++) await flush();
+    expect(document.querySelector('[data-note-id="p3"]')).toHaveAttribute("aria-current", "true");
+    expect(listCalls().map(([u]) => u)).toEqual([
+      "/api/notes?page=1&limit=20",
+      "/api/notes?page=2&limit=20",
+      "/api/notes?page=3&limit=20",
+    ]);
+  });
+
+  it("says so when the ?focus note isn't on any page", async () => {
+    search = "focus=zzz";
+    fetchMock.mockImplementation(async (url: string) => {
+      const page = Number(new URL(url, "http://x").searchParams.get("page"));
+      return reply(true, { notes: [row(`p${page}`)], page, hasMore: page < 2 });
+    });
+    render(<NotesPage />);
+    for (let i = 0; i < 4; i++) await flush();
+    expect(listCalls()).toHaveLength(2);
+    expect(screen.getByRole("status")).toHaveTextContent("That note couldn't be found.");
+  });
+
+  it("stops looking for the ?focus note after 10 pages", async () => {
+    search = "focus=zzz";
+    fetchMock.mockImplementation(async (url: string) => {
+      const page = Number(new URL(url, "http://x").searchParams.get("page"));
+      return reply(true, { notes: [row(`p${page}`)], page, hasMore: true });
+    });
+    render(<NotesPage />);
+    for (let i = 0; i < 15; i++) await flush();
+    expect(listCalls()).toHaveLength(10);
+    expect(screen.getByRole("status")).toHaveTextContent("That note couldn't be found.");
+  });
+
+  it("stops looking for the ?focus note when a page fails", async () => {
+    search = "focus=zzz";
+    fetchMock.mockImplementation(async (url: string) => {
+      const page = Number(new URL(url, "http://x").searchParams.get("page"));
+      if (page === 2) return reply(false, { error: { code: "X", message: "down" } });
+      return reply(true, { notes: [row(`p${page}`)], page, hasMore: true });
+    });
+    render(<NotesPage />);
+    for (let i = 0; i < 4; i++) await flush();
+    expect(listCalls()).toHaveLength(2);
+    expect(screen.getByRole("status")).toHaveTextContent("That note couldn't be found.");
   });
 
   it("starts polling again after a retry", async () => {
@@ -188,9 +258,104 @@ describe("NotesPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await flush();
-    expect(screen.getByText(/Queued…/)).toBeInTheDocument();
+    expect(screen.getByText(/Queued\u2026/)).toBeInTheDocument();
     await flush(2500);
     expect(listCalls()).toHaveLength(2);
-    expect(screen.getByText(/Reading…/)).toBeInTheDocument();
+    expect(screen.getByText(/Reading\u2026/)).toBeInTheDocument();
+  });
+
+  describe("a poll that was in flight during a local change", () => {
+    function deferred<T>() {
+      let resolve!: (v: T) => void;
+      const promise = new Promise<T>((r) => (resolve = r));
+      return { promise, resolve };
+    }
+
+    it("doesn't drop a note added meanwhile", async () => {
+      const slow = deferred<ReturnType<typeof reply>>();
+      let n = 0;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url === "/api/notes/url" && init?.method === "POST")
+          return reply(true, { note: row("u", { status: "processing", stage: "queued" }) }, 201);
+        n += 1;
+        if (n === 2) return slow.promise;
+        return reply(true, { notes: [row("a", { status: "processing", stage: "embedding" })], page: 1, hasMore: false });
+      });
+      render(<NotesPage />);
+      await flush();
+      await flush(2500);
+      expect(listCalls()).toHaveLength(2);
+
+      fireEvent.click(screen.getByRole("radio", { name: "Web URL" }));
+      fireEvent.change(screen.getByLabelText(/web address/i), { target: { value: "https://example.com" } });
+      fireEvent.click(screen.getByRole("button", { name: /add link/i }));
+      await flush();
+      expect(screen.getByText("Note u")).toBeInTheDocument();
+
+      slow.resolve(reply(true, { notes: [row("a", { status: "processing", stage: "embedding" })], page: 1, hasMore: false }));
+      await flush();
+      expect(screen.getByText("Note u")).toBeInTheDocument();
+
+      await flush(2500);
+      expect(listCalls()).toHaveLength(3);
+    });
+
+    it("doesn't bring back a note deleted meanwhile", async () => {
+      const slow = deferred<ReturnType<typeof reply>>();
+      let n = 0;
+      const both = () => [row("a", { status: "processing", stage: "embedding" }), row("b")];
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "DELETE") return reply(true, { message: "Note deleted." });
+        n += 1;
+        if (n === 2) return slow.promise;
+        return reply(true, { notes: n === 1 ? both() : [both()[0]], page: 1, hasMore: false });
+      });
+      render(<NotesPage />);
+      await flush();
+      await flush(2500);
+      expect(listCalls()).toHaveLength(2);
+
+      await confirmDelete("Note b");
+      expect(screen.queryByText("Note b")).not.toBeInTheDocument();
+
+      slow.resolve(reply(true, { notes: both(), page: 1, hasMore: false }));
+      await flush();
+      expect(screen.queryByText("Note b")).not.toBeInTheDocument();
+      await flush(2500);
+      expect(listCalls()).toHaveLength(3);
+    });
+
+    it("doesn't flip a retried note back to failed, and keeps polling", async () => {
+      const slow = deferred<ReturnType<typeof reply>>();
+      let n = 0;
+      const failed = row("f", { status: "failed", errorMessage: "We couldn't read this file.", chunkCount: 0 });
+      const busyA = row("a", { status: "processing", stage: "embedding" });
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url === "/api/notes/f/retry" && init?.method === "POST")
+          return reply(true, { note: row("f", { status: "processing", stage: "queued", chunkCount: 0 }) });
+        n += 1;
+        if (n === 2) return slow.promise;
+        if (n === 1) return reply(true, { notes: [busyA, failed], page: 1, hasMore: false });
+        return reply(true, { notes: [row("a"), row("f", { status: "processing", stage: "extracting" })], page: 1, hasMore: false });
+      });
+      render(<NotesPage />);
+      await flush();
+      await flush(2500);
+      expect(listCalls()).toHaveLength(2);
+
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await flush();
+      expect(screen.getByText(/Queued\u2026/)).toBeInTheDocument();
+
+      // The stale poll says "a ready, f failed": applying it would also stop polling.
+      slow.resolve(reply(true, { notes: [row("a"), failed], page: 1, hasMore: false }));
+      await flush();
+      expect(screen.getByText(/Queued\u2026/)).toBeInTheDocument();
+      expect(screen.queryByText("We couldn't read this file.")).not.toBeInTheDocument();
+
+      await flush(2500);
+      expect(listCalls()).toHaveLength(3);
+      expect(screen.getByText(/Reading\u2026/)).toBeInTheDocument();
+    });
   });
 });

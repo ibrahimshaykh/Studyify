@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { UploadCloud } from "lucide-react";
 import { upload } from "@vercel/blob/client";
 import { useAuth } from "@clerk/nextjs";
@@ -41,40 +41,44 @@ export function blobPathname(userId: string, file: { name: string; type: string 
   return `notes/${userId}/${base}${ext}`;
 }
 
+type UploadItem = {
+  id: number;
+  name: string;
+  state: "waiting" | "uploading" | "failed";
+  progress: number;
+  error?: string;
+};
+
 export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void }) {
   const { userId } = useAuth();
-  const [error, setError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [progress, setProgress] = useState(0);
+  // One entry per file of the current batch; files that upload fine drop out.
+  const [items, setItems] = useState<UploadItem[]>([]);
   const [dragging, setDragging] = useState(false);
+  const nextId = useRef(0);
+  const uploading = items.some((i) => i.state !== "failed");
 
-  async function uploadFile(file: File) {
-    setError(null);
+  const update = (id: number, patch: Partial<UploadItem>) =>
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
+
+  /** Uploads and registers one file; returns an error message, or null on success. */
+  async function uploadOne(file: File, id: number): Promise<string | null> {
     const check = validateNoteFile({ name: file.name, type: file.type, size: file.size });
-    if (!check.valid) {
-      setError(check.error);
-      return;
-    }
-    if (!userId) {
-      setError("Still signing you in. Please try again in a moment.");
-      return;
-    }
+    if (!check.valid) return check.error;
+    if (!userId) return "Still signing you in. Please try again in a moment.";
 
-    setUploading(true);
-    setProgress(0);
+    update(id, { state: "uploading", progress: 0 });
+    let blob: Awaited<ReturnType<typeof upload>>;
     try {
-      let blob: Awaited<ReturnType<typeof upload>>;
-      try {
-        blob = await upload(blobPathname(userId, file), file, {
-          access: "public",
-          handleUploadUrl: "/api/notes/upload",
-          onUploadProgress: ({ percentage }) => setProgress(Math.round(percentage)),
-        });
-      } catch (err) {
-        setError(err instanceof Error && /client token/i.test(err.message) ? REFUSED : UPLOAD_FAILED);
-        return;
-      }
+      blob = await upload(blobPathname(userId, file), file, {
+        access: "public",
+        handleUploadUrl: "/api/notes/upload",
+        onUploadProgress: ({ percentage }) => update(id, { progress: Math.round(percentage) }),
+      });
+    } catch (err) {
+      return err instanceof Error && /client token/i.test(err.message) ? REFUSED : UPLOAD_FAILED;
+    }
 
+    try {
       const res = await fetch("/api/notes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -87,106 +91,144 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void
         }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok || !body.note) {
-        setError(body.error?.message ?? "Upload failed. Please try again.");
-        return;
-      }
+      if (!res.ok || !body.note) return body.error?.message ?? "Upload failed. Please try again.";
       onUploaded(body.note);
+      return null;
     } catch {
-      setError(UPLOAD_FAILED);
-    } finally {
-      setUploading(false);
+      return UPLOAD_FAILED;
     }
   }
 
-  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const input = e.target;
-    const file = input.files?.[0];
-    if (!file) return;
-    await uploadFile(file);
-    input.value = "";
+  /** One file at a time, in order; a failure is shown on its own row and the rest carry on. */
+  async function uploadFiles(files: File[]) {
+    if (files.length === 0 || uploading) return;
+    const batch: UploadItem[] = files.map((f) => ({
+      id: nextId.current++,
+      name: f.name,
+      state: "waiting",
+      progress: 0,
+    }));
+    setItems(batch);
+    for (let i = 0; i < files.length; i++) {
+      const id = batch[i].id;
+      const error = await uploadOne(files[i], id);
+      if (error) update(id, { state: "failed", error });
+      else setItems((prev) => prev.filter((it) => it.id !== id));
+    }
+  }
+
+  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    void uploadFiles(files);
   }
 
   function handleDrop(e: React.DragEvent) {
     e.preventDefault();
     setDragging(false);
-    if (uploading) return;
-    const file = e.dataTransfer.files?.[0];
-    if (file) void uploadFile(file);
+    void uploadFiles(Array.from(e.dataTransfer.files ?? []));
   }
 
+  // The whole zone is the <label> for the (visually hidden) file input
+  // nested inside it, so clicking anywhere opens the picker and dropping a
+  // file anywhere works. Deliberately NO htmlFor here: combining htmlFor
+  // with nesting double-associates the label and input, and the label's
+  // click-forwarding then re-fires through the bubbling input click --
+  // Chrome queued dozens of file-dialog opens per click (captured live:
+  // 79 pending choosers), which is why the picker took minutes to appear.
   return (
-    // The whole zone is the <label> for the (visually hidden) file input
-    // nested inside it, so clicking anywhere opens the picker and dropping a
-    // file anywhere works. Deliberately NO htmlFor here: combining htmlFor
-    // with nesting double-associates the label and input, and the label's
-    // click-forwarding then re-fires through the bubbling input click --
-    // Chrome queued dozens of file-dialog opens per click (captured live:
-    // 79 pending choosers), which is why the picker took minutes to appear.
-    <label
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={handleDrop}
-      className={cn(
-        "group relative flex cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border-2 border-dashed p-10 text-center transition-colors duration-200",
-        dragging
-          ? "border-accent-from bg-accent/50"
-          : "border-border bg-card/60 hover:border-accent-from hover:bg-accent/30",
-        uploading && "pointer-events-none opacity-80",
-      )}
-    >
-      {/* Soft accent glow that breathes in on hover/drag. */}
-      <span
-        aria-hidden="true"
+    <div className="flex flex-col gap-2">
+      <label
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={handleDrop}
         className={cn(
-          "pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,var(--color-accent-glow),transparent_60%)] transition-opacity duration-300",
-          dragging ? "opacity-60" : "opacity-0 group-hover:opacity-40",
+          "group relative flex cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border-2 border-dashed p-10 text-center transition-colors duration-200",
+          dragging
+            ? "border-accent-from bg-accent/50"
+            : "border-border bg-card/60 hover:border-accent-from hover:bg-accent/30",
+          uploading && "pointer-events-none opacity-80",
         )}
-      />
-      <UploadCloud
-        className={cn(
-          "relative h-8 w-8 text-muted-foreground transition-all duration-200 group-hover:-translate-y-0.5 group-hover:text-foreground",
-          dragging && "-translate-y-0.5 text-foreground",
-        )}
-      />
-      <span className="relative text-sm font-semibold">Upload a note</span>
-      <span className="relative text-xs text-muted-foreground">
-        Drag &amp; drop or click: PDF, PPTX, DOCX, TXT, CSV, or images (up to 50MB)
-      </span>
-      <input
-        id="note-file"
-        type="file"
-        accept={ACCEPT.join(",")}
-        onChange={handleFileChange}
-        disabled={uploading}
-        className="sr-only"
-      />
-      {uploading && (
-        <span className="relative flex w-full max-w-xs items-center gap-3">
-          <span
-            role="progressbar"
-            aria-label="Upload progress"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={progress}
-            className="h-1.5 flex-1 overflow-hidden rounded-full bg-border"
-          >
-            <span
-              className="block h-full rounded-full bg-accent-gradient transition-[width] duration-200"
-              style={{ width: `${progress}%` }}
-            />
-          </span>
-          <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">{progress}%</span>
+      >
+        {/* Soft accent glow that breathes in on hover/drag. */}
+        <span
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,var(--color-accent-glow),transparent_60%)] transition-opacity duration-300",
+            dragging ? "opacity-60" : "opacity-0 group-hover:opacity-40",
+          )}
+        />
+        <UploadCloud
+          className={cn(
+            "relative h-8 w-8 text-muted-foreground transition-all duration-200 group-hover:-translate-y-0.5 group-hover:text-foreground",
+            dragging && "-translate-y-0.5 text-foreground",
+          )}
+        />
+        <span className="relative text-sm font-semibold">Upload a note</span>
+        <span className="relative text-xs text-muted-foreground">
+          Drag &amp; drop or click: PDF, PPTX, DOCX, TXT, CSV, or images (up to 50MB each)
         </span>
+        <input
+          id="note-file"
+          type="file"
+          multiple
+          accept={ACCEPT.join(",")}
+          onChange={handleFileChange}
+          disabled={uploading}
+          className="sr-only"
+        />
+      </label>
+      {items.length > 0 && (
+        <ul aria-label="Uploads" className="flex flex-col gap-1.5">
+          {items.map((item) => (
+            <li
+              key={item.id}
+              className="flex items-center gap-3 rounded-lg border border-border bg-card/60 px-3 py-2 text-sm"
+            >
+              {item.state === "failed" ? (
+                <p role="alert" className="min-w-0 flex-1 text-destructive">
+                  <span className="font-medium" dir="auto">
+                    {item.name}
+                  </span>
+                  {": "}
+                  {item.error}
+                </p>
+              ) : (
+                <>
+                  <span className="min-w-0 flex-1 truncate" dir="auto">
+                    {item.name}
+                  </span>
+                  {item.state === "waiting" ? (
+                    <span className="text-xs text-muted-foreground">{"Waiting…"}</span>
+                  ) : (
+                    <>
+                      <span
+                        role="progressbar"
+                        aria-label={`Uploading ${item.name}`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={item.progress}
+                        className="h-1.5 w-24 overflow-hidden rounded-full bg-border sm:w-40"
+                      >
+                        <span
+                          className="block h-full rounded-full bg-accent-gradient transition-[width] duration-200"
+                          style={{ width: `${item.progress}%` }}
+                        />
+                      </span>
+                      <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">
+                        {item.progress}%
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
-      {error && (
-        <p role="alert" className="relative text-sm text-destructive">
-          {error}
-        </p>
-      )}
-    </label>
+    </div>
   );
 }
