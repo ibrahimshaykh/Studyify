@@ -16,13 +16,15 @@ export type Citation = {
   score: number;
 };
 
-export type NoteStage = "queued" | "extracting" | "embedding" | "finalizing" | "reindexing";
+/** "waiting": indexing is paused by the embedding rate limit until the note's `resumeAt`. */
+export type NoteStage = "queued" | "extracting" | "embedding" | "finalizing" | "reindexing" | "waiting";
 
 export type IngestErrorCode =
   | "EMPTY_CONTENT"
   | "UNSUPPORTED_FILE"
   | "EXTRACTION_FAILED"
   | "EMBEDDING_FAILED"
+  | "EMBEDDING_LIMIT"
   | "URL_INVALID"
   | "URL_BLOCKED"
   | "URL_TIMEOUT"
@@ -37,6 +39,7 @@ export const INGEST_ERROR_MESSAGES: Record<IngestErrorCode, string> = {
   UNSUPPORTED_FILE: "This file type isn't supported.",
   EXTRACTION_FAILED: "We couldn't read this file. It may be corrupted or protected.",
   EMBEDDING_FAILED: "We couldn't index this note right now. Please try again in a moment.",
+  EMBEDDING_LIMIT: "Daily indexing limit reached.",
   URL_INVALID: "That doesn't look like a valid web address.",
   URL_BLOCKED: "That address can't be fetched.",
   URL_TIMEOUT: "The website took too long to respond.",

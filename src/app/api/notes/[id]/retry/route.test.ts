@@ -88,6 +88,21 @@ describe("POST /api/notes/[id]/retry", () => {
     });
   });
 
+  it("clears resumeAt on retry and restores it if the event can't be queued", async () => {
+    const resumeAt = new Date("2026-12-13T08:00:00Z");
+    const note = makeNote({ errorCode: "EMBEDDING_LIMIT", resumeAt });
+    findOneMock.mockResolvedValue(note);
+    sendMock.mockResolvedValue(undefined);
+    await POST(req(), ctx(ID));
+    expect((note as Record<string, unknown>).resumeAt).toBeUndefined();
+
+    const again = makeNote({ errorCode: "EMBEDDING_LIMIT", resumeAt });
+    findOneMock.mockResolvedValue(again);
+    sendMock.mockRejectedValue(new Error("inngest down"));
+    await POST(req(), ctx(ID));
+    expect((again as Record<string, unknown>).resumeAt).toBe(resumeAt);
+  });
+
   it("ready with chunkCount 0 is retryable and stays ready", async () => {
     const note = makeNote({ status: "ready", chunkCount: 0, errorCode: undefined, errorMessage: undefined });
     findOneMock.mockResolvedValue(note);

@@ -55,6 +55,19 @@ describe("UrlNoteForm", () => {
     expect(input).toHaveValue("http://127.0.0.1");
   });
 
+  it("a 429 shows the limit notice with the reset time", async () => {
+    const resetAt = new Date(Date.now() + 30 * 60_000).toISOString();
+    fetchMock.mockResolvedValue(
+      reply(false, { error: { code: "RATE_LIMITED", message: "You've added a lot of links.", retryAfterSeconds: 1800, resetAt } }, 429),
+    );
+    render(<UrlNoteForm onAdded={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/web address/i), { target: { value: "https://example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /add link/i }));
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent(/^You've added a lot of links\. Try again after .+ \(in 30 minutes\)\.$/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("does not submit an empty address", () => {
     render(<UrlNoteForm onAdded={vi.fn()} />);
     expect(screen.getByRole("button", { name: /add link/i })).toBeDisabled();

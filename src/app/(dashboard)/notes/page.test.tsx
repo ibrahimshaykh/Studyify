@@ -239,6 +239,34 @@ describe("NotesPage", () => {
     expect(screen.getByRole("status")).toHaveTextContent("That note couldn't be found.");
   });
 
+  it("shows indexing paused by the embedding limit, and a daily-limit failure with Retry held until resumeAt", async () => {
+    vi.setSystemTime(new Date("2026-12-12T15:00:00Z"));
+    fetchMock.mockImplementation(async () =>
+      reply(true, {
+        notes: [
+          row("w", { status: "processing", stage: "waiting", resumeAt: "2026-12-12T15:01:00.000Z", chunkCount: 0 }),
+          row("d", {
+            status: "failed",
+            errorCode: "EMBEDDING_LIMIT",
+            errorMessage: "Daily indexing limit reached.",
+            resumeAt: "2026-12-12T15:02:00.000Z",
+            chunkCount: 0,
+          }),
+        ],
+        page: 1,
+        hasMore: false,
+      }),
+    );
+    render(<NotesPage />);
+    await flush();
+    expect(screen.getByText(/^Indexing paused \u2014 limit reached\. Continues automatically after .+\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Daily indexing limit reached\. Try again after .+\.$/)).toBeInTheDocument();
+    const retry = within(screen.getByText("Note d").closest("[data-note-id]") as HTMLElement).getByRole("button", { name: "Retry" });
+    expect(retry).toBeDisabled();
+    await flush(120_000);
+    expect(retry).toBeEnabled();
+  });
+
   it("starts polling again after a retry", async () => {
     let retried = false;
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {

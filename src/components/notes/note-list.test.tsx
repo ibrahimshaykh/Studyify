@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
-import { NoteList, type NoteRow } from "./note-list";
+import { act, render, screen, fireEvent, within } from "@testing-library/react";
+import { NoteList, isNoteBusy, type NoteRow } from "./note-list";
 
 function note(over: Partial<NoteRow> = {}): NoteRow {
   return {
@@ -15,6 +15,54 @@ function note(over: Partial<NoteRow> = {}): NoteRow {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+describe("NoteList: embedding limits", () => {
+  const TZ = "UTC";
+  const LOCALE = "en-US";
+  const norm = (s: string | null | undefined) => (s ?? "").replace(/[\u202f\u00a0]/g, " ");
+  const NOW = new Date("2026-12-12T15:00:00Z");
+
+  afterEach(() => vi.useRealTimers());
+
+  it("waiting: indexing paused until the local reset time; still counts as busy", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const waiting = note({ status: "processing", stage: "waiting", resumeAt: "2026-12-12T15:30:00.000Z", chunkCount: 0 });
+    const { container } = render(<NoteList notes={[waiting]} onDelete={vi.fn()} timeZone={TZ} locale={LOCALE} />);
+    expect(norm(container.textContent)).toContain(
+      "Indexing paused \u2014 limit reached. Continues automatically after 3:30 PM.",
+    );
+    expect(isNoteBusy(waiting)).toBe(true);
+    expect(isNoteBusy(note({ status: "ready", stage: "waiting" }))).toBe(true);
+  });
+
+  it("failed with EMBEDDING_LIMIT: try again after the local time; Retry enabled only after resumeAt", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const onRetry = vi.fn();
+    const failed = (resumeAt: string) =>
+      note({ status: "failed", errorCode: "EMBEDDING_LIMIT", errorMessage: "Daily indexing limit reached.", resumeAt, chunkCount: 0 });
+
+    const { container, rerender } = render(
+      <NoteList notes={[failed("2026-12-13T08:00:00.000Z")]} onDelete={vi.fn()} onRetry={onRetry} timeZone={TZ} locale={LOCALE} />,
+    );
+    expect(norm(container.textContent)).toContain("Daily indexing limit reached. Try again after 8:00 AM tomorrow.");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+
+    rerender(<NoteList notes={[failed("2026-12-12T15:01:30.000Z")]} onDelete={vi.fn()} onRetry={onRetry} timeZone={TZ} locale={LOCALE} />);
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+    act(() => {
+      vi.advanceTimersByTime(90_000);
+    });
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(norm(container.textContent)).toContain("Daily indexing limit reached. You can try again now.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledWith("n1");
+  });
+});
 
 describe("NoteList", () => {
   it("shows the ingestion stage while processing", () => {

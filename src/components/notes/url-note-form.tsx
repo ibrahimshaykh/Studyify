@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LimitNotice, limitFromErrorBody, type LimitInfo } from "@/components/chat/limit-notice";
 import type { NoteRow } from "./note-list";
 
 const GENERIC_ERROR = "Couldn't add that link. Please try again.";
@@ -16,6 +17,7 @@ export function UrlNoteForm({ onAdded }: { onAdded: (note: NoteRow) => void }) {
   const [value, setValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [limit, setLimit] = useState<LimitInfo | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -25,6 +27,7 @@ export function UrlNoteForm({ onAdded }: { onAdded: (note: NoteRow) => void }) {
 
     setSubmitting(true);
     setError(null);
+    setLimit(null);
     try {
       const res = await fetch("/api/notes/url", {
         method: "POST",
@@ -33,7 +36,9 @@ export function UrlNoteForm({ onAdded }: { onAdded: (note: NoteRow) => void }) {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok || !body.note) {
-        setError(body.error?.message ?? GENERIC_ERROR);
+        const reached = res.status === 429 ? limitFromErrorBody(body) : null;
+        if (reached) setLimit(reached);
+        else setError(body.error?.message ?? GENERIC_ERROR);
         return;
       }
       setValue("");
@@ -86,6 +91,7 @@ export function UrlNoteForm({ onAdded }: { onAdded: (note: NoteRow) => void }) {
           {error}
         </p>
       )}
+      {limit && <LimitNotice limit={limit} />}
     </form>
   );
 }

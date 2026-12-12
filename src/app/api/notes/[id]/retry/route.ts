@@ -32,11 +32,17 @@ export async function POST(_request: Request, { params }: RouteContext) {
     return errorJson("NOT_RETRYABLE", "This note can't be retried right now.", 409);
   }
 
-  const previous = { status: note.status, errorCode: note.errorCode, errorMessage: note.errorMessage };
+  const previous = {
+    status: note.status,
+    errorCode: note.errorCode,
+    errorMessage: note.errorMessage,
+    resumeAt: note.resumeAt,
+  };
   if (wasFailed) note.status = "processing";
   note.stage = "queued";
   note.errorCode = undefined;
   note.errorMessage = undefined;
+  note.resumeAt = undefined;
   await note.save();
 
   try {
@@ -48,6 +54,7 @@ export async function POST(_request: Request, { params }: RouteContext) {
     note.status = previous.status;
     note.errorCode = previous.errorCode;
     note.errorMessage = previous.errorMessage;
+    note.resumeAt = previous.resumeAt;
     await note.save();
     return errorJson("QUEUE_FAILED", "Still couldn't queue processing. Please try again in a moment.", 500);
   }

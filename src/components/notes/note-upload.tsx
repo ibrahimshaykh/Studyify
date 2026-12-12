@@ -6,6 +6,7 @@ import { upload } from "@vercel/blob/client";
 import { useAuth } from "@clerk/nextjs";
 import { validateNoteFile } from "@/lib/validators/note.schema";
 import { cn } from "@/lib/utils";
+import { LimitNotice, limitFromErrorBody, type LimitInfo } from "@/components/chat/limit-notice";
 import type { NoteRow } from "./note-list";
 
 const ACCEPT = [".pdf", ".pptx", ".docx", ".txt", ".csv", ".jpg", ".jpeg", ".png", ".webp"];
@@ -47,7 +48,11 @@ type UploadItem = {
   state: "waiting" | "uploading" | "failed";
   progress: number;
   error?: string;
+  /** The upload limit was reached: shown with its reset time instead of `error`. */
+  limit?: LimitInfo;
 };
+
+type Failure = { error: string; limit?: LimitInfo };
 
 export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void }) {
   const { userId } = useAuth();
@@ -60,11 +65,11 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void
   const update = (id: number, patch: Partial<UploadItem>) =>
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
 
-  /** Uploads and registers one file; returns an error message, or null on success. */
-  async function uploadOne(file: File, id: number): Promise<string | null> {
+  /** Uploads and registers one file; returns the failure, or null on success. */
+  async function uploadOne(file: File, id: number): Promise<Failure | null> {
     const check = validateNoteFile({ name: file.name, type: file.type, size: file.size });
-    if (!check.valid) return check.error;
-    if (!userId) return "Still signing you in. Please try again in a moment.";
+    if (!check.valid) return { error: check.error };
+    if (!userId) return { error: "Still signing you in. Please try again in a moment." };
 
     update(id, { state: "uploading", progress: 0 });
     let blob: Awaited<ReturnType<typeof upload>>;
@@ -75,7 +80,7 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void
         onUploadProgress: ({ percentage }) => update(id, { progress: Math.round(percentage) }),
       });
     } catch (err) {
-      return err instanceof Error && /client token/i.test(err.message) ? REFUSED : UPLOAD_FAILED;
+      return { error: err instanceof Error && /client token/i.test(err.message) ? REFUSED : UPLOAD_FAILED };
     }
 
     try {
@@ -91,11 +96,15 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void
         }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok || !body.note) return body.error?.message ?? "Upload failed. Please try again.";
+      if (!res.ok || !body.note) {
+        const message: string = body.error?.message ?? "Upload failed. Please try again.";
+        const limit = res.status === 429 ? limitFromErrorBody(body) : null;
+        return limit ? { error: message, limit } : { error: message };
+      }
       onUploaded(body.note);
       return null;
     } catch {
-      return UPLOAD_FAILED;
+      return { error: UPLOAD_FAILED };
     }
   }
 
@@ -111,8 +120,8 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void
     setItems(batch);
     for (let i = 0; i < files.length; i++) {
       const id = batch[i].id;
-      const error = await uploadOne(files[i], id);
-      if (error) update(id, { state: "failed", error });
+      const failure = await uploadOne(files[i], id);
+      if (failure) update(id, { state: "failed", ...failure });
       else setItems((prev) => prev.filter((it) => it.id !== id));
     }
   }
@@ -188,7 +197,14 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void
               key={item.id}
               className="flex items-center gap-3 rounded-lg border border-border bg-card/60 px-3 py-2 text-sm"
             >
-              {item.state === "failed" ? (
+              {item.state === "failed" && item.limit ? (
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <span className="truncate font-medium" dir="auto">
+                    {item.name}
+                  </span>
+                  <LimitNotice limit={item.limit} />
+                </div>
+              ) : item.state === "failed" ? (
                 <p role="alert" className="min-w-0 flex-1 text-destructive">
                   <span className="font-medium" dir="auto">
                     {item.name}

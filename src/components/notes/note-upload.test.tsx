@@ -181,6 +181,19 @@ describe("NoteUpload", () => {
     await waitFor(() => expect(screen.queryByRole("progressbar")).not.toBeInTheDocument());
   });
 
+  it("a 429 when registering the note shows the limit notice with the reset time", async () => {
+    uploadMock.mockResolvedValue({ url: "https://x.public.blob.vercel-storage.com/a", pathname: "notes/user_1/a.pdf" });
+    const resetAt = new Date(Date.now() + 5 * 60_000).toISOString();
+    fetchMock.mockResolvedValue(
+      reply(false, { error: { code: "RATE_LIMITED", message: "You've uploaded a lot of files.", retryAfterSeconds: 300, resetAt } }, 429),
+    );
+    render(<NoteUpload onUploaded={vi.fn()} />);
+    pick(new File(["x"], "a.pdf", { type: "application/pdf" }));
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent(/You've uploaded a lot of files\. Try again after .+ \(in 5 minutes\)\./);
+    expect(screen.getByText("a.pdf")).toBeInTheDocument();
+  });
+
   it("shows the server's message when registering the note fails", async () => {
     uploadMock.mockResolvedValue({ url: "https://x.public.blob.vercel-storage.com/a", pathname: "notes/user_1/a.pdf" });
     fetchMock.mockResolvedValue(

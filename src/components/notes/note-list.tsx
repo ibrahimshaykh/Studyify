@@ -5,7 +5,8 @@ import { motion, useReducedMotion } from "framer-motion";
 import { FileText, FolderOpen, Link2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import type { NoteStage } from "@/lib/rag/types";
+import { formatResetTime, useNow } from "@/components/chat/limit-notice";
+import type { IngestErrorCode, NoteStage } from "@/lib/rag/types";
 import { cn } from "@/lib/utils";
 
 export type NoteRow = {
@@ -16,6 +17,9 @@ export type NoteRow = {
   sizeBytes: number;
   stage?: NoteStage | null;
   errorMessage?: string | null;
+  errorCode?: IngestErrorCode | string | null;
+  /** Stage "waiting": when indexing resumes. Failed with EMBEDDING_LIMIT: when Retry can work. */
+  resumeAt?: string | null;
   chunkCount?: number;
   sourceType?: "file" | "url";
   sourceUrl?: string | null;
@@ -28,7 +32,18 @@ const STAGE_LABEL: Record<NoteStage, string> = {
   embedding: "Indexing\u2026",
   finalizing: "Finishing\u2026",
   reindexing: "Re-indexing\u2026",
+  waiting: "Indexing paused \u2014 limit reached.",
 };
+
+type Clock = { now: number; timeZone?: string; locale?: string };
+
+/** Milliseconds of a future `resumeAt`, else null (missing, invalid or already past). */
+function pendingResume(n: Pick<NoteRow, "resumeAt">, now: number): number | null {
+  const ms = n.resumeAt ? Date.parse(n.resumeAt) : NaN;
+  return Number.isFinite(ms) && ms > now ? ms : null;
+}
+
+const isEmbeddingLimit = (n: NoteRow) => n.status === "failed" && n.errorCode === "EMBEDDING_LIMIT";
 
 /** A note whose ingestion is still running (including a re-index of a ready note). */
 export function isNoteBusy(n: Pick<NoteRow, "status" | "stage">): boolean {
@@ -36,8 +51,19 @@ export function isNoteBusy(n: Pick<NoteRow, "status" | "stage">): boolean {
   return n.status === "processing" || (n.status !== "failed" && !!n.stage);
 }
 
-function statusOf(n: NoteRow): { text: string; tone: "muted" | "busy" | "error" | "warn" } {
+function statusOf(n: NoteRow, clock: Clock): { text: string; tone: "muted" | "busy" | "error" | "warn" } {
+  const resume = pendingResume(n, clock.now);
+  const at = resume !== null ? formatResetTime(resume, clock.now, clock.timeZone, clock.locale) : "";
+  if (isEmbeddingLimit(n)) {
+    const lead = n.errorMessage || "Daily indexing limit reached.";
+    if (resume !== null) return { text: `${lead} Try again after ${at}.`, tone: "error" };
+    return { text: n.resumeAt ? `${lead} You can try again now.` : lead, tone: "error" };
+  }
   if (n.status === "failed") return { text: n.errorMessage || "Processing failed.", tone: "error" };
+  if (isNoteBusy(n) && n.stage === "waiting") {
+    const text = resume !== null ? `${STAGE_LABEL.waiting} Continues automatically after ${at}.` : STAGE_LABEL.waiting;
+    return { text, tone: "warn" };
+  }
   if (isNoteBusy(n)) return { text: (n.stage && STAGE_LABEL[n.stage]) || "Processing\u2026", tone: "busy" };
   if (n.errorMessage) return { text: `Last re-index failed: ${n.errorMessage}`, tone: "warn" };
   let text = "Ready";
@@ -59,18 +85,51 @@ function webSource(n: NoteRow): URL | null {
 
 const canRetry = (n: NoteRow) => n.status === "failed" || (n.status === "ready" && n.chunkCount === 0 && !n.stage);
 
+/** The row's status line; re-renders on its own while a `resumeAt` is ahead. */
+function NoteStatus({ note, timeZone, locale }: { note: NoteRow; timeZone?: string; locale?: string }) {
+  const now = useNow(note.resumeAt);
+  const status = statusOf(note, { now, timeZone, locale });
+  return (
+    <span
+      className={cn(
+        status.tone === "error" && "text-destructive",
+        status.tone === "warn" && "text-amber-600 dark:text-amber-400",
+        status.tone === "busy" && "animate-pulse",
+      )}
+    >
+      {status.text}
+    </span>
+  );
+}
+
+/** Retry; for a daily indexing limit it stays disabled until `resumeAt`. */
+function RetryButton({ note, retrying, onRetry }: { note: NoteRow; retrying: boolean; onRetry: (id: string) => void }) {
+  const now = useNow(isEmbeddingLimit(note) ? note.resumeAt : null);
+  const blocked = isEmbeddingLimit(note) && pendingResume(note, now) !== null;
+  return (
+    <Button variant="outline" size="sm" disabled={retrying || blocked} onClick={() => onRetry(note._id)}>
+      {retrying ? "Retrying\u2026" : "Retry"}
+    </Button>
+  );
+}
+
 export function NoteList({
   notes,
   onDelete,
   onRetry,
   retryingId = null,
   focusId = null,
+  timeZone,
+  locale,
 }: {
   notes: NoteRow[];
   onDelete: (id: string) => void;
   onRetry?: (id: string) => void;
   retryingId?: string | null;
   focusId?: string | null;
+  /** Tests pin these; reset times use the browser's zone and locale otherwise. */
+  timeZone?: string;
+  locale?: string;
 }) {
   const prefersReducedMotion = useReducedMotion();
   const rowRefs = useRef(new Map<string, HTMLElement>());
@@ -133,7 +192,6 @@ export function NoteList({
     <div className="flex flex-col gap-2">
       {notes.map((note, i) => {
         const web = webSource(note);
-        const status = statusOf(note);
         const focused = note._id === focusId;
         return (
           <motion.div
@@ -194,15 +252,7 @@ export function NoteList({
                       </span>
                     )}
                     <span aria-hidden="true">{"\u00b7"}</span>
-                    <span
-                      className={cn(
-                        status.tone === "error" && "text-destructive",
-                        status.tone === "warn" && "text-amber-600 dark:text-amber-400",
-                        status.tone === "busy" && "animate-pulse",
-                      )}
-                    >
-                      {status.text}
-                    </span>
+                    <NoteStatus note={note} timeZone={timeZone} locale={locale} />
                   </p>
                 </div>
               </div>
@@ -229,14 +279,7 @@ export function NoteList({
               ) : (
                 <div className="flex shrink-0 items-center gap-1">
                   {canRetry(note) && onRetry && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={retryingId === note._id}
-                      onClick={() => onRetry(note._id)}
-                    >
-                      {retryingId === note._id ? "Retrying\u2026" : "Retry"}
-                    </Button>
+                    <RetryButton note={note} retrying={retryingId === note._id} onRetry={onRetry} />
                   )}
                   <Button
                     ref={(el: HTMLButtonElement | null) => {

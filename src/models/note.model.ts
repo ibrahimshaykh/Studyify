@@ -20,8 +20,11 @@ const noteSchema = new Schema(
     },
     stage: {
       type: String,
-      enum: ["queued", "extracting", "embedding", "finalizing", "reindexing"],
+      enum: ["queued", "extracting", "embedding", "finalizing", "reindexing", "waiting"],
     },
+    // When indexing paused by the embedding rate limit resumes (stage "waiting"), or when a note that
+    // failed with EMBEDDING_LIMIT can be retried.
+    resumeAt: { type: Date },
     errorMessage: { type: String },
     errorCode: { type: String },
     chunkCount: { type: Number, default: 0 },

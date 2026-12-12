@@ -190,8 +190,8 @@ function NotesView() {
         setError(body.error?.message ?? "Couldn't retry that note. Please try again.");
         return;
       }
-      const { status, stage, errorMessage } = body.note as NoteRow;
-      mutate((prev) => prev.map((n) => (n._id === id ? { ...n, status, stage, errorMessage } : n)));
+      const { status, stage, errorMessage, errorCode, resumeAt } = body.note as NoteRow;
+      mutate((prev) => prev.map((n) => (n._id === id ? { ...n, status, stage, errorMessage, errorCode, resumeAt } : n)));
     } catch {
       setError("Couldn't retry that note. Please try again.");
     } finally {
