@@ -12,7 +12,8 @@ import {
   type ScopeNotesStatus,
 } from "@/components/chat/note-scope-picker";
 import { useStudyifyChat } from "@/components/chat/use-studyify-chat";
-import { DEFAULT_MODEL_ID, isModelId, resolveModelId, type ModelId } from "@/lib/ai/model-ids";
+import { LimitNotice } from "@/components/chat/limit-notice";
+import { DEFAULT_MODEL_ID, MODEL_IDS, MODEL_LABELS, isModelId, resolveModelId, type ModelId } from "@/lib/ai/model-ids";
 import { readCache, writeCache } from "@/lib/client-cache";
 
 type ModelInfo = { id: string; label: string; provider: string; available: boolean };
@@ -128,6 +129,27 @@ function ChatView() {
     if (chat.conversationId === id) startNewChat();
   }
 
+  // A reached model limit: offer the other model (its own limit); once it is selected, Retry is free.
+  const limit = chat.limit;
+  const limitedModel = limit?.scope === "model" ? limit.modelId : undefined;
+  const otherModel = limitedModel ? MODEL_IDS.find((id) => id !== limitedModel) : undefined;
+  const switched = !!limitedModel && model !== limitedModel;
+  const limitNotice = limit ? (
+    <LimitNotice
+      limit={limit}
+      onRetry={() => void chat.retry()}
+      retryNow={switched}
+      switchTo={
+        otherModel && !switched
+          ? {
+              label: models.find((m) => m.id === otherModel)?.label ?? MODEL_LABELS[otherModel],
+              onSelect: () => setModel(otherModel),
+            }
+          : null
+      }
+    />
+  ) : null;
+
   const sidebarProps = {
     conversations,
     activeId: chat.conversationId,
@@ -165,6 +187,7 @@ function ChatView() {
           errorText={chat.errorText ?? chat.loadError}
           onRetry={chat.errorText ? () => void chat.retry() : undefined}
           loading={chat.loading}
+          limitNotice={limitNotice}
         />
         <ChatInput
           onSend={(text) => void chat.send(text)}

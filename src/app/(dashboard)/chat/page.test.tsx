@@ -139,6 +139,47 @@ describe("Chat page", () => {
     expect(await screen.findByText("1 note unavailable")).toBeInTheDocument();
   });
 
+  it("model limit: the notice offers the other model; switching selects it and frees Retry, which uses it", async () => {
+    const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    let chatPosts = 0;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/chat" && init?.method === "POST" && ++chatPosts === 1)
+        return sse([
+          { type: "start" },
+          { type: "data-conversation", data: { conversationId: CONV, title: "Hi" } },
+          { type: "data-citations", data: [] },
+          {
+            type: "data-rate-limit",
+            data: { scope: "model", modelId: "qwen-3.8-27b", modelLabel: "Qwen (fast responses)", retryAfterSeconds: 600, resetAt },
+            transient: true,
+          },
+          { type: "error", errorText: "Limit reached." },
+        ]);
+      return base(url, init);
+    });
+    render(<ChatPage />);
+    await screen.findByRole("button", { name: /note scope: all notes/i });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hi" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    const notice = await screen.findByText(/^Limit reached for Qwen \(fast responses\)\. Try again after/);
+    const status = notice.closest("[role=status]") as HTMLElement;
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const retry = within(status).getByRole("button", { name: "Retry" });
+    expect(retry).toBeDisabled();
+
+    fireEvent.click(within(status).getByRole("button", { name: "switch to GPT (deeper analysis)" }));
+    expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT (deeper analysis)");
+    expect(retry).toBeEnabled();
+    expect(within(status).queryByRole("button", { name: /switch to/ })).not.toBeInTheDocument();
+
+    fireEvent.click(retry);
+    await screen.findByText("Answer.");
+    const posts = fetchMock.mock.calls.filter(([url]) => url === "/api/chat");
+    expect(JSON.parse(posts[1][1].body as string).model).toBe("gpt-oss-120b");
+  });
+
   it("All notes sends noteIds: []", async () => {
     render(<ChatPage />);
     await screen.findByRole("button", { name: /note scope: all notes/i });

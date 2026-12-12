@@ -179,6 +179,63 @@ describe("useStudyifyChat", () => {
     expect(result.current.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
   });
 
+  it("an app 429 with a reset: limit { scope user, message, resetAt }", async () => {
+    const resetAt = "2026-12-12T15:04:30.000Z";
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: { code: "RATE_LIMITED", message: "You've sent a lot of messages.", retryAfterSeconds: 270, resetAt } }),
+        { status: 429, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const { result } = renderHook(() => useStudyifyChat(defaults));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.limit).toEqual({ scope: "user", message: "You've sent a lot of messages.", resetAt });
+    expect(result.current.errorText).toBe("You've sent a lot of messages.");
+  });
+
+  it("a model limit: the data-rate-limit part becomes limit { scope model }; cleared by the next request", async () => {
+    const resetAt = "2026-12-12T15:02:59.560Z";
+    fetchMock.mockResolvedValueOnce(
+      streamResponse([
+        { type: "start" },
+        { type: "data-conversation", data: { conversationId: CONV, title: "t" } },
+        { type: "data-citations", data: [] },
+        {
+          type: "data-rate-limit",
+          data: { scope: "model", modelId: "qwen-3.8-27b", modelLabel: "Qwen (fast responses)", retryAfterSeconds: 180, resetAt },
+          transient: true,
+        },
+        { type: "error", errorText: "Limit reached." },
+      ]),
+    );
+    const { result } = renderHook(() => useStudyifyChat(defaults));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.errorText).toBe("Limit reached.");
+    expect(result.current.limit).toEqual({ scope: "model", modelId: "qwen-3.8-27b", modelLabel: "Qwen (fast responses)", resetAt });
+
+    await act(async () => {
+      await result.current.retry();
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.limit).toBeNull();
+  });
+
+  it("other errors carry no limit", async () => {
+    fetchMock.mockResolvedValueOnce(streamResponse([{ type: "start" }, { type: "error", errorText: "The AI request failed. Please try again." }]));
+    const { result } = renderHook(() => useStudyifyChat(defaults));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.limit).toBeNull();
+  });
+
   it("an error part during streaming shows its (user-safe) text", async () => {
     fetchMock.mockResolvedValueOnce(
       streamResponse([{ type: "start" }, { type: "data-conversation", data: { conversationId: CONV, title: "t" } }, { type: "error", errorText: "The AI service is busy. Try again." }]),

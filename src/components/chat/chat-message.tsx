@@ -3,12 +3,21 @@ import { textOf } from "@/lib/chat/ui-message";
 import type { Citation } from "@/lib/rag/types";
 import { cn } from "@/lib/utils";
 import { CitationText, SourcesRow } from "./citation-badges";
+import { LimitNotice } from "./limit-notice";
 
 /** The citations an assistant message carries (its last `data-citations` part). */
 function citationsOf(message: StudyifyUIMessage): Citation[] {
   let citations: Citation[] = [];
   for (const part of message.parts) if (part.type === "data-citations") citations = part.data;
   return citations;
+}
+
+/** The reset of a search paused by the embedding limit, when this answer was written without the notes. */
+function searchLimitOf(message: StudyifyUIMessage): { resetAt?: string } | null {
+  for (const part of message.parts) {
+    if (part.type === "data-rate-limit" && part.data.scope === "search") return { resetAt: part.data.resetAt };
+  }
+  return null;
 }
 
 /**
@@ -21,9 +30,11 @@ export function ChatMessage({ message }: { message: StudyifyUIMessage }) {
   // An assistant message holds only data parts until its first token: the thread shows a loader instead.
   if (!isUser && !text) return null;
   const citations = isUser ? [] : citationsOf(message);
+  const searchLimit = isUser ? null : searchLimitOf(message);
 
   return (
-    <div className={cn("flex", isUser ? "justify-end" : "justify-start")}>
+    <div className={cn("flex", isUser ? "justify-end" : "flex-col items-start gap-1.5")}>
+      {searchLimit && <LimitNotice limit={{ scope: "search", ...searchLimit }} className="max-w-[80%]" />}
       <div
         dir="auto"
         className={cn(

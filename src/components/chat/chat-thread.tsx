@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatStatus } from "ai";
 import { ArrowDown, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,7 @@ export function ChatThread({
   errorText,
   onRetry,
   loading = false,
+  limitNotice,
 }: {
   messages: StudyifyUIMessage[];
   status: ChatStatus;
@@ -34,6 +35,8 @@ export function ChatThread({
   /** Shown as a Retry button on the error banner when given. */
   onRetry?: () => void;
   loading?: boolean;
+  /** When the error is a reached limit: shown instead of the error banner (it has its own Retry). */
+  limitNotice?: ReactNode;
 }) {
   const logRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
@@ -96,7 +99,8 @@ export function ChatThread({
             {thinking && <TentacleLoader label="Thinking" className="px-2" />}
           </>
         )}
-        {errorText && !busy && (
+        {errorText && !busy && limitNotice}
+        {errorText && !busy && !limitNotice && (
           <div
             role="alert"
             className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
