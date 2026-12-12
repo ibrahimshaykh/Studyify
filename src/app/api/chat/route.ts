@@ -25,11 +25,13 @@ import {
   getOrCreateConversation,
   lastCitations,
   loadHistory,
+  revalidateCitations,
   saveAssistantMessage,
   saveUserMessage,
   setConversationNoteIds,
 } from "@/lib/chat/persistence";
 import { textOf, type StudyifyUIMessage } from "@/lib/chat/ui-message";
+import { trimHistory } from "@/lib/chat/history";
 
 export const maxDuration = 60;
 
@@ -113,8 +115,9 @@ export async function POST(request: Request) {
       retrievalUnavailable = true;
     }
     if (intent === "followup" && citations.length === 0) {
+      // Reused citations are re-checked (deleted / out-of-scope notes dropped, survivors renumbered).
       // Chunk texts can't be re-loaded here, so the stored snippets stand in for them.
-      citations = await lastCitations(conversationId, userId);
+      citations = await revalidateCitations(userId, await lastCitations(conversationId, userId), noteIds);
       texts = new Map(citations.map((c) => [c.id, c.snippet]));
     }
   }
@@ -132,8 +135,9 @@ export async function POST(request: Request) {
   const contextMessage: StudyifyUIMessage[] = context
     ? [{ id: "context", role: "user", parts: [{ type: "text", text: context }] }]
     : [];
+  // Only the model's copy is budgeted (~8k tokens, oldest dropped first); stored history is unchanged.
   const messages = await convertToModelMessages<StudyifyUIMessage>([
-    ...history,
+    ...trimHistory(history),
     ...contextMessage,
     body.message as StudyifyUIMessage,
   ]);

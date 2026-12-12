@@ -22,6 +22,7 @@ vi.mock("@/lib/chat/persistence", async (importOriginal) => {
     saveUserMessage: vi.fn(),
     saveAssistantMessage: vi.fn(),
     lastCitations: vi.fn(),
+    revalidateCitations: vi.fn(),
   };
 });
 
@@ -37,6 +38,7 @@ import {
   saveUserMessage,
   saveAssistantMessage,
   lastCitations,
+  revalidateCitations,
 } from "@/lib/chat/persistence";
 import { __setModelFactoryForTests } from "@/lib/ai/models";
 import { toUserMessage } from "@/lib/ai-providers";
@@ -144,6 +146,7 @@ beforeEach(() => {
   vi.mocked(saveAssistantMessage).mockResolvedValue(undefined);
   vi.mocked(setConversationNoteIds).mockResolvedValue(undefined);
   vi.mocked(lastCitations).mockResolvedValue([]);
+  vi.mocked(revalidateCitations).mockImplementation(async (_userId, citations) => citations);
   vi.mocked(listNoteTitles).mockResolvedValue(["Biology"]);
   vi.mocked(routeQuery).mockResolvedValue({ intent: "search", query: "What is mitosis?" });
   vi.mocked(retrieveWithTexts).mockResolvedValue({ citations: [CITE], texts: new Map([["S1", "FULL CHUNK TEXT about mitosis"]]) });
@@ -293,10 +296,68 @@ describe("POST /api/chat - streaming", () => {
 
     expect(retrieveWithTexts).toHaveBeenCalledWith(expect.objectContaining({ query: "mitosis simpler explanation" }));
     expect(lastCitations).toHaveBeenCalledWith(CONV, USER);
+    expect(revalidateCitations).toHaveBeenCalledWith(USER, [CITE], []);
     expect(chunks.find((c) => c.type === "data-citations")?.data).toEqual([CITE]);
     const { system, rest } = sentPrompt();
     expect(system).toContain("Cite every claim");
     expect(userTexts(rest).find((t) => t.includes("<notes>"))).toContain(CITE.snippet);
+  });
+
+  it("follow-up reuse: only revalidated (renumbered) citations are sent and used as context", async () => {
+    const gone: Citation = { ...CITE, id: "S1", noteId: NOTE, snippet: "DELETED NOTE SNIPPET" };
+    const kept: Citation = { ...CITE, id: "S2", noteId: NOTE2, sourceName: "Chemistry", snippet: "KEPT SNIPPET" };
+    const renumbered: Citation = { ...kept, id: "S1" };
+    vi.mocked(routeQuery).mockResolvedValue({ intent: "followup", query: "q" });
+    vi.mocked(retrieveWithTexts).mockResolvedValue({ citations: [], texts: new Map() });
+    vi.mocked(lastCitations).mockResolvedValue([gone, kept]);
+    vi.mocked(revalidateCitations).mockResolvedValue([renumbered]);
+
+    const { chunks } = await readAll(await POST(req(body({ conversationId: CONV, noteIds: [NOTE2] }))));
+
+    expect(revalidateCitations).toHaveBeenCalledWith(USER, [gone, kept], [NOTE2]);
+    expect(chunks.find((c) => c.type === "data-citations")?.data).toEqual([renumbered]);
+    const notes = userTexts(sentPrompt().rest).find((t) => t.includes("<notes>"))!;
+    expect(notes).toContain("[S1] (Chemistry");
+    expect(notes).toContain("KEPT SNIPPET");
+    expect(notes).not.toContain("DELETED NOTE SNIPPET");
+  });
+
+  it("follow-up reuse where no citation survives revalidation takes the not-found path", async () => {
+    vi.mocked(routeQuery).mockResolvedValue({ intent: "followup", query: "q" });
+    vi.mocked(retrieveWithTexts).mockResolvedValue({ citations: [], texts: new Map() });
+    vi.mocked(lastCitations).mockResolvedValue([CITE]);
+    vi.mocked(revalidateCitations).mockResolvedValue([]);
+
+    const { chunks } = await readAll(await POST(req(body({ conversationId: CONV }))));
+    expect(chunks.find((c) => c.type === "data-citations")?.data).toEqual([]);
+    const { system, rest } = sentPrompt();
+    expect(system).toContain("No relevant notes were found");
+    expect(userTexts(rest).some((t) => t.includes("<notes>"))).toBe(false);
+  });
+
+  it("budgets the history sent to the model (oldest dropped first, ~32k chars), stored history untouched", async () => {
+    const history = Array.from({ length: 20 }, (_, i) => ({
+      id: `h${i}`,
+      role: (i % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+      parts: [{ type: "text" as const, text: `turn${i} `.padEnd(4000, "x") }],
+    }));
+    vi.mocked(loadHistory).mockResolvedValue(history);
+    vi.mocked(routeQuery).mockResolvedValue({ intent: "chitchat", query: "hi" });
+
+    await readAll(await POST(req(body())));
+
+    const { rest } = sentPrompt();
+    const historyPart = rest.slice(0, -1); // everything before the new user message
+    const chars = historyPart
+      .map((m) => (m.content as { type: string; text?: string }[]).map((p) => p.text ?? "").join(""))
+      .join("").length;
+    expect(chars).toBeLessThanOrEqual(32000);
+    expect(historyPart[0].role).toBe("user");
+    expect(historyPart.length).toBe(8); // 8 x 4000 = 32000: the newest four pairs
+    const first = (historyPart[0].content as { text: string }[])[0].text;
+    expect(first.startsWith("turn12 ")).toBe(true);
+    // the router still sees the stored history (it caps turns itself)
+    expect(vi.mocked(routeQuery).mock.calls[0][0].history).toHaveLength(20);
   });
 
   it("RetrievalUnavailableError: still streams, instructions flag it, internal message not leaked", async () => {

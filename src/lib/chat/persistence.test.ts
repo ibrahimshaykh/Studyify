@@ -34,8 +34,14 @@ vi.mock("@/models/chat-message.model", () => ({
   },
 }));
 
+const noteFind = vi.fn();
+vi.mock("@/models/note.model", () => ({
+  Note: { find: (...a: unknown[]) => noteFind(...a) },
+}));
+
 import {
   ConversationNotFoundError,
+  revalidateCitations,
   conversationTitle,
   getOrCreateConversation,
   setConversationNoteIds,
@@ -242,5 +248,46 @@ describe("lastCitations", () => {
   it("returns [] when there is no assistant message", async () => {
     msgFindOne.mockReturnValue(query(null));
     expect(await lastCitations(CONV, USER)).toEqual([]);
+  });
+});
+
+describe("revalidateCitations", () => {
+  const N1 = "507f1f77bcf86cd799439021";
+  const N2 = "507f1f77bcf86cd799439022";
+  const N3 = "507f1f77bcf86cd799439023";
+  const cite = (id: string, noteId: string): Citation => ({ ...CITE, id, noteId, snippet: `snippet ${id}` });
+
+  it("drops citations whose note was deleted (or is not ready / not the user's) and renumbers S1..Sn", async () => {
+    // N2 no longer exists as a ready note of this user.
+    const q = query([{ _id: new Types.ObjectId(N1) }, { _id: new Types.ObjectId(N3) }]);
+    noteFind.mockReturnValue(q);
+
+    const out = await revalidateCitations(USER, [cite("S1", N1), cite("S2", N2), cite("S3", N3)], []);
+
+    const [filter] = noteFind.mock.calls[0];
+    expect(filter.userId).toBe(USER);
+    expect(filter.status).toBe("ready");
+    expect(filter._id.$in.map(String).sort()).toEqual([N1, N2, N3]);
+    expect(q.select).toHaveBeenCalledWith("_id");
+    expect(out).toEqual([
+      { ...cite("S1", N1), id: "S1" },
+      { ...cite("S3", N3), id: "S2" },
+    ]);
+  });
+
+  it("drops citations outside an active note scope", async () => {
+    noteFind.mockReturnValue(query([{ _id: new Types.ObjectId(N1) }, { _id: new Types.ObjectId(N2) }]));
+    const out = await revalidateCitations(USER, [cite("S1", N1), cite("S2", N2)], [N2]);
+    expect(out).toEqual([{ ...cite("S2", N2), id: "S1" }]);
+  });
+
+  it("returns [] without querying when there is nothing to check", async () => {
+    expect(await revalidateCitations(USER, [], [])).toEqual([]);
+    expect(noteFind).not.toHaveBeenCalled();
+  });
+
+  it("returns [] when no cited note survives", async () => {
+    noteFind.mockReturnValue(query([]));
+    expect(await revalidateCitations(USER, [cite("S1", N1)], [])).toEqual([]);
   });
 });

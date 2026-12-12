@@ -3,6 +3,7 @@
 import { Types } from "mongoose";
 import { Conversation } from "@/models/conversation.model";
 import { ChatMessage } from "@/models/chat-message.model";
+import { Note } from "@/models/note.model";
 import { isModelId } from "@/lib/ai/models";
 import type { Citation } from "@/lib/rag/types";
 import type { UIMessage } from "ai";
@@ -177,4 +178,34 @@ export async function lastCitations(conversationId: string, userId: string): Pro
     .select("citations")
     .lean<{ citations?: Citation[] | null }>();
   return (row?.citations ?? []).map(cleanCitation);
+}
+
+const OBJECT_ID = /^[0-9a-f]{24}$/i;
+
+/**
+ * Re-checks reused citations before they ground a new answer (spec 6: a deleted note is no longer cited).
+ * Keeps those whose note still exists as a ready note of this user and, when `scopeNoteIds` is non-empty,
+ * lies inside that scope; survivors are renumbered S1..Sn in their original order.
+ */
+export async function revalidateCitations(
+  userId: string,
+  citations: Citation[],
+  scopeNoteIds: string[] = [],
+): Promise<Citation[]> {
+  const scope = new Set(scopeNoteIds.map((id) => id.toLowerCase()));
+  const candidates = citations.filter((c) => {
+    const id = String(c.noteId).toLowerCase();
+    return OBJECT_ID.test(id) && (scope.size === 0 || scope.has(id));
+  });
+  if (candidates.length === 0) return [];
+
+  const ids = [...new Set(candidates.map((c) => String(c.noteId).toLowerCase()))];
+  const live = await Note.find({ _id: { $in: ids.map((id) => new Types.ObjectId(id)) }, userId, status: "ready" })
+    .select("_id")
+    .lean<{ _id: Types.ObjectId }[]>();
+  const liveIds = new Set(live.map((n) => String(n._id).toLowerCase()));
+
+  return candidates
+    .filter((c) => liveIds.has(String(c.noteId).toLowerCase()))
+    .map((c, i) => ({ ...cleanCitation(c), id: `S${i + 1}` }));
 }
