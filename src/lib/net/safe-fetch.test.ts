@@ -1,11 +1,13 @@
 // @vitest-environment node
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import http from "node:http";
+import zlib from "node:zlib";
 import type { AddressInfo } from "node:net";
 import { request as undiciRequest, type Dispatcher } from "undici";
 import {
   safeFetchText,
   createSafeDispatcher,
+  makeLookup,
   __setDispatcherFactoryForTests,
   type Resolver,
 } from "./safe-fetch";
@@ -133,6 +135,10 @@ describe("safeFetchText - live local server", () => {
         res.writeHead(200, { "content-type": "text/plain" });
         for (let i = 0; i < 20; i++) res.write("y".repeat(100));
         res.end();
+      } else if (p === "/gzip-bomb") {
+        // 200 KB decoded, a few hundred bytes on the wire
+        res.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" });
+        res.end(zlib.gzipSync("z".repeat(200_000)));
       } else if (p === "/pdf") {
         res.writeHead(200, { "content-type": "application/pdf" });
         res.end("%PDF-1.4");
@@ -288,6 +294,35 @@ describe("safeFetchText - live local server", () => {
     expect((await safeFetchText("http://fixture.test/big", { maxBytes: 2000 })).body).toHaveLength(2000);
   });
 
+  it("rejects a gzip body whose DECODED size exceeds maxBytes", async () => {
+    useLiveDispatcher();
+    expect(await codeOf(safeFetchText("http://fixture.test/gzip-bomb", { maxBytes: 10_000 }))).toBe(
+      "URL_TOO_LARGE",
+    );
+  });
+
+  it.each([
+    ["NaN", Number.NaN],
+    ["0", 0],
+    ["negative", -5],
+    ["Infinity", Number.POSITIVE_INFINITY],
+  ])("falls back to the default maxBytes for %s", async (_label, bad) => {
+    useLiveDispatcher();
+    // A bad limit must not reject (NaN/0/negative) nor disable the cap; default 5 MB fits 2000 bytes.
+    expect((await safeFetchText("http://fixture.test/big", { maxBytes: bad })).body).toHaveLength(2000);
+  });
+
+  it("falls back to the default timeout for non-positive timeoutMs", async () => {
+    useLiveDispatcher();
+    expect((await safeFetchText("http://fixture.test/ok", { timeoutMs: 0 })).contentType).toBe("text/html");
+    expect((await safeFetchText("http://fixture.test/ok", { timeoutMs: Number.NaN })).contentType).toBe("text/html");
+  });
+
+  it("falls back to the default maxRedirects when negative", async () => {
+    useLiveDispatcher();
+    expect((await safeFetchText("http://fixture.test/hop/3", { maxRedirects: -1 })).body).toBe("landed");
+  });
+
   it("rejects application/pdf", async () => {
     useLiveDispatcher();
     expect(await codeOf(safeFetchText("http://fixture.test/pdf"))).toBe("URL_UNSUPPORTED_TYPE");
@@ -315,5 +350,41 @@ describe("safeFetchText - live local server", () => {
     expect(await codeOf(safeFetchText("http://fixture.test/slow-body", { timeoutMs: 300 }))).toBe(
       "URL_TIMEOUT",
     );
+  });
+});
+
+describe("safe-fetch hardening", () => {
+  it("a throwing lookup callback is invoked once and never becomes an unhandled rejection", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const lookup = makeLookup(fakeResolver({ "h.example.com": ["1.1.1.1"] }), isPublicAddress);
+      let calls = 0;
+      lookup("h.example.com", { all: true }, () => {
+        calls++;
+        throw new Error("callback blew up");
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(calls).toBe(1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("refuses the test seams outside a test environment", async () => {
+    const savedEnv = process.env.NODE_ENV;
+    const savedVitest = process.env.VITEST;
+    try {
+      (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+      delete process.env.VITEST;
+      expect(() => __setDispatcherFactoryForTests(null)).toThrow(/only available in tests/);
+      expect(() => createSafeDispatcher({ isAllowedAddress: () => true })).toThrow(/only available in tests/);
+      expect(() => createSafeDispatcher()).not.toThrow();
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV = savedEnv;
+      process.env.VITEST = savedVitest;
+    }
   });
 });

@@ -51,24 +51,42 @@ function notFound(hostname: string): NodeJS.ErrnoException {
   return Object.assign(new Error(`no usable address for ${hostname}`), { code: "ENOTFOUND" });
 }
 
-function makeLookup(resolve: Resolver, allowed: (ip: string) => boolean): LookupFunction {
+/** Exported for tests only. */
+export function makeLookup(resolve: Resolver, allowed: (ip: string) => boolean): LookupFunction {
   return (hostname, options, callback) => {
-    resolve(hostname).then(
-      (answers) => {
-        if (answers.length === 0) return callback(notFound(hostname), "");
-        // Every answer must pass, not just the one we would connect to.
-        if (!answers.every((a) => allowed(a.address))) {
-          return callback(new BlockedAddressError(), "");
-        }
-        const fam = options.family;
-        const wanted = fam === 4 || fam === "IPv4" ? 4 : fam === 6 || fam === "IPv6" ? 6 : 0;
-        const usable = wanted ? answers.filter((a) => a.family === wanted) : answers;
-        if (usable.length === 0) return callback(notFound(hostname), "");
-        // Pinning: net.connect uses exactly these validated addresses.
-        if (options.all) return callback(null, usable);
-        return callback(null, usable[0].address, usable[0].family);
-      },
-      (err: NodeJS.ErrnoException) => callback(err, ""),
+    // The callback runs exactly once and outside the promise chain: if it throws, that
+    // must not surface as an unhandled rejection or be re-entered with a second answer.
+    let called = false;
+    const finish = (err: NodeJS.ErrnoException | null, address: string | { address: string; family: number }[], family?: number) => {
+      if (called) return;
+      called = true;
+      try {
+        (callback as (...a: unknown[]) => void)(err, address, family);
+      } catch {
+        // net/undici never throw from here; nothing sensible to do with a throwing callback.
+      }
+    };
+    const decide = (answers: ResolvedAddress[]) => {
+      if (answers.length === 0) return finish(notFound(hostname), "");
+      // Every answer must pass, not just the one we would connect to.
+      if (!answers.every((a) => allowed(a.address))) return finish(new BlockedAddressError(), "");
+      const fam = options.family;
+      const wanted = fam === 4 || fam === "IPv4" ? 4 : fam === 6 || fam === "IPv6" ? 6 : 0;
+      const usable = wanted ? answers.filter((a) => a.family === wanted) : answers;
+      if (usable.length === 0) return finish(notFound(hostname), "");
+      // Pinning: net.connect uses exactly these validated addresses.
+      if (options.all) return finish(null, usable);
+      return finish(null, usable[0].address, usable[0].family);
+    };
+    let pending: Promise<ResolvedAddress[]>;
+    try {
+      pending = resolve(hostname);
+    } catch (err) {
+      return finish(err as NodeJS.ErrnoException, "");
+    }
+    pending.then(
+      (answers) => decide(answers),
+      (err: NodeJS.ErrnoException) => finish(err, ""),
     );
   };
 }
@@ -97,8 +115,16 @@ function makeConnector(
   };
 }
 
+/** Test seams may only be used under a test runner; production code can never weaken the policy. */
+function assertTestEnvironment(): void {
+  if (process.env.NODE_ENV !== "test" && !process.env.VITEST) {
+    throw new Error("safe-fetch test seams are only available in tests");
+  }
+}
+
 /** Builds an undici Agent whose every connection is address-checked and pinned. */
 export function createSafeDispatcher(options: SafeDispatcherOptions = {}): Dispatcher {
+  if (options.resolve || options.isAllowedAddress) assertTestEnvironment();
   const allowed = options.isAllowedAddress ?? isPublicAddress;
   const lookup = makeLookup(options.resolve ?? defaultResolve, allowed);
   return new Agent({
@@ -117,6 +143,7 @@ function getDispatcher(): Dispatcher {
 
 /** Test seam: replace the dispatcher (null restores the default). The caller closes its own. */
 export function __setDispatcherFactoryForTests(factory: (() => Dispatcher) | null): void {
+  assertTestEnvironment();
   dispatcherFactory = factory ?? (() => createSafeDispatcher());
   cachedDispatcher = undefined;
 }
@@ -217,9 +244,14 @@ export async function safeFetchText(
   url: string,
   opts: { timeoutMs?: number; maxBytes?: number; maxRedirects?: number } = {},
 ): Promise<{ finalUrl: string; contentType: string; body: string }> {
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
-  const maxRedirects = opts.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
+  const positive = (n: number | undefined, dflt: number) =>
+    typeof n === "number" && Number.isFinite(n) && n > 0 ? n : dflt;
+  const timeoutMs = positive(opts.timeoutMs, DEFAULT_TIMEOUT_MS);
+  const maxBytes = positive(opts.maxBytes, DEFAULT_MAX_BYTES);
+  const maxRedirects =
+    typeof opts.maxRedirects === "number" && Number.isFinite(opts.maxRedirects) && opts.maxRedirects >= 0
+      ? opts.maxRedirects
+      : DEFAULT_MAX_REDIRECTS;
 
   let current = assertFetchableUrl(url);
   const signal = AbortSignal.timeout(timeoutMs);
