@@ -28,9 +28,4 @@ describe("extractSegments", () => {
       });
     }
   });
-
-  it("extractNoteText joins segment texts with blank lines", async () => {
-    const { extractNoteText } = await import("./index");
-    expect(await extractNoteText("txt", Buffer.from("x"))).toBe("txt result");
-  });
 });

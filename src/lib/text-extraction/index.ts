@@ -30,9 +30,3 @@ export async function extractSegments(
       throw new IngestError("UNSUPPORTED_FILE", `${fileType} is not handled by extractSegments`);
   }
 }
-
-// Legacy flat-text wrapper, still used by the old Inngest function until the
-// pipeline is rebuilt.
-export async function extractNoteText(fileType: NoteFileType, buffer: Buffer): Promise<string> {
-  return (await extractSegments(fileType, buffer)).map((s) => s.text).join("\n\n");
-}

@@ -19,6 +19,3 @@ export type NoteIngestRequestedData = {
 
 export const NOTE_DELETED = "note/deleted";
 export type NoteDeletedData = { noteId: string; userId: string };
-
-/** @deprecated removed in Task 18 */
-export const NOTE_UPLOADED_EVENT = "note/uploaded";
