@@ -23,7 +23,8 @@ const userMessageSchema = z
     }
   });
 
-export const chatRequestSchema = z.object({
+// Strict: unknown fields (e.g. usage or allowance numbers) are rejected, never trusted.
+export const chatRequestSchema = z.strictObject({
   conversationId: objectId.optional(),
   message: userMessageSchema,
   noteIds: z.array(objectId).max(20).optional(),
@@ -35,6 +36,8 @@ export const chatRequestSchema = z.object({
       if (!id) ctx.addIssue({ code: "custom", message: "Unknown model" });
       return id as ModelId;
     }),
+  // The browser's IANA zone, for the daily allowance's local-midnight reset (Intl-checked by the route; else UTC).
+  timeZone: z.string().max(64).optional(),
 });
 
 // The schema guarantees a text-only user message, which is a valid UIMessage.

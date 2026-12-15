@@ -9,6 +9,7 @@ vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/rate-limit", () => ({ chatRatelimit: { limit: vi.fn() } }));
 vi.mock("@/lib/rag/router", () => ({ routeQuery: vi.fn() }));
+vi.mock("@/lib/usage/usage", () => ({ getUsage: vi.fn(), chargeUsage: vi.fn(), studentTimeZone: vi.fn() }));
 vi.mock("@/lib/rag/retrieve", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/rag/retrieve")>();
   return { RetrievalUnavailableError: real.RetrievalUnavailableError, retrieveWithTexts: vi.fn(), listNoteTitles: vi.fn() };
@@ -30,6 +31,8 @@ vi.mock("@/lib/chat/persistence", async (importOriginal) => {
 import { auth } from "@clerk/nextjs/server";
 import { chatRatelimit } from "@/lib/rate-limit";
 import { routeQuery } from "@/lib/rag/router";
+import { chargeUsage, getUsage, studentTimeZone } from "@/lib/usage/usage";
+import type { ModelUsage } from "@/lib/usage/types";
 import { retrieveWithTexts, listNoteTitles, RetrievalUnavailableError } from "@/lib/rag/retrieve";
 import {
   ConversationNotFoundError,
@@ -57,6 +60,22 @@ const CITE: Citation = {
   snippet: "Mitosis is the division of a cell nucleus.",
   score: 0.9,
 };
+
+const RESET = "2026-12-15T19:00:00.000Z";
+const fastUsage = (used: number, allowance = 50_000): ModelUsage => ({
+  modelId: "qwen-3.8-27b",
+  label: "Qwen (fast responses)",
+  used,
+  allowance,
+  resetAt: RESET,
+});
+const deepUsage = (used: number, allowance = 25_000): ModelUsage => ({
+  modelId: "gpt-oss-120b",
+  label: "GPT (deeper analysis)",
+  used,
+  allowance,
+  resetAt: RESET,
+});
 
 const USAGE = {
   inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
@@ -154,6 +173,11 @@ beforeEach(() => {
   vi.mocked(routeQuery).mockResolvedValue({ intent: "search", query: "What is mitosis?" });
   vi.mocked(retrieveWithTexts).mockResolvedValue({ citations: [CITE], texts: new Map([["S1", "FULL CHUNK TEXT about mitosis"]]) });
   installModel(async () => ({ stream: convertArrayToReadableStream(textParts(DELTAS)) }));
+  vi.mocked(studentTimeZone).mockImplementation(async (_userId, tz) => (typeof tz === "string" ? tz : "UTC"));
+  vi.mocked(getUsage).mockResolvedValue([fastUsage(0), deepUsage(0)]);
+  vi.mocked(chargeUsage).mockImplementation(async (_userId, modelId, tokens) =>
+    modelId === "qwen-3.8-27b" ? fastUsage(tokens) : deepUsage(tokens),
+  );
 });
 
 afterEach(() => {
@@ -286,7 +310,7 @@ describe("POST /api/chat - streaming", () => {
         { role: "user", text: "Earlier question" },
         { role: "assistant", text: "Earlier answer" },
       ],
-    });
+    }, { onUsage: expect.any(Function) });
   });
 
   it("chitchat: retrieve not called, citations [], no not-found rule, no context message", async () => {
@@ -640,3 +664,171 @@ describe("POST /api/chat - streaming", () => {
     spy.mockRestore();
   });
 });
+
+describe("POST /api/chat - daily token allowance", () => {
+  /** A model that streams one answer and reports `usage` on finish. */
+  function modelWithUsage(input: number, output: number, reasoning = 0) {
+    installModel(async () => ({
+      stream: convertArrayToReadableStream<LanguageModelV4StreamPart>([
+        { type: "stream-start", warnings: [] },
+        { type: "text-start", id: "t1" },
+        { type: "text-delta", id: "t1", delta: "Mitosis is cell division." },
+        { type: "text-end", id: "t1" },
+        {
+          type: "finish",
+          finishReason: FINISH,
+          usage: {
+            inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
+            outputTokens: { total: output, text: output - reasoning, reasoning },
+          },
+        },
+      ]),
+    }));
+  }
+
+  it("blocked before any provider call when the selected model's allowance is used: 429 ALLOWANCE_REACHED, nothing saved", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-15T15:00:00Z"));
+    try {
+      vi.mocked(getUsage).mockResolvedValue([fastUsage(50_000), deepUsage(1_200)]);
+      const res = await POST(req(body({ timeZone: "Asia/Karachi" })));
+      expect(res.status).toBe(429);
+      expect(res.headers.get("retry-after")).toBe(String(4 * 3600));
+      expect(await res.json()).toEqual({
+        error: {
+          code: "ALLOWANCE_REACHED",
+          message: "You've used today's allowance for Qwen (fast responses).",
+          modelId: "qwen-3.8-27b",
+          modelLabel: "Qwen (fast responses)",
+          used: 50_000,
+          allowance: 50_000,
+          resetAt: RESET,
+          retryAfterSeconds: 4 * 3600,
+          alternative: { modelId: "gpt-oss-120b", modelLabel: "GPT (deeper analysis)" },
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(doStream).not.toHaveBeenCalled();
+    expect(routeQuery).not.toHaveBeenCalled();
+    expect(getOrCreateConversation).not.toHaveBeenCalled();
+    expect(saveUserMessage).not.toHaveBeenCalled();
+    expect(chargeUsage).not.toHaveBeenCalled();
+    expect(getUsage).toHaveBeenCalledWith(USER, "Asia/Karachi");
+  });
+
+  it("the other model still answers when only one allowance is used up", async () => {
+    vi.mocked(getUsage).mockResolvedValue([fastUsage(50_000), deepUsage(1_200)]);
+    const res = await POST(req(body({ model: "gpt-oss-120b" })));
+    expect(res.status).toBe(200);
+    await readAll(res);
+    expect(doStream).toHaveBeenCalledTimes(1);
+  });
+
+  it("no alternative is offered when both are used up", async () => {
+    vi.mocked(getUsage).mockResolvedValue([fastUsage(50_000), deepUsage(25_000)]);
+    const res = await POST(req(body()));
+    expect((await res.json()).error.alternative).toBeUndefined();
+  });
+
+  it("uses the caller's validated time zone (sent in the body; remembered otherwise) and only the caller's usage", async () => {
+    await readAll(await POST(req(body({ timeZone: "America/New_York" }))));
+    expect(studentTimeZone).toHaveBeenCalledWith(USER, "America/New_York");
+    expect(getUsage).toHaveBeenCalledWith(USER, "America/New_York");
+    vi.mocked(studentTimeZone).mockClear();
+    await readAll(await POST(req(body())));
+    expect(studentTimeZone).toHaveBeenCalledWith(USER, undefined);
+  });
+
+  it("a client can't send its own usage or allowance numbers (strict schema)", async () => {
+    const res = await POST(req(body({ used: 0, allowance: 10_000_000 })));
+    expect(res.status).toBe(400);
+    expect(getUsage).not.toHaveBeenCalled();
+  });
+
+  it("after the reply: INCRBY with the result's totalTokens (reasoning included) and a transient data-usage part", async () => {
+    modelWithUsage(1_800, 700, 400);
+    const { chunks } = await readAll(await POST(req(body({ model: "gpt-oss-120b", timeZone: "Asia/Karachi" }))));
+    expect(chargeUsage).toHaveBeenCalledWith(USER, "gpt-oss-120b", 2_500, "Asia/Karachi");
+    const usage = chunks.filter((c) => c.type === "data-usage");
+    expect(usage).toEqual([{ type: "data-usage", data: deepUsage(2_500), transient: true }]);
+  });
+
+  it("a reply that crosses the allowance finishes and is counted; the next request is blocked", async () => {
+    vi.mocked(getUsage).mockResolvedValue([fastUsage(49_900), deepUsage(0)]);
+    vi.mocked(chargeUsage).mockResolvedValue(fastUsage(50_400));
+    modelWithUsage(300, 200);
+    const { chunks } = await readAll(await POST(req(body())));
+    const text = chunks.filter((c) => c.type === "text-delta").map((c) => c.delta).join("");
+    expect(text).toBe("Mitosis is cell division.");
+    expect(chargeUsage).toHaveBeenCalledWith(USER, "qwen-3.8-27b", 500, "UTC");
+    expect(chunks.find((c) => c.type === "data-usage")?.data).toEqual(fastUsage(50_400));
+
+    vi.mocked(getUsage).mockResolvedValue([fastUsage(50_400), deepUsage(0)]);
+    doStream.mockClear();
+    const next = await POST(req(body()));
+    expect(next.status).toBe(429);
+    expect(doStream).not.toHaveBeenCalled();
+  });
+
+  it("router tokens count against the fast model, whichever model answers", async () => {
+    vi.mocked(routeQuery).mockImplementation(async (input, deps) => {
+      await deps?.onUsage?.(120);
+      return { intent: "search", query: input.message };
+    });
+    const { chunks } = await readAll(await POST(req(body({ model: "gpt-oss-120b" }))));
+    expect(chargeUsage).toHaveBeenCalledWith(USER, "qwen-3.8-27b", 120, "UTC");
+    // Both meters move: the fast one (router) and the chosen one (the reply).
+    const models = chunks.filter((c) => c.type === "data-usage").map((c) => (c.data as ModelUsage).modelId);
+    expect(models.sort()).toEqual(["gpt-oss-120b", "qwen-3.8-27b"]);
+  });
+
+  it("an aborted reply is still charged (an estimate from the prompt and the text so far)", async () => {
+    installModel(async ({ abortSignal }) => ({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
+        async start(controller) {
+          controller.enqueue({ type: "stream-start", warnings: [] });
+          controller.enqueue({ type: "text-start", id: "t1" });
+          controller.enqueue({ type: "text-delta", id: "t1", delta: "Mitosis ".repeat(50) });
+          await new Promise<void>((resolve) => abortSignal?.addEventListener("abort", () => resolve(), { once: true }));
+          controller.error(abortSignal?.reason ?? new Error("aborted"));
+        },
+      }),
+    }));
+    const ac = new AbortController();
+    const res = await POST(req(body(), { signal: ac.signal }));
+    const reader = res.body!.getReader();
+    let seen = "";
+    while (!seen.includes('"text-delta"')) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      seen += new TextDecoder().decode(value);
+    }
+    ac.abort();
+    await reader.cancel().catch(() => {});
+    await vi.waitFor(() => expect(chargeUsage).toHaveBeenCalledTimes(1));
+    const [, modelId, tokens] = vi.mocked(chargeUsage).mock.calls[0];
+    expect(modelId).toBe("qwen-3.8-27b");
+    expect(tokens).toBeGreaterThan(100); // 400 output chars + the prompt
+  });
+
+  it("a provider failure before any output charges nothing", async () => {
+    installModel(async () => {
+      throw new Error("down");
+    });
+    await readAll(await POST(req(body())));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(chargeUsage).not.toHaveBeenCalled();
+  });
+
+  it("a failed charge is logged and never breaks the reply", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(chargeUsage).mockRejectedValue(new Error("upstash down"));
+    const { chunks } = await readAll(await POST(req(body())));
+    expect(chunks.some((c) => c.type === "error")).toBe(false);
+    expect(chunks.some((c) => c.type === "data-usage")).toBe(false);
+    expect(error).toHaveBeenCalled();
+  });
+});
+

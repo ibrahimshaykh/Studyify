@@ -187,9 +187,9 @@ describe("getDailyAllowances", () => {
   it("the in-process memo spares Redis on the same UTC day", async () => {
     distinctMock.mockResolvedValue(["a"]);
     await getDailyAllowances(NOW);
-    const reads = redis.mget.mock.calls.length;
+    const reads = vi.mocked(redis.mget).mock.calls.length;
     await getDailyAllowances(NOW + 60_000);
-    expect(redis.mget.mock.calls.length).toBe(reads);
+    expect(vi.mocked(redis.mget).mock.calls.length).toBe(reads);
   });
 
   it("a new UTC day recomputes", async () => {
@@ -205,11 +205,11 @@ describe("getDailyAllowances", () => {
     distinctMock.mockResolvedValue(["a", "b", "c", "d", "e"]);
     const theirs = { allowance: 12_345, activeStudents: 81, pool: 1_000_000 };
     // The other instance writes between our read (miss) and our SET NX.
-    redis.mget.mockImplementationOnce(async () => {
+    vi.mocked(redis.mget).mockImplementationOnce((async () => {
       const misses = [null, null];
       redis.store.set(KEY_FAST, theirs);
       return misses;
-    });
+    }) as never);
     const result = await getDailyAllowances(NOW);
     expect(result["qwen-3.8-27b"]).toEqual(theirs);
     expect(redis.store.get(KEY_FAST)).toEqual(theirs);

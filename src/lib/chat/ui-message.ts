@@ -1,6 +1,7 @@
 import type { UIMessage } from "ai";
 import type { ModelId } from "@/lib/ai/model-ids";
 import type { Citation } from "@/lib/rag/types";
+import type { ModelUsage } from "@/lib/usage/types";
 
 export type StudyifyMessageMetadata = { model?: ModelId; truncated?: boolean };
 
@@ -17,6 +18,8 @@ export type StudyifyDataParts = {
   citations: Citation[];
   conversation: { conversationId: string; title: string };
   "rate-limit": RateLimitData;
+  /** A model's daily allowance after this reply (transient: it updates the meter only). */
+  usage: ModelUsage;
 };
 
 /** The chat UI message: `data-citations` / `data-conversation` parts, model + truncated metadata. */

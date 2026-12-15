@@ -61,4 +61,16 @@ describe("chatRequestSchema model aliases", () => {
   it("rejects prototype-key ids", () => {
     expect(chatRequestSchema.safeParse({ ...ok, model: "constructor" }).success).toBe(false);
   });
+  it("accepts an optional timeZone string up to 64 chars (validated against Intl by the route)", () => {
+    expect(chatRequestSchema.safeParse({ ...ok, timeZone: "Asia/Karachi" }).success).toBe(true);
+    expect(chatRequestSchema.safeParse({ ...ok, timeZone: "x".repeat(64) }).success).toBe(true);
+    expect(chatRequestSchema.safeParse({ ...ok, timeZone: "x".repeat(65) }).success).toBe(false);
+    expect(chatRequestSchema.safeParse({ ...ok, timeZone: 5 }).success).toBe(false);
+  });
+  it("is strict: a client can't send usage or allowance numbers (or any unknown field)", () => {
+    expect(chatRequestSchema.safeParse({ ...ok, used: 0 }).success).toBe(false);
+    expect(chatRequestSchema.safeParse({ ...ok, allowance: 1_000_000 }).success).toBe(false);
+    expect(chatRequestSchema.safeParse({ ...ok, resetAt: "2026-12-15T00:00:00Z" }).success).toBe(false);
+    expect(chatRequestSchema.safeParse({ ...ok, userId: "user_other" }).success).toBe(false);
+  });
 });

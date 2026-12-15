@@ -1,0 +1,64 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn() }));
+vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@/lib/usage/usage", () => ({ getUsage: vi.fn(), studentTimeZone: vi.fn() }));
+
+import { auth } from "@clerk/nextjs/server";
+import { connectDB } from "@/lib/db";
+import { getUsage, studentTimeZone } from "@/lib/usage/usage";
+import { GET } from "./route";
+
+const MODELS = [
+  { modelId: "qwen-3.8-27b", label: "Qwen (fast responses)", used: 12_400, allowance: 50_000, resetAt: "2026-12-15T19:00:00.000Z" },
+  { modelId: "gpt-oss-120b", label: "GPT (deeper analysis)", used: 0, allowance: 25_000, resetAt: "2026-12-15T19:00:00.000Z" },
+];
+
+const get = (query = "") => GET(new Request(`http://localhost/api/chat/usage${query}`));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
+  vi.mocked(studentTimeZone).mockImplementation(async (_u, tz) => (typeof tz === "string" ? tz : "UTC"));
+  vi.mocked(getUsage).mockResolvedValue(MODELS as never);
+});
+
+describe("GET /api/chat/usage", () => {
+  it("401 when signed out; nothing read", async () => {
+    vi.mocked(auth).mockResolvedValue({ userId: null } as never);
+    const res = await get();
+    expect(res.status).toBe(401);
+    expect((await res.json()).error.code).toBe("UNAUTHORIZED");
+    expect(getUsage).not.toHaveBeenCalled();
+  });
+
+  it("returns both models' usage and computed allowance for the signed-in user only", async () => {
+    const res = await get("?timeZone=Asia%2FKarachi");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ models: MODELS });
+    expect(connectDB).toHaveBeenCalled();
+    expect(studentTimeZone).toHaveBeenCalledWith("user_123", "Asia/Karachi");
+    expect(getUsage).toHaveBeenCalledWith("user_123", "Asia/Karachi");
+  });
+
+  it("the user id comes from Clerk, never from the query", async () => {
+    await get("?timeZone=UTC&userId=user_other");
+    expect(getUsage).toHaveBeenCalledWith("user_123", "UTC");
+  });
+
+  it("without a timeZone the remembered one is used", async () => {
+    await get();
+    expect(studentTimeZone).toHaveBeenCalledWith("user_123", undefined);
+  });
+
+  it("400 for an over-long timeZone", async () => {
+    const res = await get(`?timeZone=${"x".repeat(65)}`);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("INVALID_QUERY");
+  });
+
+  it("is never cached", async () => {
+    const res = await get();
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+});
