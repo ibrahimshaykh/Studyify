@@ -7,6 +7,7 @@ import { Quiz } from "@/models/quiz.model";
 import { noteIdParamSchema } from "@/lib/validators/note.schema";
 import { quizzesRatelimit } from "@/lib/rate-limit";
 import { generateQuestions } from "@/lib/quizzes/generate";
+import { usageRecorder } from "@/lib/usage/usage";
 
 const QUIZ_MODEL = GENERATION_MODEL_ID;
 const MAX_CHARS = 12000;
@@ -95,6 +96,8 @@ export async function POST(request: Request, { params }: RouteContext) {
   const nMcq = wantMcq ? Math.min(clamp(toInt(mcqCount, DEFAULT_MCQ), 1, MAX_MCQ_GEN), lengthCapMcq) : 0;
   const nSaq = wantSaq ? Math.min(clamp(toInt(saqCount, DEFAULT_SAQ), 1, MAX_SAQ_GEN), lengthCapSaq) : 0;
 
+  // The generation counts against the student's own daily allowance for the model.
+  const onUsage = usageRecorder(userId, QUIZ_MODEL);
   let mcqs: Awaited<ReturnType<typeof generateQuestions>> = [];
   let saqs: Awaited<ReturnType<typeof generateQuestions>> = [];
   try {
@@ -103,10 +106,10 @@ export async function POST(request: Request, { params }: RouteContext) {
     // MCQ batches for every generate/regenerate.
     [mcqs, saqs] = await Promise.all([
       wantMcq
-        ? generateQuestions({ kind: "mcq", text: source, target: nMcq, model: QUIZ_MODEL })
+        ? generateQuestions({ kind: "mcq", text: source, target: nMcq, model: QUIZ_MODEL, onUsage })
         : Promise.resolve([]),
       wantSaq
-        ? generateQuestions({ kind: "saq", text: source, target: nSaq, model: QUIZ_MODEL })
+        ? generateQuestions({ kind: "saq", text: source, target: nSaq, model: QUIZ_MODEL, onUsage })
         : Promise.resolve([]),
     ]);
   } catch (err) {

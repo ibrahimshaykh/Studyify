@@ -228,6 +228,37 @@ describe("chatComplete", () => {
     expect(err.message).toMatch(/key was rejected/i);
     expect(err.message).not.toMatch(/raw .* secret detail/);
   });
+
+  it("onUsage gets the answering provider's reported totalTokens (the fallback's, not the first provider's)", async () => {
+    const groq = failingGenerateModel(apiError(429, "rate limited"));
+    const cloudflare = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [{ type: "text", text: "Fallback answer." }],
+        finishReason: FINISH,
+        usage: {
+          inputTokens: { total: 700, noCache: 700, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: 300, text: 100, reasoning: 200 },
+        },
+        warnings: [],
+      }),
+    });
+    installModels({ groq, cloudflare });
+    const onUsage = vi.fn();
+    await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], { onUsage });
+    expect(onUsage).toHaveBeenCalledWith(1000);
+  });
+
+  it("onUsage still charges an empty answer (the tokens were spent) and is skipped when every provider fails", async () => {
+    const onUsage = vi.fn();
+    installModels({ groq: textModel(""), cloudflare: textModel("unused") });
+    await expect(chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], { onUsage })).rejects.toThrow();
+    expect(onUsage).toHaveBeenCalledWith(2);
+
+    onUsage.mockClear();
+    installModels({ groq: failingGenerateModel(apiError(500)), cloudflare: failingGenerateModel(apiError(500)) });
+    await expect(chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], { onUsage })).rejects.toThrow();
+    expect(onUsage).not.toHaveBeenCalled();
+  });
 });
 
 describe("getChatModel streaming fallback", () => {

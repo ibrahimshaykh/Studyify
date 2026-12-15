@@ -1,6 +1,7 @@
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { getChatModel, ROUTER_MODEL_ID } from "@/lib/ai/models";
+import { tokensUsed } from "@/lib/usage/tokens";
 
 export type Intent = "chitchat" | "followup" | "search";
 export type HistoryTurn = { role: "user" | "assistant"; text: string };
@@ -59,27 +60,36 @@ const CLASSIFIER_INSTRUCTIONS = [
   "For follow-ups, rewrite the message using the conversation so it makes sense on its own, in the user's language.",
 ].join("\n");
 
+/** Receives the tokens a router call used (the student's fast-model allowance pays for it). */
+export type UsageCallback = (tokens: number) => void | Promise<void>;
+
 /** Classify with the router model. Throws on failure; honours `signal`. */
-export async function classifyWithModel(input: RouterInput, signal?: AbortSignal): Promise<Classification> {
+export async function classifyWithModel(
+  input: RouterInput,
+  signal?: AbortSignal,
+  onUsage?: UsageCallback,
+): Promise<Classification> {
   const turns = input.history
     .slice(-MAX_HISTORY_TURNS)
     .map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.text.slice(0, MAX_TURN_CHARS)}`)
     .join("\n");
-  const { output } = await generateText({
+  const prompt = `Conversation so far:\n${turns || "(none)"}\n\nNew message:\n${input.message}`;
+  const { output, usage, text } = await generateText({
     model: getChatModel(ROUTER_MODEL_ID),
     instructions: CLASSIFIER_INSTRUCTIONS,
-    prompt: `Conversation so far:\n${turns || "(none)"}\n\nNew message:\n${input.message}`,
+    prompt,
     output: Output.object({ schema: classifierSchema }),
     temperature: 0,
     abortSignal: signal,
   });
+  await onUsage?.(tokensUsed(usage, CLASSIFIER_INSTRUCTIONS.length + prompt.length + text.length));
   return output;
 }
 
 /** Decide whether to skip retrieval (chitchat), and rewrite follow-ups into standalone search queries. */
 export async function routeQuery(
   input: RouterInput,
-  deps: { classify?: typeof classifyWithModel; timeoutMs?: number } = {},
+  deps: { classify?: typeof classifyWithModel; timeoutMs?: number; onUsage?: UsageCallback } = {},
 ): Promise<{ intent: Intent; query: string }> {
   const { message, history } = input;
   if (isHeuristicChitchat(message)) return { intent: "chitchat", query: message };
@@ -89,7 +99,7 @@ export async function routeQuery(
   const signal = AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   try {
     const raw = await Promise.race([
-      classify(input, signal),
+      classify(input, signal, deps.onUsage),
       new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
     ]);
     const parsed = classifierSchema.safeParse(raw);

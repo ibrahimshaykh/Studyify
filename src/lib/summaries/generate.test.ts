@@ -17,6 +17,16 @@ describe("generateSummary", () => {
     expect(chatCompleteMock.mock.calls[0][0]).toBe(GENERATION_MODEL_ID);
   });
 
+  it("passes onUsage to every chatComplete call, map and reduce", async () => {
+    chatCompleteMock.mockResolvedValue("notes");
+    const { generateSummary } = await import("./generate");
+    const onUsage = vi.fn();
+    await generateSummary("Short.", { onUsage });
+    await generateSummary("Sentence. ".repeat(2000), { onUsage });
+    expect(chatCompleteMock).toHaveBeenCalledTimes(4);
+    for (const call of chatCompleteMock.mock.calls) expect(call[2].onUsage).toBe(onUsage);
+  });
+
   it("map-reduces long text: summarizes each segment with the fast model, then combines with the reduce model", async () => {
     chatCompleteMock
       .mockResolvedValueOnce("Part 1 notes")

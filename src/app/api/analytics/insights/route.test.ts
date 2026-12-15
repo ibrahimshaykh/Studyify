@@ -6,6 +6,9 @@ vi.mock("@/lib/rate-limit", () => ({
   insightsRatelimit: { limit: vi.fn().mockResolvedValue({ success: true }) },
 }));
 vi.mock("@/lib/ai-providers", () => ({ chatComplete: vi.fn() }));
+const recorder = vi.fn();
+vi.mock("@/lib/usage/usage", () => ({ usageRecorder: vi.fn(() => recorder) }));
+
 vi.mock("@/lib/analytics/aggregate", () => ({
   getNoteStats: vi.fn(),
   getConversationStats: vi.fn(),
@@ -73,6 +76,9 @@ describe("GET /api/analytics/insights", () => {
     expect(modelId).toBe(GENERATION_MODEL_ID);
     expect(messages[0].content).toContain("Notes uploaded: 5");
     expect(options?.system).toMatch(/study coach/i);
+    const { usageRecorder } = await import("@/lib/usage/usage");
+    expect(usageRecorder).toHaveBeenCalledWith("user_123", GENERATION_MODEL_ID);
+    expect(options?.onUsage).toBe(recorder);
   });
 
   it("returns 429 when rate limited", async () => {

@@ -52,10 +52,15 @@ function combinePrompt(noteBlocks: string): string {
 
 // Summarize the whole document. Short docs → one pass. Long docs → map-reduce:
 // summarize each part, then combine the parts into one clean summary.
-export async function generateSummary(fullText: string): Promise<string> {
+// `onUsage` receives each call's tokens (the student's daily allowance).
+export async function generateSummary(
+  fullText: string,
+  { onUsage }: { onUsage?: (tokens: number) => void | Promise<void> } = {}
+): Promise<string> {
   if (fullText.length <= SINGLE_PASS_CHARS) {
     return chatComplete(GENERATION_MODEL_ID, [{ role: "user", content: finalPrompt(fullText) }], {
       system: SUMMARY_SYSTEM,
+      onUsage,
     });
   }
 
@@ -66,7 +71,7 @@ export async function generateSummary(fullText: string): Promise<string> {
       const part = await chatComplete(
         GENERATION_MODEL_ID,
         [{ role: "user", content: segmentPrompt(segments[i], i + 1, segments.length) }],
-        { system: SUMMARY_SYSTEM, maxTokens: 1300 }
+        { system: SUMMARY_SYSTEM, maxTokens: 1300, onUsage }
       );
       partials.push(`### Part ${i + 1}\n${part}`);
     } catch (err) {
@@ -77,5 +82,6 @@ export async function generateSummary(fullText: string): Promise<string> {
 
   return chatComplete(GENERATION_MODEL_ID, [{ role: "user", content: combinePrompt(partials.join("\n\n")) }], {
     system: SUMMARY_SYSTEM,
+    onUsage,
   });
 }

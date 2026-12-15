@@ -8,6 +8,7 @@ import {
   AiChainError,
   type ModelId,
 } from "./ai/models";
+import { tokensUsed } from "./usage/tokens";
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type ModelInfo = { id: string; label: string; description?: string; provider: string; available: boolean };
@@ -89,6 +90,11 @@ export type ChatCompleteOptions = {
   temperature?: number;
   maxTokens?: number;
   responseFormat?: { type: "json_object" };
+  /**
+   * Called with the tokens the call used (the answering provider's reported total, else an estimate),
+   * so work done for a student counts against their daily allowance. Not called when no provider answered.
+   */
+  onUsage?: (tokens: number) => void | Promise<void>;
 };
 
 export async function chatComplete(
@@ -107,14 +113,19 @@ export async function chatComplete(
         middleware: defaultSettingsMiddleware({ settings: { responseFormat: { type: "json" } } }),
       });
     }
-    const { text } = await generateText({
+    const instructions = options.system || SYSTEM_PROMPT;
+    const { text, usage } = await generateText({
       model,
-      instructions: options.system || SYSTEM_PROMPT,
+      instructions,
       messages,
       temperature: options.temperature,
       maxOutputTokens: options.maxTokens,
       maxRetries: 1,
     });
+    if (options.onUsage) {
+      const chars = instructions.length + messages.reduce((n, m) => n + m.content.length, 0) + text.length;
+      await options.onUsage(tokensUsed(usage, chars));
+    }
     if (!text) throw new AiUserError(MSG_EMPTY);
     return text;
   } catch (err) {

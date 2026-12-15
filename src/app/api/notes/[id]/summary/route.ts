@@ -8,6 +8,7 @@ import { noteIdParamSchema } from "@/lib/validators/note.schema";
 import { summariesRatelimit } from "@/lib/rate-limit";
 import { cleanText } from "@/lib/summaries/text";
 import { generateSummary } from "@/lib/summaries/generate";
+import { usageRecorder } from "@/lib/usage/usage";
 
 const MAX_TOTAL = 14000 * 6; // SEG_SIZE * MAX_SEGMENTS, matches generate.ts
 
@@ -62,7 +63,7 @@ export async function POST(_request: Request, { params }: RouteContext) {
 
   let content: string;
   try {
-    content = await generateSummary(source);
+    content = await generateSummary(source, { onUsage: usageRecorder(userId, GENERATION_MODEL_ID) });
   } catch (err) {
     return NextResponse.json({ message: (err as Error).message || "The AI request failed." }, { status: 502 });
   }

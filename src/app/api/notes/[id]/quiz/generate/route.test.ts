@@ -6,6 +6,9 @@ vi.mock("@/lib/rate-limit", () => ({
   quizzesRatelimit: { limit: vi.fn().mockResolvedValue({ success: true }) },
 }));
 vi.mock("@/lib/quizzes/generate", () => ({ generateQuestions: vi.fn() }));
+const recorder = vi.fn();
+vi.mock("@/lib/usage/usage", () => ({ usageRecorder: vi.fn(() => recorder) }));
+
 
 const findByIdMock = vi.fn();
 vi.mock("@/models/note.model", () => ({ Note: { findById: (...args: unknown[]) => findByIdMock(...args) } }));
@@ -102,6 +105,10 @@ describe("POST /api/notes/[id]/quiz/generate", () => {
       expect.objectContaining({ attempts: [], aiModel: GENERATION_MODEL_ID }),
       expect.anything()
     );
+    // The tokens count against the caller's own allowance for the model used.
+    const { usageRecorder } = await import("@/lib/usage/usage");
+    expect(usageRecorder).toHaveBeenCalledWith("user_123", GENERATION_MODEL_ID);
+    expect(vi.mocked(generateQuestions).mock.calls[0][0].onUsage).toBe(recorder);
   });
 
   it("returns 429 when rate limited", async () => {

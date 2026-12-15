@@ -107,6 +107,13 @@ describe("routeQuery classifier", () => {
     expect(r).toEqual({ intent: "search", query: "explain that" });
   });
 
+  it("passes onUsage through to the classifier", async () => {
+    const classify = mk({ intent: "search", standaloneQuery: "meiosis stages" });
+    const onUsage = vi.fn();
+    await routeQuery({ message: "what about meiosis", history }, { classify, onUsage });
+    expect(classify).toHaveBeenCalledWith(expect.anything(), expect.any(AbortSignal), onUsage);
+  });
+
   it("invalid output -> search with raw message", async () => {
     const classify = vi.fn(async () => ({ intent: "weird" }) as never);
     const r = await routeQuery({ message: "explain that", history }, { classify });
@@ -144,5 +151,24 @@ describe("classifyWithModel", () => {
     expect(prompt).not.toContain("t2");
     expect(prompt).toContain("t3");
     expect(prompt).not.toContain("x".repeat(600));
+  });
+
+  it("reports the router call's tokens (reported totalTokens) to onUsage", async () => {
+    vi.stubEnv("GROQ_API_KEY", "k");
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [{ type: "text", text: JSON.stringify({ intent: "search", standaloneQuery: "q" }) }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: {
+          inputTokens: { total: 210, noCache: 210, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 40, text: 10, reasoning: 30 },
+        },
+        warnings: [],
+      }),
+    });
+    __setModelFactoryForTests(() => model);
+    const onUsage = vi.fn();
+    await classifyWithModel({ message: "what about it", history: [] }, undefined, onUsage);
+    expect(onUsage).toHaveBeenCalledWith(250);
   });
 });

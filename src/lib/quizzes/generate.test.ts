@@ -28,6 +28,14 @@ describe("generateQuestions", () => {
     expect(options.responseFormat).toEqual({ type: "json_object" });
   });
 
+  it("passes onUsage to every chatComplete call (the student's allowance pays for it)", async () => {
+    chatCompleteMock.mockResolvedValue(JSON.stringify({ questions: [] }));
+    const { generateQuestions } = await import("./generate");
+    const onUsage = vi.fn();
+    await generateQuestions({ kind: "saq", text: "source", target: 3, model: GENERATION_MODEL_ID, onUsage });
+    expect(chatCompleteMock.mock.calls[0][2].onUsage).toBe(onUsage);
+  });
+
   it("makes multiple batched calls when target exceeds the batch size of 10", async () => {
     let call = 0;
     chatCompleteMock.mockImplementation(async () => {

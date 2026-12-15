@@ -6,6 +6,7 @@ import { chatComplete } from "@/lib/ai-providers";
 import { insightsRatelimit } from "@/lib/rate-limit";
 import { getNoteStats, getConversationStats, getSummaryStats, getQuizStats } from "@/lib/analytics/aggregate";
 import { computeStreak } from "@/lib/analytics/streak";
+import { usageRecorder } from "@/lib/usage/usage";
 
 const INSIGHTS_MODEL = GENERATION_MODEL_ID;
 
@@ -58,7 +59,7 @@ export async function GET() {
     insights = await chatComplete(
       INSIGHTS_MODEL,
       [{ role: "user", content: `Here are my Studify stats:\n${stats}\n\nGive me my study insights.` }],
-      { system: SYSTEM, temperature: 0.7, maxTokens: 350 }
+      { system: SYSTEM, temperature: 0.7, maxTokens: 350, onUsage: usageRecorder(userId, INSIGHTS_MODEL) }
     );
   } catch (err) {
     return NextResponse.json({ message: (err as Error).message || "Could not generate insights." }, { status: 502 });

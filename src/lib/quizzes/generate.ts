@@ -11,12 +11,15 @@ export async function generateQuestions({
   target,
   existing = [],
   model,
+  onUsage,
 }: {
   kind: "mcq" | "saq";
   text: string;
   target: number;
   existing?: string[];
   model: string;
+  /** Receives each call's tokens (the student's daily allowance). */
+  onUsage?: (tokens: number) => void | Promise<void>;
 }): Promise<(Mcq | Saq)[]> {
   const out: (Mcq | Saq)[] = [];
   const seen = new Set<string>();
@@ -42,6 +45,7 @@ export async function generateQuestions({
         temperature: 0.6,
         maxTokens: kind === "mcq" ? 4096 : 2600,
         responseFormat: { type: "json_object" },
+        onUsage,
       });
     } catch (err) {
       if (out.length) break; // partial success — keep what we have

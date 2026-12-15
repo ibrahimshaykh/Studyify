@@ -7,6 +7,7 @@ import { Quiz } from "@/models/quiz.model";
 import { noteIdParamSchema } from "@/lib/validators/note.schema";
 import { quizzesRatelimit } from "@/lib/rate-limit";
 import { generateQuestions } from "@/lib/quizzes/generate";
+import { usageRecorder } from "@/lib/usage/usage";
 import type { Mcq, Saq } from "@/lib/quizzes/sanitize";
 
 const QUIZ_MODEL = GENERATION_MODEL_ID;
@@ -90,9 +91,11 @@ export async function POST(request: Request, { params }: RouteContext) {
 
   const existing = (kind === "mcq" ? quiz.mcqs : quiz.saqs).map((q) => q.question);
 
+  // The generation counts against the student's own daily allowance for the model.
+  const onUsage = usageRecorder(userId, QUIZ_MODEL);
   let more: Awaited<ReturnType<typeof generateQuestions>>;
   try {
-    more = await generateQuestions({ kind, text: source, target, existing, model: QUIZ_MODEL });
+    more = await generateQuestions({ kind, text: source, target, existing, model: QUIZ_MODEL, onUsage });
   } catch (err) {
     return NextResponse.json({ message: (err as Error).message || "The AI request failed." }, { status: 502 });
   }
