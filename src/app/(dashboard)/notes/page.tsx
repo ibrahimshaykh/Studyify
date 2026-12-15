@@ -15,6 +15,10 @@ const CACHE_KEY = "api:/api/notes";
 const PAGE_SIZE = 20;
 const POLL_MS = 2500;
 const MAX_POLL_MS = 30_000;
+/** When every busy note waits on the embedding limit: poll this long after the earliest resumeAt... */
+const RESUME_SLACK_MS = 2_000;
+/** ...but at least this often. */
+const MAX_WAITING_POLL_MS = 60_000;
 const FOCUS_MAX_PAGES = 10;
 
 type ListPage = { notes: NoteRow[]; hasMore: boolean };
@@ -24,6 +28,21 @@ async function fetchPage(page: number): Promise<ListPage> {
   if (!res.ok) throw new Error(`notes list failed (${res.status})`);
   const body = await res.json();
   return { notes: body.notes ?? [], hasMore: Boolean(body.hasMore) };
+}
+
+/**
+ * Delay before the next poll. Notes only waiting on the embedding limit change at their resumeAt, so
+ * then the poll is 2 s after the earliest one (at most 60 s away, never sooner than the active
+ * cadence); otherwise the active cadence with back-off after failed polls.
+ */
+function nextPollDelay(rows: NoteRow[], failures: number, now: number): number {
+  const busy = rows.filter(isNoteBusy);
+  if (busy.length > 0 && busy.every((n) => n.stage === "waiting")) {
+    const resumes = busy.map((n) => Date.parse(n.resumeAt ?? "")).filter(Number.isFinite);
+    const untilResume = resumes.length ? Math.min(...resumes) + RESUME_SLACK_MS - now : MAX_WAITING_POLL_MS;
+    return Math.min(Math.max(untilResume, POLL_MS), MAX_WAITING_POLL_MS);
+  }
+  return Math.min(POLL_MS * 2 ** failures, MAX_POLL_MS);
 }
 
 /** Drops repeats (rows shift between pages when notes are added or removed). */
@@ -92,18 +111,32 @@ function NotesView() {
 
   // While anything is ingesting, poll so stages and statuses update live. One
   // request at a time (the next is scheduled only after the last settles), with
-  // exponential back-off while the list endpoint is failing. Keyed on `busy`,
-  // so a local change that makes something busy (upload, retry) starts it.
-  const busy = notes.some(isNoteBusy);
+  // exponential back-off while the list endpoint is failing, a slower cadence
+  // while every busy note only waits on the embedding limit, and no polling
+  // while the tab is hidden. Keyed on `busy` and `onlyWaiting`, so a local
+  // change that makes something busy or active (upload, retry) restarts it.
+  const busyNotes = notes.filter(isNoteBusy);
+  const busy = busyNotes.length > 0;
+  const onlyWaiting = busy && busyNotes.every((n) => n.stage === "waiting");
+  const notesRef = useRef(notes);
+  useEffect(() => {
+    notesRef.current = notes;
+  }, [notes]);
   useEffect(() => {
     if (!busy) return;
     let cancelled = false;
+    let polling = false;
     let failures = 0;
-    let timer: ReturnType<typeof setTimeout>;
-    const schedule = () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (rows: NoteRow[]) => {
+      timer = undefined;
+      if (cancelled || document.visibilityState === "hidden") return;
       timer = setTimeout(async () => {
+        timer = undefined;
+        polling = true;
         const pagesAtStart = pagesRef.current;
         const mutationsAtStart = mutationsRef.current;
+        let rowsNow = notesRef.current;
         try {
           const next = await fetchPages(pagesAtStart);
           failures = 0;
@@ -112,19 +145,31 @@ function NotesView() {
           if (!cancelled && pagesAtStart === pagesRef.current && mutationsAtStart === mutationsRef.current) {
             setNotes(next.notes);
             setHasMore(next.hasMore);
+            rowsNow = next.notes;
           }
         } catch {
           failures += 1;
         }
-        if (!cancelled) schedule();
-      }, Math.min(POLL_MS * 2 ** failures, MAX_POLL_MS));
+        polling = false;
+        schedule(rowsNow);
+      }, nextPollDelay(rows, failures, Date.now()));
     };
-    schedule();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        clearTimeout(timer);
+        timer = undefined;
+      } else if (timer === undefined && !polling) {
+        schedule(notesRef.current);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    schedule(notesRef.current);
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [busy, setNotes]);
+  }, [busy, onlyWaiting, setNotes]);
 
   /** Appends the next page. Resolves false if it failed; a no-op while another is loading. */
   const loadNextPage = useCallback(async (): Promise<boolean> => {

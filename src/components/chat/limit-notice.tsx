@@ -175,7 +175,7 @@ export function LimitNotice({
               >
                 switch to {switchTo.label}
               </button>{" "}
-              {"—"} it has its own limit.
+              — it has its own limit.
             </p>
           )}
         </div>

@@ -5,7 +5,7 @@ import { MAX_FILE_SIZE, MAX_USER_STORAGE_BYTES } from "@/lib/constants";
 vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/rate-limit", () => ({
-  notesRatelimit: { limit: vi.fn().mockResolvedValue({ success: true }) },
+  notesRatelimit: { limit: vi.fn().mockResolvedValue({ success: true }), getRemaining: vi.fn() },
 }));
 const findMock = vi.fn();
 vi.mock("@/models/note.model", () => ({ Note: { find: (...a: unknown[]) => findMock(...a) } }));
@@ -42,7 +42,8 @@ describe("POST /api/notes/upload", () => {
   beforeEach(() => {
     lastOpts = null;
     vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
-    vi.mocked(notesRatelimit.limit).mockResolvedValue({ success: true } as never);
+    vi.mocked(notesRatelimit.limit).mockClear();
+    vi.mocked(notesRatelimit.getRemaining).mockResolvedValue({ remaining: 5, reset: Date.now() + 60_000, limit: 20 });
     findMock.mockReturnValue({ select: vi.fn().mockResolvedValue([]) });
     handleUploadMock.mockReset();
     handleUploadMock.mockImplementation(async (o: Opts) => {
@@ -69,18 +70,22 @@ describe("POST /api/notes/upload", () => {
     expect((await res.json()).error.code).toBe("INVALID_JSON");
   });
 
-  it("returns 429 when rate limited", async () => {
-    vi.mocked(notesRatelimit.limit).mockResolvedValueOnce({ success: false } as never);
+  it("checks the upload limit without consuming it (POST /api/notes is the single consumer)", async () => {
     const res = await POST(req());
-    expect(res.status).toBe(429);
+    expect(res.status).toBe(200);
+    expect(notesRatelimit.getRemaining).toHaveBeenCalledWith("user_123");
+    expect(notesRatelimit.limit).not.toHaveBeenCalled();
   });
 
-  it("429 JSON carries retryAfterSeconds + resetAt from the limiter's reset", async () => {
+  it("nothing left -> 429 RATE_LIMITED JSON with the reset, still without consuming", async () => {
     const reset = Date.now() + 90_000;
-    vi.mocked(notesRatelimit.limit).mockResolvedValueOnce({ success: false, reset } as never);
-    const body = await (await POST(req())).json();
+    vi.mocked(notesRatelimit.getRemaining).mockResolvedValueOnce({ remaining: 0, reset, limit: 20 });
+    const res = await POST(req());
+    expect(res.status).toBe(429);
+    const body = await res.json();
     expect(body.error).toMatchObject({ code: "RATE_LIMITED", message: "You've uploaded a lot of files.", resetAt: new Date(reset).toISOString() });
     expect(body.error.retryAfterSeconds).toBeGreaterThanOrEqual(89);
+    expect(notesRatelimit.limit).not.toHaveBeenCalled();
   });
 
   it("returns 403 when pathname is outside the caller's prefix", async () => {

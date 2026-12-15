@@ -54,6 +54,26 @@ type UploadItem = {
 
 type Failure = { error: string; limit?: LimitInfo };
 
+const UPLOADS_LIMIT_MESSAGE = "You've uploaded a lot of files.";
+
+/**
+ * The upload limit, read without consuming it, when nothing is left; null otherwise. upload() hides the
+ * token route's 429 body, so this is how the student sees when they can upload again. A failed check
+ * lets the upload go ahead (the server still enforces the limit).
+ */
+async function uploadsExhausted(): Promise<LimitInfo | null> {
+  try {
+    const res = await fetch("/api/notes/upload-quota");
+    if (!res.ok) return null;
+    const body = (await res.json()) as { remaining?: unknown; resetAt?: unknown };
+    if (typeof body.remaining !== "number" || body.remaining > 0) return null;
+    const resetAt = typeof body.resetAt === "string" && Number.isFinite(Date.parse(body.resetAt)) ? body.resetAt : undefined;
+    return { scope: "user", message: UPLOADS_LIMIT_MESSAGE, ...(resetAt ? { resetAt } : {}) };
+  } catch {
+    return null;
+  }
+}
+
 export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void }) {
   const { userId } = useAuth();
   // One entry per file of the current batch; files that upload fine drop out.
@@ -70,6 +90,8 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void
     const check = validateNoteFile({ name: file.name, type: file.type, size: file.size });
     if (!check.valid) return { error: check.error };
     if (!userId) return { error: "Still signing you in. Please try again in a moment." };
+    const exhausted = await uploadsExhausted();
+    if (exhausted) return { error: UPLOADS_LIMIT_MESSAGE, limit: exhausted };
 
     update(id, { state: "uploading", progress: 0 });
     let blob: Awaited<ReturnType<typeof upload>>;

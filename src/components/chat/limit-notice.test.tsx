@@ -5,7 +5,7 @@ import { LimitNotice, formatResetTime, formatRelativeWait, limitFromErrorBody, t
 // Times are formatted in an explicit zone and locale; ICU may put a narrow no-break space before AM/PM.
 const TZ = "UTC";
 const LOCALE = "en-US";
-const norm = (s: string | null | undefined) => (s ?? "").replace(/[  ]/g, " ");
+const norm = (s: string | null | undefined) => (s ?? "").replace(/[\u202f\u00a0]/g, " ");
 const NOW = new Date("2026-12-12T15:00:00Z"); // a Saturday
 const inMs = (ms: number) => new Date(NOW.getTime() + ms).toISOString();
 
@@ -119,7 +119,7 @@ describe("LimitNotice", () => {
         timeZone={TZ} locale={LOCALE}
       />,
     );
-    expect(statusText()).toContain("Or switch to GPT (deeper analysis) — it has its own limit.");
+    expect(statusText()).toContain("Or switch to GPT (deeper analysis) \u2014 it has its own limit.");
     fireEvent.click(screen.getByRole("button", { name: "switch to GPT (deeper analysis)" }));
     expect(onSelect).toHaveBeenCalledTimes(1);
   });

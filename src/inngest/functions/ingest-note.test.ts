@@ -758,7 +758,7 @@ describe("ingest-note: embedding rate limits", () => {
     const n = notes.get(NOTE_ID)!;
     expect(n.status).toBe("failed");
     expect(n.errorCode).toBe("EMBEDDING_LIMIT");
-    expect(n.errorMessage).toBe("Daily indexing limit reached.");
+    expect(n.errorMessage).toBe("Indexing limit reached.");
     expect(n.stage).toBeUndefined();
     expect(new Date(n.resumeAt as string).toISOString()).toBe("2026-12-13T08:00:00.000Z");
   });
@@ -773,7 +773,7 @@ describe("ingest-note: embedding rate limits", () => {
       error: new Error(err.message),
     });
     const n = notes.get(NOTE_ID)!;
-    expect(n).toMatchObject({ status: "failed", errorCode: "EMBEDDING_LIMIT", errorMessage: "Daily indexing limit reached." });
+    expect(n).toMatchObject({ status: "failed", errorCode: "EMBEDDING_LIMIT", errorMessage: "Indexing limit reached." });
     expect(n.resumeAt).toBeDefined();
   });
 

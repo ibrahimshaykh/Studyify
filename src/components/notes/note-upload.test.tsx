@@ -23,11 +23,17 @@ function sized(name: string, type: string, size: number) {
   return f;
 }
 
+// fetchMock sees everything except the quota preflight, which quotaMock answers.
 let fetchMock: ReturnType<typeof vi.fn>;
+let quotaMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   uploadMock.mockReset();
   fetchMock = vi.fn();
-  global.fetch = fetchMock as never;
+  quotaMock = vi.fn(async () => reply(true, { remaining: 5, resetAt: null }, 200));
+  type FetchFn = (url: string, init?: RequestInit) => Promise<unknown>;
+  global.fetch = vi.fn((url: string, init?: RequestInit) =>
+    url === "/api/notes/upload-quota" ? (quotaMock as unknown as FetchFn)(url, init) : (fetchMock as unknown as FetchFn)(url, init),
+  ) as never;
 });
 
 describe("NoteUpload", () => {
@@ -192,6 +198,40 @@ describe("NoteUpload", () => {
     const status = await screen.findByRole("status");
     expect(status).toHaveTextContent(/You've uploaded a lot of files\. Try again after .+ \(in 5 minutes\)\./);
     expect(screen.getByText("a.pdf")).toBeInTheDocument();
+  });
+
+  it("checks the upload quota (without consuming it) before each file", async () => {
+    uploadMock.mockImplementation(async (path: string) => ({ url: `https://x.public.blob.vercel-storage.com/${path}`, pathname: path }));
+    fetchMock.mockResolvedValue(reply(true, { note: { _id: "n" } }));
+    const onUploaded = vi.fn();
+    render(<NoteUpload onUploaded={onUploaded} />);
+    fireEvent.change(screen.getByLabelText(/upload a note/i), {
+      target: { files: [new File(["a"], "a.txt", { type: "text/plain" }), new File(["b"], "b.txt", { type: "text/plain" })] },
+    });
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(2));
+    expect(quotaMock).toHaveBeenCalledTimes(2);
+    expect(quotaMock.mock.calls[0][1]?.method ?? "GET").toBe("GET");
+  });
+
+  it("no uploads left: shows the limit notice with the reset time, uploads nothing", async () => {
+    const resetAt = new Date(Date.now() + 5 * 60_000).toISOString();
+    quotaMock.mockResolvedValue(reply(true, { remaining: 0, resetAt }, 200));
+    render(<NoteUpload onUploaded={vi.fn()} />);
+    pick(new File(["x"], "a.pdf", { type: "application/pdf" }));
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent(/You've uploaded a lot of files\. Try again after .+ \(in 5 minutes\)\./);
+    expect(uploadMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("a failed quota check does not block the upload (the server still enforces the limit)", async () => {
+    quotaMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    uploadMock.mockResolvedValue({ url: "https://x.public.blob.vercel-storage.com/a", pathname: "notes/user_1/a.pdf" });
+    fetchMock.mockResolvedValue(reply(true, { note: { _id: "1" } }));
+    const onUploaded = vi.fn();
+    render(<NoteUpload onUploaded={onUploaded} />);
+    pick(new File(["x"], "a.pdf", { type: "application/pdf" }));
+    await waitFor(() => expect(onUploaded).toHaveBeenCalled());
   });
 
   it("shows the server's message when registering the note fails", async () => {

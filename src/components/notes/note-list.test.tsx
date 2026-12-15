@@ -41,12 +41,12 @@ describe("NoteList: embedding limits", () => {
     vi.setSystemTime(NOW);
     const onRetry = vi.fn();
     const failed = (resumeAt: string) =>
-      note({ status: "failed", errorCode: "EMBEDDING_LIMIT", errorMessage: "Daily indexing limit reached.", resumeAt, chunkCount: 0 });
+      note({ status: "failed", errorCode: "EMBEDDING_LIMIT", errorMessage: "Indexing limit reached.", resumeAt, chunkCount: 0 });
 
     const { container, rerender } = render(
       <NoteList notes={[failed("2026-12-13T08:00:00.000Z")]} onDelete={vi.fn()} onRetry={onRetry} timeZone={TZ} locale={LOCALE} />,
     );
-    expect(norm(container.textContent)).toContain("Daily indexing limit reached. Try again after 8:00 AM tomorrow.");
+    expect(norm(container.textContent)).toContain("Indexing limit reached. Try again after 8:00 AM tomorrow.");
     expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
 
     rerender(<NoteList notes={[failed("2026-12-12T15:01:30.000Z")]} onDelete={vi.fn()} onRetry={onRetry} timeZone={TZ} locale={LOCALE} />);
@@ -58,7 +58,7 @@ describe("NoteList: embedding limits", () => {
       vi.advanceTimersByTime(90_000);
     });
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
-    expect(norm(container.textContent)).toContain("Daily indexing limit reached. You can try again now.");
+    expect(norm(container.textContent)).toContain("Indexing limit reached. You can try again now.");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalledWith("n1");
   });

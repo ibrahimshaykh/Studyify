@@ -55,7 +55,7 @@ function statusOf(n: NoteRow, clock: Clock): { text: string; tone: "muted" | "bu
   const resume = pendingResume(n, clock.now);
   const at = resume !== null ? formatResetTime(resume, clock.now, clock.timeZone, clock.locale) : "";
   if (isEmbeddingLimit(n)) {
-    const lead = n.errorMessage || "Daily indexing limit reached.";
+    const lead = n.errorMessage || "Indexing limit reached.";
     if (resume !== null) return { text: `${lead} Try again after ${at}.`, tone: "error" };
     return { text: n.resumeAt ? `${lead} You can try again now.` : lead, tone: "error" };
   }
@@ -102,7 +102,7 @@ function NoteStatus({ note, timeZone, locale }: { note: NoteRow; timeZone?: stri
   );
 }
 
-/** Retry; for a daily indexing limit it stays disabled until `resumeAt`. */
+/** Retry; for an indexing (embedding) limit it stays disabled until `resumeAt`. */
 function RetryButton({ note, retrying, onRetry }: { note: NoteRow; retrying: boolean; onRetry: (id: string) => void }) {
   const now = useNow(isEmbeddingLimit(note) ? note.resumeAt : null);
   const blocked = isEmbeddingLimit(note) && pendingResume(note, now) !== null;

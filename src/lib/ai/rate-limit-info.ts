@@ -9,6 +9,19 @@ const GOOGLE_QUOTA_ZONE = "America/Los_Angeles";
 
 const DURATION = /^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?!s))?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$/;
 const BARE_SECONDS = /^\d+(?:\.\d+)?$/;
+/** A bare reset value above this is an epoch timestamp, not a duration. */
+const EPOCH_THRESHOLD = 1e9;
+const EPOCH_MS_THRESHOLD = 1e12;
+
+/** A reset header value as ms from `now`: an epoch timestamp (seconds or ms) or a duration. */
+function resetHeaderMs(raw: string, now: number): number | null {
+  const s = raw.trim();
+  if (BARE_SECONDS.test(s) && Number(s) > EPOCH_THRESHOLD) {
+    const n = Number(s);
+    return (n > EPOCH_MS_THRESHOLD ? n : n * 1000) - now;
+  }
+  return parseDuration(s);
+}
 
 /** Groq-style durations ("7.66s", "2m59.56s", "1h2m3s", "350ms") or bare seconds ("11.5") in ms; null if invalid. */
 export function parseDuration(raw: string): number | null {
@@ -97,8 +110,8 @@ export function parseRateLimitReset(
 
   if (ms === null) {
     for (const [k, v] of h) {
-      if (!k.startsWith("x-ratelimit-reset")) continue;
-      const d = parseDuration(v);
+      if (!k.startsWith("x-ratelimit-reset-")) continue;
+      const d = resetHeaderMs(v, now);
       if (d !== null && (ms === null || d > ms)) ms = d;
     }
   }

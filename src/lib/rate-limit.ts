@@ -17,7 +17,12 @@ function createLazyRatelimit(
     }
     return instance;
   }
-  return { limit: (key: string) => get().limit(key) };
+  return {
+    /** Consumes one request. */
+    limit: (key: string) => get().limit(key),
+    /** Reads what is left (and when it resets) without consuming anything. */
+    getRemaining: (key: string) => get().getRemaining(key),
+  };
 }
 
 // 20 uploads per 15 minutes per user — closes the old app's gap where notes

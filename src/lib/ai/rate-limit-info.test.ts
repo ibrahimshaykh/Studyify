@@ -61,6 +61,22 @@ describe("parseRateLimitReset", () => {
     expect(r).toEqual({ retryAfterSeconds: 12, resetAt: at(11_500) });
   });
 
+  it("only x-ratelimit-reset-* headers count (a bare x-ratelimit-reset or x-ratelimit-resetx does not)", () => {
+    expect(parseRateLimitReset({ "x-ratelimit-reset": "30", "x-ratelimit-resetfoo": "40" }, NOW)).toBeNull();
+  });
+
+  it("a reset value above 1e9 is an epoch timestamp (seconds or milliseconds), not a duration", () => {
+    const epochSeconds = String((NOW + 90_000) / 1000);
+    expect(parseRateLimitReset({ "x-ratelimit-reset-requests": epochSeconds }, NOW)).toEqual({
+      retryAfterSeconds: 90,
+      resetAt: at(90_000),
+    });
+    expect(parseRateLimitReset({ "x-ratelimit-reset-tokens": String(NOW + 45_000) }, NOW)).toEqual({
+      retryAfterSeconds: 45,
+      resetAt: at(45_000),
+    });
+  });
+
   it("missing or garbage headers -> null", () => {
     expect(parseRateLimitReset({}, NOW)).toBeNull();
     expect(parseRateLimitReset(undefined, NOW)).toBeNull();

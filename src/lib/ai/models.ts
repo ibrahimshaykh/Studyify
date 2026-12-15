@@ -197,8 +197,8 @@ function bodyText(err: unknown): string {
   return text;
 }
 
-/** Cloudflare error 3036: the daily free allocation of neurons is used up (any HTTP status); resets 00:00 UTC. */
-const isCloudflareDailyCap = (err: unknown) => /\b3036\b|daily free allocation/i.test(bodyText(err));
+/** Cloudflare error code 3036: the daily free allocation of neurons is used up (any HTTP status); resets 00:00 UTC. */
+const isCloudflareDailyCap = (err: unknown) => /"code"\s*:\s*3036\b/.test(bodyText(err));
 
 function classify(provider: ProviderName, err: unknown): ProviderFailure {
   const statusCode = statusOf(err);

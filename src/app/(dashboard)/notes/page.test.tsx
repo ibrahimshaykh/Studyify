@@ -125,6 +125,72 @@ describe("NotesPage", () => {
     expect(listCalls()).toHaveLength(3);
   });
 
+  describe("polling notes that wait on the embedding limit", () => {
+    let visibility: DocumentVisibilityState = "visible";
+    beforeEach(() => {
+      visibility = "visible";
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+      vi.setSystemTime(new Date("2026-12-12T15:00:00Z"));
+    });
+    afterEach(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    });
+    const waiting = (id: string, resumeAt: string) => row(id, { status: "processing", stage: "waiting", resumeAt, chunkCount: 0 });
+    const list = (...notes: Row[]) => reply(true, { notes, page: 1, hasMore: false });
+
+    it("all busy notes waiting: next poll 2 s after the earliest resumeAt", async () => {
+      fetchMock.mockResolvedValue(list(waiting("a", "2026-12-12T15:00:10.000Z"), waiting("b", "2026-12-12T15:05:00.000Z")));
+      render(<NotesPage />);
+      await flush();
+      expect(listCalls()).toHaveLength(1);
+      await flush(2500);
+      expect(listCalls()).toHaveLength(1); // not the 2.5 s active cadence
+      await flush(9400); // t = 11.9 s
+      expect(listCalls()).toHaveLength(1);
+      await flush(200); // t = 12.1 s: resumeAt + 2 s
+      expect(listCalls()).toHaveLength(2);
+    });
+
+    it("waiting far ahead: at most 60 s between polls", async () => {
+      fetchMock.mockResolvedValue(list(waiting("a", "2026-12-12T21:00:00.000Z")));
+      render(<NotesPage />);
+      await flush();
+      await flush(59_000);
+      expect(listCalls()).toHaveLength(1);
+      await flush(1_000);
+      expect(listCalls()).toHaveLength(2);
+      await flush(60_000);
+      expect(listCalls()).toHaveLength(3);
+    });
+
+    it("any note actively processing keeps the 2.5 s cadence", async () => {
+      fetchMock.mockResolvedValue(
+        list(waiting("a", "2026-12-12T21:00:00.000Z"), row("b", { status: "processing", stage: "embedding" })),
+      );
+      render(<NotesPage />);
+      await flush();
+      await flush(2500);
+      expect(listCalls()).toHaveLength(2);
+    });
+
+    it("pauses while the tab is hidden and resumes when it is visible again", async () => {
+      fetchMock.mockResolvedValue(list(row("a", { status: "processing", stage: "embedding" })));
+      render(<NotesPage />);
+      await flush();
+      visibility = "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flush(30_000);
+      expect(listCalls()).toHaveLength(1);
+
+      visibility = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flush(2500);
+      expect(listCalls()).toHaveLength(2);
+      await flush(2500);
+      expect(listCalls()).toHaveLength(3);
+    });
+  });
+
   it("keeps the row and explains when a delete fails", async () => {
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (init?.method === "DELETE") return reply(false, { error: { code: "X", message: "nope" } });
@@ -248,7 +314,7 @@ describe("NotesPage", () => {
           row("d", {
             status: "failed",
             errorCode: "EMBEDDING_LIMIT",
-            errorMessage: "Daily indexing limit reached.",
+            errorMessage: "Indexing limit reached.",
             resumeAt: "2026-12-12T15:02:00.000Z",
             chunkCount: 0,
           }),
@@ -260,7 +326,7 @@ describe("NotesPage", () => {
     render(<NotesPage />);
     await flush();
     expect(screen.getByText(/^Indexing paused \u2014 limit reached\. Continues automatically after .+\.$/)).toBeInTheDocument();
-    expect(screen.getByText(/^Daily indexing limit reached\. Try again after .+\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Indexing limit reached\. Try again after .+\.$/)).toBeInTheDocument();
     const retry = within(screen.getByText("Note d").closest("[data-note-id]") as HTMLElement).getByRole("button", { name: "Retry" });
     expect(retry).toBeDisabled();
     await flush(120_000);

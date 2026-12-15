@@ -374,6 +374,21 @@ describe("rate-limit resets", () => {
   });
 });
 
+describe("Cloudflare 3036 detection is anchored on the error code", () => {
+  it('a body merely mentioning 3036 (or the allocation wording) is not the daily cap; "code": 3036 is', async () => {
+    const notCap = JSON.stringify({ errors: [{ code: 7000, message: "retry in 3036 ms; daily free allocation" }] });
+    install({ groq: failing(limited(60)), cloudflare: failing(apiError(429, "x", notCap)), gemini: failing(limited(60)) });
+    const err = await Promise.resolve(getChatModel("qwen-3.8-27b").doGenerate(CALL)).catch((e) => e);
+    expect(err.failures[1].resetAt).toBeUndefined();
+
+    const cap = '{"errors":[{"code": 3036,"message":"x"}]}';
+    install({ groq: failing(limited(60)), cloudflare: failing(apiError(500, "x", cap)), gemini: failing(limited(60)) });
+    const err2 = await Promise.resolve(getChatModel("qwen-3.8-27b").doGenerate(CALL)).catch((e) => e);
+    expect(err2.failures[1]).toMatchObject({ kind: "rate-limit" });
+    expect(err2.failures[1].resetAt).toMatch(/T00:00:00.000Z$/);
+  });
+});
+
 describe("chain-level retry (every failure retryable, soonest reset <= 5 s)", () => {
   it("waits for the soonest reset, then re-runs the whole chain once", async () => {
     vi.useFakeTimers();

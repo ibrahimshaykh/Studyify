@@ -52,6 +52,8 @@ export async function embedDocuments(texts: string[]): Promise<number[][]> {
     model: getModel(),
     values: texts.map((t) => DOCUMENT_PREFIX + t),
     maxParallelCalls: MAX_PARALLEL_CALLS,
+    // Ingestion only: Inngest retries the step (at the parsed reset for a 429), so no SDK backoff first.
+    maxRetries: 0,
     providerOptions,
   });
   return check(embeddings);
