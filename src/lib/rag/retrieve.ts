@@ -31,7 +31,9 @@ export class RetrievalUnavailableError extends Error {
 const DEFAULT_K = 6;
 const NUM_CANDIDATES = 200;
 const LIMIT = 24;
-const DEFAULT_MIN_SCORE = 0.72;
+// Tuned by scripts/rag-eval.ts (2026-12-15, gemini-embedding-2 at 768 dims): answering chunks scored
+// 0.842-0.899 and off-topic questions' best chunks 0.764-0.792, so 0.81 sits in the gap.
+const DEFAULT_MIN_SCORE = 0.81;
 const SNIPPET_MAX = 240;
 const INDEX_CACHE_TTL_MS = 5 * 60_000;
 const OBJECT_ID = /^[0-9a-f]{24}$/i;

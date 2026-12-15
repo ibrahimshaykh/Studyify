@@ -163,15 +163,15 @@ describe("retrieve pipeline", () => {
 });
 
 describe("retrieve filtering", () => {
-  it("drops hits below RAG_MIN_SCORE (default 0.72, Atlas scale, no conversion)", async () => {
+  it("drops hits below RAG_MIN_SCORE (default 0.81, tuned by scripts/rag-eval.ts; Atlas scale, no conversion)", async () => {
     aggregateMock.mockResolvedValue([
       row({ noteId: N1, text: "kept high", score: 0.9 }),
-      row({ noteId: N1, text: "kept edge", score: 0.72 }),
-      row({ noteId: N1, text: "dropped low", score: 0.71 }),
+      row({ noteId: N1, text: "kept edge", score: 0.81 }),
+      row({ noteId: N1, text: "dropped low", score: 0.809 }),
     ]);
     const out = await retrieveWithTexts({ userId: USER, query: "q words" });
     expect([...out.texts.values()].sort()).toEqual(["kept edge", "kept high"]);
-    expect(out.citations.map((c) => c.score)).toEqual([0.9, 0.72]);
+    expect(out.citations.map((c) => c.score)).toEqual([0.9, 0.81]);
   });
 
   it("honours RAG_MIN_SCORE from env", async () => {
@@ -214,7 +214,7 @@ describe("retrieve filtering", () => {
     ownedNotes({ [N1]: 1 }); // N2 is missing from the ready+owned result
     aggregateMock.mockResolvedValue([
       row({ noteId: N2, text: "processing note", score: 0.95 }),
-      row({ noteId: N1, text: "ready note", score: 0.8 }),
+      row({ noteId: N1, text: "ready note", score: 0.85 }),
     ]);
     const out = await retrieveWithTexts({ userId: USER, query: "q words" });
     expect([...out.texts.values()]).toEqual(["ready note"]);
@@ -264,12 +264,12 @@ describe("embedding rate limit", () => {
 describe("retrieve citations", () => {
   it("numbers citations S1..Sn in final (reranked) order with loc label, source and texts", async () => {
     ownedNotes({ [N1]: 1, [N2]: 1 }, { [N2]: "Chem Title" });
-    const r1 = row({ noteId: N1, text: "Cells divide using spindles and chromosomes.", score: 0.81, label: "p. 4" });
-    const r2 = row({ noteId: N2, text: "Mitosis splits the nucleus into identical nuclei.", score: 0.8, label: "Slide 3", sourceName: "" });
+    const r1 = row({ noteId: N1, text: "Cells divide using spindles and chromosomes.", score: 0.86, label: "p. 4" });
+    const r2 = row({ noteId: N2, text: "Mitosis splits the nucleus into identical nuclei.", score: 0.85, label: "Slide 3", sourceName: "" });
     aggregateMock.mockResolvedValue([r1, r2]);
     const { citations, texts } = await retrieveWithTexts({ userId: USER, query: "mitosis nucleus" });
     expect(citations.map((c) => c.id)).toEqual(["S1", "S2"]);
-    expect(citations[0]).toMatchObject({ noteId: N2, locLabel: "Slide 3", sourceName: "Chem Title", score: 0.8 });
+    expect(citations[0]).toMatchObject({ noteId: N2, locLabel: "Slide 3", sourceName: "Chem Title", score: 0.85 });
     expect(citations[1]).toMatchObject({ noteId: N1, locLabel: "p. 4", sourceName: "Biology.pdf" });
     expect(texts.get("S1")).toBe(r2.text);
     expect(texts.get("S2")).toBe(r1.text);
