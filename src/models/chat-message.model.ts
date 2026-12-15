@@ -28,6 +28,8 @@ const chatMessageSchema = new Schema(
 
 chatMessageSchema.index({ conversationId: 1, createdAt: 1 });
 chatMessageSchema.index({ userId: 1 });
+// Distinct students with a recent message (the daily allowance's active-student count).
+chatMessageSchema.index({ createdAt: 1, userId: 1 });
 
 export type ChatMessageDoc = InferSchemaType<typeof chatMessageSchema>;
 export const ChatMessage =

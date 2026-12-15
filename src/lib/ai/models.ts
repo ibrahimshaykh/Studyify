@@ -66,7 +66,8 @@ export function __setModelFactoryForTests(fn: ModelFactory | null): void {
   cooldownUntil.clear();
 }
 
-function configured(): Record<ProviderName, boolean> {
+/** Which chat providers have credentials (the daily allowance pool counts only these). */
+export function configuredProviders(): Record<ProviderName, boolean> {
   return {
     groq: Boolean(env("GROQ_API_KEY")),
     cloudflare: Boolean(env("CLOUDFLARE_ACCOUNT_ID") && env("CLOUDFLARE_API_TOKEN")),
@@ -76,7 +77,7 @@ function configured(): Record<ProviderName, boolean> {
 
 /** True when at least one chat provider is configured. */
 export function isAiConfigured(): boolean {
-  return Object.values(configured()).some(Boolean);
+  return Object.values(configuredProviders()).some(Boolean);
 }
 
 /** Low reasoning effort keeps reasoning tokens (and latency) small. Option name: `reasoningEffort` (Cloudflare: `reasoning_effort`, default xhigh). */
@@ -94,7 +95,7 @@ type Candidate = { provider: ProviderName; model: LanguageModelV4 };
  * before it fail before producing any output. Providers without credentials are skipped.
  */
 export function getChatModel(id: ChatModelId): LanguageModelV4 {
-  const has = configured();
+  const has = configuredProviders();
   if (id === ROUTER_MODEL_ID) {
     if (!has.groq) throw new AiNotConfiguredError();
     return withReasoning(factory("groq", ROUTER_GROQ_ID), "groq");

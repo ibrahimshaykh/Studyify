@@ -24,4 +24,9 @@ describe("ChatMessage model", () => {
       ChatMessage.schema.indexes().some(([f]: [Record<string, unknown>]) => JSON.stringify(f) === JSON.stringify({ userId: 1 }))
     ).toBe(true);
   });
+  it("indexes createdAt+userId (active-student count for the daily allowance)", () => {
+    expect(
+      ChatMessage.schema.indexes().some(([f]: [Record<string, unknown>]) => JSON.stringify(f) === JSON.stringify({ createdAt: 1, userId: 1 }))
+    ).toBe(true);
+  });
 });
