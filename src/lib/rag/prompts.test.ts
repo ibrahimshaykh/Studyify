@@ -25,6 +25,15 @@ describe("buildInstructions", () => {
     }
   });
 
+  it("asks for a reply in the student's language and script, Urdu in Urdu script (never Arabic), for every intent", () => {
+    const line = "Reply in the same language and script the student writes in; if they write in Urdu, reply in Urdu using Urdu script, never in Arabic.";
+    for (const intent of ["chitchat", "followup", "search"] as const) {
+      expect(buildInstructions({ ...base, intent })).toContain(line);
+    }
+    // The language rule itself carries no notes/search wording, so chitchat stays free of it.
+    expect(line).not.toMatch(/note|search|find/i);
+  });
+
   it("chitchat never mentions not-found", () => {
     const s = buildInstructions({ ...base, intent: "chitchat", hasHits: false });
     expect(s).not.toContain("couldn't find");
