@@ -54,6 +54,13 @@ export async function ensureCollection(
   }
 }
 
+/** Another process created the same index first (Atlas code 68, IndexAlreadyExists). */
+function alreadyExists(err: unknown): boolean {
+  const e = err as { code?: unknown; codeName?: unknown; message?: unknown } | null;
+  if (e?.code === 68 || e?.codeName === "IndexAlreadyExists") return true;
+  return typeof e?.message === "string" && /already exists|duplicate index/i.test(e.message);
+}
+
 async function find(collection: Collection, name: string): Promise<Listed | undefined> {
   const all = (await collection.listSearchIndexes().toArray()) as Listed[];
   return all.find((i) => i.name === name);
@@ -102,7 +109,12 @@ export async function ensureVectorIndex(
     } else {
       action = "created";
     }
-    await collection.createSearchIndex({ name, type: "vectorSearch", definition: wanted });
+    try {
+      await collection.createSearchIndex({ name, type: "vectorSearch", definition: wanted });
+    } catch (err) {
+      // A concurrent creator won the race: fine, wait for that index like for ours.
+      if (!alreadyExists(err)) throw err;
+    }
   } else if (current.queryable) {
     return { action: "exists", queryable: true };
   }

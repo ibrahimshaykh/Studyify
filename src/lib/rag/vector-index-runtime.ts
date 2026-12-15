@@ -3,6 +3,17 @@
 // and, if it is missing or has the wrong definition, creates it in the background. Retrieval keeps throwing
 // RetrievalUnavailableError until the index is queryable; ingestion may write chunks before it exists.
 // `npm run rag:index` stays the local tool.
+//
+// RAG_INDEX_AUTOFIX=0 is a kill switch for the destructive part: a missing index is still created, but an
+// index with a different definition is only reported (console.warn), never dropped and recreated.
+//
+// Known limitations (accepted; the cost of being wrong is "search stays unavailable until a restart"):
+// - The memo is permanent after a success: if the index is dropped later, this process won't recreate
+//   it; retrieval reports it unavailable until a new process (deploy / cold start) runs the check again.
+// - The work is fire-and-forget with no waitUntil/after(): on serverless the instance can be frozen once
+//   the response is sent. If that happens after createSearchIndex was sent, Atlas builds the index anyway;
+//   if it happens before, the memo stays pending in that warm instance and another instance (or the next
+//   cold start) creates it. Polling until queryable is best effort only.
 import type { Collection } from "mongodb";
 import { connectDB } from "@/lib/db";
 import { Chunk } from "@/models/chunk.model";
@@ -46,6 +57,12 @@ async function run(getTarget: () => Promise<IndexTarget>): Promise<void> {
   const current = listed.find((i) => i.name === name);
   // Present with the right definition (queryable or still building): nothing to do.
   if (current && indexMatches(current, dims)) return;
+  if (current && process.env.RAG_INDEX_AUTOFIX === "0") {
+    console.warn(
+      `[rag] vector index "${name}" does not match the expected ${dims}-dim definition; RAG_INDEX_AUTOFIX=0, leaving it as is`,
+    );
+    return;
+  }
 
   console.info("[rag] creating vector index");
   await ensureCollection(db, collectionName);

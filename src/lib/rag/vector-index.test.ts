@@ -76,6 +76,22 @@ describe("ensureVectorIndex", () => {
     expect(r).toEqual({ action: "recreated", queryable: true });
   });
 
+  it("treats a concurrent creation (code 68, already exists) as success and waits for it", async () => {
+    const c = fake([[], [existing(768, false)], [existing(768, true)]]);
+    c.createSearchIndex.mockRejectedValueOnce(
+      Object.assign(new Error('Index already exists with name "chunk_vector_index"'), { code: 68, codeName: "IndexAlreadyExists" }),
+    );
+    const p = ensureVectorIndex(asCol(c), { name: NAME, dims: 768 });
+    await vi.runAllTimersAsync();
+    expect(await p).toEqual({ action: "created", queryable: true });
+  });
+
+  it("still rethrows other creation errors", async () => {
+    const c = fake([[]]);
+    c.createSearchIndex.mockRejectedValueOnce(Object.assign(new Error("not authorized"), { code: 13 }));
+    await expect(ensureVectorIndex(asCol(c), { name: NAME, dims: 768 })).rejects.toThrow("not authorized");
+  });
+
   it("checkOnly reports missing without creating", async () => {
     const c = fake([[]]);
     const r = await ensureVectorIndex(asCol(c), { name: NAME, dims: 768, checkOnly: true });

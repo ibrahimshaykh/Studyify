@@ -44,6 +44,7 @@ let error: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   __resetVectorIndexOnceForTests();
   delete process.env.VECTOR_INDEX;
+  delete process.env.RAG_INDEX_AUTOFIX;
   info = vi.spyOn(console, "info").mockImplementation(() => {});
   error = vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -98,6 +99,24 @@ describe("ensureVectorIndexOnce", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("RAG_INDEX_AUTOFIX=0: a mismatched index is only reported, never dropped", async () => {
+    process.env.RAG_INDEX_AUTOFIX = "0";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const f = fakeTarget([index(384)]);
+    await ensureVectorIndexOnce(f.getTarget);
+    expect(f.collection.dropSearchIndex).not.toHaveBeenCalled();
+    expect(f.collection.createSearchIndex).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain("RAG_INDEX_AUTOFIX=0");
+  });
+
+  it("RAG_INDEX_AUTOFIX=0 still creates a missing index", async () => {
+    process.env.RAG_INDEX_AUTOFIX = "0";
+    const f = fakeTarget([]);
+    await ensureVectorIndexOnce(f.getTarget);
+    expect(f.collection.createSearchIndex).toHaveBeenCalledTimes(1);
   });
 
   it("uses VECTOR_INDEX for the index name", async () => {
