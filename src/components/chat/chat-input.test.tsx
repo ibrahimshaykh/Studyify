@@ -62,6 +62,18 @@ describe("ChatInput", () => {
     expect(screen.getByRole("button", { name: "Model" })).toBeDisabled();
   });
 
+  it("sendDisabled (allowance used up): typing and the model picker stay usable; only sending is blocked", () => {
+    const { onSend } = renderInput({ sendDisabled: true });
+    const box = screen.getByLabelText("Message");
+    expect(box).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Model" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /send/i })).toBeDisabled();
+    fireEvent.change(box, { target: { value: "Hello" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(box).toHaveValue("Hello");
+  });
+
   it("is enabled when not busy, with no Stop button", () => {
     renderInput();
     expect(screen.queryByRole("button", { name: /stop/i })).not.toBeInTheDocument();

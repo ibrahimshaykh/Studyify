@@ -8,6 +8,7 @@ import { noteIdParamSchema } from "@/lib/validators/note.schema";
 import { quizzesRatelimit } from "@/lib/rate-limit";
 import { generateQuestions } from "@/lib/quizzes/generate";
 import { usageRecorder } from "@/lib/usage/usage";
+import { allowanceBlock } from "@/lib/usage/guard";
 
 const QUIZ_MODEL = GENERATION_MODEL_ID;
 const MAX_CHARS = 12000;
@@ -67,6 +68,10 @@ export async function POST(request: Request, { params }: RouteContext) {
   }
 
   await connectDB();
+
+  // The student's daily allowance for the generation model, checked before any provider call.
+  const blocked = await allowanceBlock(userId, QUIZ_MODEL);
+  if (blocked) return blocked;
 
   const note = await Note.findById(parsed.data);
   if (!note) {

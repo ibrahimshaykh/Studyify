@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { downloadSummaryPdf } from "@/lib/summaries/pdf";
 import { downloadSummaryCsv } from "@/lib/summaries/csv";
 import { readCache, writeCache } from "@/lib/client-cache";
+import { LimitNotice, limitFromErrorBody, type LimitInfo } from "@/components/chat/limit-notice";
 
 type Note = { _id: string; title: string; status: "processing" | "ready" | "failed" };
 type Summary = {
@@ -31,6 +32,8 @@ export default function SummariesPage() {
   );
   const [generatingNoteId, setGeneratingNoteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A reached limit (the daily AI allowance) is shown as a notice instead of error text.
+  const [limit, setLimit] = useState<LimitInfo | null>(null);
   // Skeletons show only on the true first visit (nothing cached yet).
   const [loaded, setLoaded] = useState(() => readCache<Summary[]>("api:/api/summaries") !== undefined);
 
@@ -55,12 +58,15 @@ export default function SummariesPage() {
 
   async function generateSummary(noteId: string) {
     setError(null);
+    setLimit(null);
     setGeneratingNoteId(noteId);
     try {
       const res = await fetch(`/api/notes/${noteId}/summary`, { method: "POST" });
       const body = await res.json();
       if (!res.ok) {
-        setError(body.message ?? "Could not generate summary.");
+        const reached = limitFromErrorBody(body);
+        if (reached) setLimit(reached);
+        else setError(body.message ?? "Could not generate summary.");
         return;
       }
       await load();
@@ -85,6 +91,7 @@ export default function SummariesPage() {
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-semibold">Summaries</h1>
       {error && <p className="text-sm text-destructive">{error}</p>}
+      {limit && <LimitNotice limit={limit} />}
 
       <Card className="relative flex flex-col gap-3 overflow-hidden p-5">
         <span

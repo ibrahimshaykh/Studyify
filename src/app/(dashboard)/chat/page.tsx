@@ -142,7 +142,8 @@ function ChatView() {
     return other && !(otherUsage && isExhausted(otherUsage)) ? other : undefined;
   };
 
-  // The selected model's daily allowance is used up: the input shows the notice (and is locked).
+  // The selected model's daily allowance is used up: the input shows the notice and only sending is blocked
+  // (the model picker stays usable, so picking a model with allowance left re-enables sending).
   const selectedUsage = usage.models?.find((u) => u.modelId === model);
   const allowanceOther = selectedUsage && isExhausted(selectedUsage) ? otherWithRoom(model) : undefined;
   const allowanceNotice =
@@ -216,7 +217,8 @@ function ChatView() {
           onSend={(text) => void chat.send(text)}
           onStop={() => void chat.stop()}
           busy={chat.busy}
-          disabled={chat.loading || !!allowanceNotice}
+          disabled={chat.loading}
+          sendDisabled={!!allowanceNotice}
           models={models.map((m) => ({ id: m.id, label: m.label }))}
           selectedModel={model}
           onModelChange={(id) => isModelId(id) && setModel(id)}

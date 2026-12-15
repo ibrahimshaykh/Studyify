@@ -7,6 +7,7 @@ import { insightsRatelimit } from "@/lib/rate-limit";
 import { getNoteStats, getConversationStats, getSummaryStats, getQuizStats } from "@/lib/analytics/aggregate";
 import { computeStreak } from "@/lib/analytics/streak";
 import { usageRecorder } from "@/lib/usage/usage";
+import { allowanceBlock } from "@/lib/usage/guard";
 
 const INSIGHTS_MODEL = GENERATION_MODEL_ID;
 
@@ -31,6 +32,10 @@ export async function GET() {
   }
 
   await connectDB();
+
+  // The student's daily allowance for the generation model, checked before any provider call.
+  const blocked = await allowanceBlock(userId, INSIGHTS_MODEL);
+  if (blocked) return blocked;
 
   const [notes, conversations, summaries, quizzes] = await Promise.all([
     getNoteStats(userId),

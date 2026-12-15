@@ -113,6 +113,7 @@ export function ChatInput({
   onStop,
   busy,
   disabled = false,
+  sendDisabled = false,
   models,
   selectedModel,
   onModelChange,
@@ -125,6 +126,8 @@ export function ChatInput({
   busy: boolean;
   /** Locks the input for other reasons (e.g. a conversation is loading). */
   disabled?: boolean;
+  /** Blocks only sending (the selected model's daily allowance is used up): typing and the model picker stay usable. */
+  sendDisabled?: boolean;
   models: { id: string; label: string; description?: string }[];
   selectedModel: string;
   onModelChange: (id: string) => void;
@@ -145,7 +148,7 @@ export function ChatInput({
 
   function handleSend() {
     const trimmed = value.trim();
-    if (!trimmed || locked) return;
+    if (!trimmed || locked || sendDisabled) return;
     refocusRef.current = true;
     onSend(trimmed);
     setValue("");
@@ -189,7 +192,7 @@ export function ChatInput({
         ) : (
           <Button
             onClick={handleSend}
-            disabled={disabled}
+            disabled={disabled || sendDisabled}
             className="bg-accent-gradient text-white hover:opacity-90"
           >
             <SendHorizontal aria-hidden="true" className="h-4 w-4" />

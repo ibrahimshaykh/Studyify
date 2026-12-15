@@ -9,6 +9,7 @@ import { summariesRatelimit } from "@/lib/rate-limit";
 import { cleanText } from "@/lib/summaries/text";
 import { generateSummary } from "@/lib/summaries/generate";
 import { usageRecorder } from "@/lib/usage/usage";
+import { allowanceBlock } from "@/lib/usage/guard";
 
 const MAX_TOTAL = 14000 * 6; // SEG_SIZE * MAX_SEGMENTS, matches generate.ts
 
@@ -35,6 +36,10 @@ export async function POST(_request: Request, { params }: RouteContext) {
   }
 
   await connectDB();
+
+  // The student's daily allowance for the generation model, checked before any provider call.
+  const blocked = await allowanceBlock(userId, GENERATION_MODEL_ID);
+  if (blocked) return blocked;
 
   const note = await Note.findById(parsed.data);
   if (!note) {

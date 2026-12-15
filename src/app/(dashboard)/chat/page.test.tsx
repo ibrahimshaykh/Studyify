@@ -208,16 +208,32 @@ describe("Chat page", () => {
       );
     });
 
-    it("used up: the input shows the allowance notice and is locked; switching to the other model unlocks it", async () => {
+    it("used up: the input shows the allowance notice and only Send is blocked; the switch offer re-enables it", async () => {
       serveUsage(usageOf(50_000, 100));
       render(<ChatPage />);
       const notice = await screen.findByText(/^You've used today's allowance for Qwen \(fast responses\)\. It resets at/);
       const status = notice.closest("[role=status]") as HTMLElement;
-      expect(screen.getByLabelText("Message")).toBeDisabled();
+      expect(screen.getByRole("button", { name: /send/i })).toBeDisabled();
+      expect(screen.getByLabelText("Message")).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Model" })).toBeEnabled();
       fireEvent.click(within(status).getByRole("button", { name: "switch to GPT (deeper analysis)" }));
       expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT (deeper analysis)");
-      await waitFor(() => expect(screen.getByLabelText("Message")).toBeEnabled());
+      await waitFor(() => expect(screen.getByRole("button", { name: /send/i })).toBeEnabled());
       expect(screen.queryByText(/today's allowance/)).not.toBeInTheDocument();
+    });
+
+    it("used up: the model picker stays usable; picking the other model re-enables sending", async () => {
+      serveUsage(usageOf(50_000, 100));
+      render(<ChatPage />);
+      await screen.findByText(/^You've used today's allowance for Qwen/);
+      fireEvent.click(screen.getByRole("button", { name: "Model" }));
+      fireEvent.click(screen.getByRole("option", { name: /GPT \(deeper analysis\)/ }));
+      await waitFor(() => expect(screen.getByRole("button", { name: /send/i })).toBeEnabled());
+      expect(screen.queryByText(/today's allowance/)).not.toBeInTheDocument();
+      // Back to the used-up model: sending is blocked again.
+      fireEvent.click(screen.getByRole("button", { name: "Model" }));
+      fireEvent.click(screen.getByRole("option", { name: /Qwen \(fast responses\)/ }));
+      await waitFor(() => expect(screen.getByRole("button", { name: /send/i })).toBeDisabled());
     });
 
     it("no switch offer when the other model is used up too", async () => {

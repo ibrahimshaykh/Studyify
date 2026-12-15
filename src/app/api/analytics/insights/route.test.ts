@@ -7,7 +7,16 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 vi.mock("@/lib/ai-providers", () => ({ chatComplete: vi.fn() }));
 const recorder = vi.fn();
-vi.mock("@/lib/usage/usage", () => ({ usageRecorder: vi.fn(() => recorder) }));
+// Today's fast-model usage; set to 50_000 to exhaust the allowance.
+let fastUsed = 0;
+vi.mock("@/lib/usage/usage", () => ({
+  usageRecorder: vi.fn(() => recorder),
+  studentTimeZone: vi.fn(async () => "UTC"),
+  getUsage: vi.fn(async () => [
+    { modelId: "qwen-3.8-27b", label: "Qwen (fast responses)", used: fastUsed, allowance: 50_000, resetAt: "2099-01-01T00:00:00.000Z" },
+    { modelId: "gpt-oss-120b", label: "GPT (deeper analysis)", used: 0, allowance: 25_000, resetAt: "2099-01-01T00:00:00.000Z" },
+  ]),
+}));
 
 vi.mock("@/lib/analytics/aggregate", () => ({
   getNoteStats: vi.fn(),
@@ -31,6 +40,7 @@ const EMPTY_STATS = { count: 0, daily: [], activeDays: [] };
 
 describe("GET /api/analytics/insights", () => {
   beforeEach(() => {
+    fastUsed = 0;
     vi.clearAllMocks();
     vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
   });
@@ -97,5 +107,15 @@ describe("GET /api/analytics/insights", () => {
 
     const res = await GET();
     expect(res.status).toBe(502);
+  });
+
+  it("blocks with 429 ALLOWANCE_REACHED before any provider call when the generation model's allowance is used up", async () => {
+    fastUsed = 50_000;
+    const res = await GET();
+    expect(res.status).toBe(429);
+    const body = await res.json();
+    expect(body.error).toMatchObject({ code: "ALLOWANCE_REACHED", used: 50_000, allowance: 50_000, resetAt: "2099-01-01T00:00:00.000Z" });
+    expect(body.error.message).toBe("You've used today's allowance for Qwen (fast responses).");
+    expect(chatComplete).not.toHaveBeenCalled();
   });
 });
