@@ -135,6 +135,12 @@ describe("poolTokensPerDay", () => {
     expect(poolTokensPerDay("gpt-oss-120b", ALL)).toBe(400_000 + 150_000 + 30_000);
   });
 
+  it("0 is a valid pool size: the operator can zero out a provider", () => {
+    process.env.POOL_TOKENS_GROQ_FAST = "0";
+    process.env.POOL_TOKENS_GEMINI = "0";
+    expect(poolTokensPerDay("qwen-3.8-27b", ALL)).toBe(100_000);
+  });
+
   it("invalid pool values fall back to the defaults", () => {
     process.env.POOL_TOKENS_GROQ_FAST = "lots";
     process.env.POOL_TOKENS_GEMINI = "-1";
@@ -182,6 +188,19 @@ describe("getDailyAllowances", () => {
     const later = await getDailyAllowances(NOW + 6 * 3_600_000);
     expect(later).toEqual(first);
     expect(distinctMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("concurrent first calls of the day share one computation (in-process pending promise)", async () => {
+    let resolve!: (ids: string[]) => void;
+    distinctMock.mockReturnValue(new Promise<string[]>((r) => (resolve = r)));
+    const calls = [getDailyAllowances(NOW), getDailyAllowances(NOW), getDailyAllowances(NOW)];
+    await Promise.resolve();
+    resolve(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+    const [a, b, c] = await Promise.all(calls);
+    expect(a).toEqual(b);
+    expect(b).toEqual(c);
+    expect(distinctMock).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(redis.mget).mock.calls.length).toBe(1);
   });
 
   it("the in-process memo spares Redis on the same UTC day", async () => {

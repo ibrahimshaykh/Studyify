@@ -7,8 +7,7 @@ import { Quiz } from "@/models/quiz.model";
 import { noteIdParamSchema } from "@/lib/validators/note.schema";
 import { quizzesRatelimit } from "@/lib/rate-limit";
 import { generateQuestions } from "@/lib/quizzes/generate";
-import { usageRecorder } from "@/lib/usage/usage";
-import { allowanceBlock } from "@/lib/usage/guard";
+import { allowanceErrorResponse, generationBudget } from "@/lib/usage/guard";
 import type { Mcq, Saq } from "@/lib/quizzes/sanitize";
 
 const QUIZ_MODEL = GENERATION_MODEL_ID;
@@ -55,9 +54,10 @@ export async function POST(request: Request, { params }: RouteContext) {
 
   await connectDB();
 
-  // The student's daily allowance for the generation model, checked before any provider call.
-  const blocked = await allowanceBlock(userId, QUIZ_MODEL);
-  if (blocked) return blocked;
+  // The student's daily allowance for the generation model: checked before any provider call, and each
+  // call reserves its tokens through the meter (parallel requests can't overrun it).
+  const budget = await generationBudget(userId, QUIZ_MODEL);
+  if (budget.blocked) return budget.blocked;
 
   const note = await Note.findById(parsed.data);
   if (!note) {
@@ -96,12 +96,12 @@ export async function POST(request: Request, { params }: RouteContext) {
 
   const existing = (kind === "mcq" ? quiz.mcqs : quiz.saqs).map((q) => q.question);
 
-  // The generation counts against the student's own daily allowance for the model.
-  const onUsage = usageRecorder(userId, QUIZ_MODEL);
   let more: Awaited<ReturnType<typeof generateQuestions>>;
   try {
-    more = await generateQuestions({ kind, text: source, target, existing, model: QUIZ_MODEL, onUsage });
+    more = await generateQuestions({ kind, text: source, target, existing, model: QUIZ_MODEL, meter: budget.meter });
   } catch (err) {
+    const refused = allowanceErrorResponse(err);
+    if (refused) return refused;
     return NextResponse.json({ message: (err as Error).message || "The AI request failed." }, { status: 502 });
   }
 

@@ -12,14 +12,19 @@ function dateFormatter(timeZone: string): Intl.DateTimeFormat {
   return f;
 }
 
-/** The IANA zone (canonical spelling) when Intl supports it, else "UTC". */
-export function resolveTimeZone(timeZone: unknown): string {
-  if (typeof timeZone !== "string" || !timeZone || timeZone.length > MAX_ZONE_LENGTH) return "UTC";
+/** The IANA zone (canonical spelling) when Intl supports it, else null. */
+export function validTimeZone(timeZone: unknown): string | null {
+  if (typeof timeZone !== "string" || !timeZone || timeZone.length > MAX_ZONE_LENGTH) return null;
   try {
     return dateFormatter(timeZone).resolvedOptions().timeZone;
   } catch {
-    return "UTC";
+    return null;
   }
+}
+
+/** The IANA zone (canonical spelling) when Intl supports it, else "UTC". */
+export function resolveTimeZone(timeZone: unknown): string {
+  return validTimeZone(timeZone) ?? "UTC";
 }
 
 /** "YYYY-MM-DD": the calendar day of `ms` in `timeZone` (a zone from resolveTimeZone). */

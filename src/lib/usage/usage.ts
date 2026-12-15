@@ -1,12 +1,19 @@
 // Per-student daily token usage per chat model, counted in Upstash on the student's local day.
+// Tokens are RESERVED (an upper-bound estimate) before every provider call and reconciled after it,
+// so parallel requests can't all pass a check that only one of them fits under.
 import { MODEL_IDS, MODEL_LABELS, type ModelId } from "@/lib/ai/model-ids";
 import { getDailyAllowances } from "./allowance";
-import { dayKeyOf, nextLocalMidnight, resolveTimeZone } from "./day";
+import { dayKeyOf, nextLocalMidnight, validTimeZone } from "./day";
 import { usageRedis } from "./redis";
-import type { ModelUsage } from "./types";
+import type { ModelUsage, ReserveResult, TokenMeter, UsageLease } from "./types";
 
-const USAGE_TTL_SECONDS = 48 * 3600;
-const TIME_ZONE_TTL_SECONDS = 30 * 86_400;
+/**
+ * Longer than the 50 h during which any calendar day is current somewhere (UTC+14 to UTC-12), so a
+ * day's counter can never expire while some zone could still read it.
+ */
+const USAGE_TTL_SECONDS = 72 * 3600;
+/** A student's zone can change at most once per this long. */
+const TIME_ZONE_CHANGE_MS = 7 * 86_400_000;
 
 const usageKey = (userId: string, modelId: ModelId, dayKey: string) => `usage:${userId}:${modelId}:${dayKey}`;
 const timeZoneKey = (userId: string) => `usage-tz:${userId}`;
@@ -16,28 +23,40 @@ const toCount = (v: unknown): number => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
+type StoredZone = { tz: string; changedAt: number };
+
+function parseZone(raw: unknown): StoredZone | null {
+  // An older entry is a bare zone string: readable, and changeable straight away.
+  if (typeof raw === "string") {
+    const tz = validTimeZone(raw);
+    return tz ? { tz, changedAt: 0 } : null;
+  }
+  const v = raw as Partial<StoredZone> | null;
+  const tz = validTimeZone(v?.tz);
+  return tz && typeof v?.changedAt === "number" && Number.isFinite(v.changedAt) ? { tz, changedAt: v.changedAt } : null;
+}
+
 /**
- * The student's time zone: a supplied zone is validated (else UTC) and remembered for the routes
- * that don't send one (quizzes, summaries, insights); without one, the remembered zone, else UTC.
- * A student switching zones gains at most one partial day, which is accepted.
+ * The student's time zone, kept on the server (no expiry): the first valid zone seen becomes theirs;
+ * a different valid zone is accepted only 7 days or more after the last accepted change, otherwise
+ * ignored. Without a stored zone and without a valid requested one: UTC (nothing stored).
+ * Every day key and reset comes from this zone, so hopping across the date line gains nothing.
  */
-export async function studentTimeZone(userId: string, supplied?: unknown): Promise<string> {
+export async function studentTimeZone(userId: string, requested?: unknown, now: number = Date.now()): Promise<string> {
   const redis = usageRedis();
-  if (supplied !== undefined) {
-    const timeZone = resolveTimeZone(supplied);
-    try {
-      await redis.set(timeZoneKey(userId), timeZone, { ex: TIME_ZONE_TTL_SECONDS });
-    } catch (err) {
-      console.warn("[usage] could not remember the time zone", { error: (err as Error)?.name });
-    }
-    return timeZone;
+  const key = timeZoneKey(userId);
+  const stored = parseZone(await redis.get(key));
+  const wanted = validTimeZone(requested);
+  if (!stored) {
+    if (!wanted) return "UTC";
+    if ((await redis.set(key, { tz: wanted, changedAt: now }, { nx: true })) === "OK") return wanted;
+    return parseZone(await redis.get(key))?.tz ?? "UTC"; // another request stored first: its zone wins
   }
-  try {
-    return resolveTimeZone(await redis.get<string>(timeZoneKey(userId)));
-  } catch (err) {
-    console.warn("[usage] could not read the time zone", { error: (err as Error)?.name });
-    return "UTC";
+  if (wanted && wanted !== stored.tz && now - stored.changedAt >= TIME_ZONE_CHANGE_MS) {
+    await redis.set(key, { tz: wanted, changedAt: now });
+    return wanted;
   }
+  return stored.tz;
 }
 
 /** Both models' usage today (the student's local day) for this student only. */
@@ -52,44 +71,104 @@ export async function getUsage(userId: string, timeZone: string, now: number = D
     modelId,
     label: MODEL_LABELS[modelId],
     used: toCount(used[i]),
-    allowance: allowances[modelId].allowance,
+    allowance: allowances[modelId]?.allowance ?? 0,
     resetAt,
   }));
 }
 
-/** Adds `tokens` to today's counter for the model; returns the model's usage after it (null when nothing was charged). */
-export async function chargeUsage(
+/** INCRBY (may be negative) and EXPIRE in one MULTI/EXEC; returns the new total. */
+async function addTokens(key: string, tokens: number): Promise<number> {
+  const [total] = await usageRedis().multi().incrby(key, tokens).expire(key, USAGE_TTL_SECONDS).exec<[number, number]>();
+  return Number(total);
+}
+
+const wholeTokens = (n: number) => (Number.isFinite(n) && n > 0 ? Math.ceil(n) : 0);
+
+/**
+ * Reserves `estimate` tokens (an upper bound for the call) on the student's day for the model. If the
+ * new total exceeds the allowance, the estimate is taken back and the reservation refused; a model
+ * without an allowance entry is refused too (fail closed). The lease must then be settled exactly
+ * once: `commit(actual)` reconciles by (actual - estimate), `release()` returns the whole estimate.
+ * Settling never throws (a failure is logged).
+ */
+export async function reserveUsage(
   userId: string,
   modelId: ModelId,
-  tokens: number,
+  estimate: number,
   timeZone: string,
   now: number = Date.now(),
-): Promise<ModelUsage | null> {
-  if (!Number.isFinite(tokens) || tokens <= 0) return null;
+): Promise<ReserveResult> {
+  const reserved = wholeTokens(estimate);
   const key = usageKey(userId, modelId, dayKeyOf(now, timeZone));
-  const redis = usageRedis();
-  const used = await redis.incrby(key, Math.ceil(tokens));
-  await redis.expire(key, USAGE_TTL_SECONDS);
-  const allowances = await getDailyAllowances(now);
-  return {
+  const resetAt = nextLocalMidnight(now, timeZone);
+  const allowance = (await getDailyAllowances(now))[modelId]?.allowance;
+  const snapshot = (used: number): ModelUsage => ({
     modelId,
     label: MODEL_LABELS[modelId],
-    used,
-    allowance: allowances[modelId].allowance,
-    resetAt: nextLocalMidnight(now, timeZone),
+    used: Math.max(0, used),
+    allowance: allowance ?? 0,
+    resetAt,
+  });
+  if (!allowance || allowance <= 0) return { ok: false, usage: snapshot(0) };
+
+  const total = await addTokens(key, reserved);
+  if (total > allowance) {
+    await addTokens(key, -reserved);
+    return { ok: false, usage: snapshot(total - reserved) };
+  }
+
+  let settled = false;
+  const settle = async (delta: number): Promise<ModelUsage | null> => {
+    try {
+      return snapshot(await addTokens(key, delta));
+    } catch (err) {
+      console.error("[usage] failed to settle a token reservation", { modelId, error: (err as Error)?.name });
+      return null;
+    }
   };
+  const lease: UsageLease = {
+    reserved,
+    async commit(actualTokens) {
+      if (settled) return null;
+      settled = true;
+      return settle(wholeTokens(actualTokens) - reserved);
+    },
+    async release() {
+      if (settled) return;
+      settled = true;
+      await settle(-reserved);
+    },
+  };
+  return { ok: true, lease, usage: snapshot(total) };
 }
 
 /**
- * A charge callback for AI work done on the student's behalf outside chat (quizzes, summaries,
- * insights), on their remembered local day. Never throws: a failed charge is only logged.
+ * A TokenMeter for one student and model (generation features, the router): each `reserve` goes
+ * through reserveUsage; `onCommit` receives the usage after each committed call.
  */
-export function usageRecorder(userId: string, modelId: ModelId): (tokens: number) => Promise<void> {
-  return async (tokens) => {
-    try {
-      await chargeUsage(userId, modelId, tokens, await studentTimeZone(userId));
-    } catch (err) {
-      console.error("[usage] failed to record usage", { modelId, error: (err as Error)?.name });
-    }
+export function usageMeter(
+  userId: string,
+  modelId: ModelId,
+  timeZone: string,
+  onCommit?: (usage: ModelUsage) => void,
+): TokenMeter {
+  return {
+    async reserve(estimate) {
+      const result = await reserveUsage(userId, modelId, estimate, timeZone);
+      if (!result.ok || !onCommit) return result;
+      const { lease } = result;
+      return {
+        ...result,
+        lease: {
+          reserved: lease.reserved,
+          release: () => lease.release(),
+          async commit(actual) {
+            const after = await lease.commit(actual);
+            if (after) onCommit(after);
+            return after;
+          },
+        },
+      };
+    },
   };
 }

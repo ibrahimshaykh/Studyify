@@ -1,7 +1,8 @@
 import { generateText, Output } from "ai";
 import { z } from "zod";
-import { getChatModel, ROUTER_MODEL_ID } from "@/lib/ai/models";
+import { AiChainError, AiNotConfiguredError, getChatModel, ROUTER_MODEL_ID } from "@/lib/ai/models";
 import { tokensUsed } from "@/lib/usage/tokens";
+import { AllowanceExceededError, type TokenMeter, type UsageLease } from "@/lib/usage/types";
 
 export type Intent = "chitchat" | "followup" | "search";
 export type HistoryTurn = { role: "user" | "assistant"; text: string };
@@ -60,36 +61,65 @@ const CLASSIFIER_INSTRUCTIONS = [
   "For follow-ups, rewrite the message using the conversation so it makes sense on its own, in the user's language.",
 ].join("\n");
 
-/** Receives the tokens a router call used (the student's fast-model allowance pays for it). */
-export type UsageCallback = (tokens: number) => void | Promise<void>;
+/** Output cap for the classifier (low-effort reasoning + a small JSON verdict); also bounds its token reservation. */
+export const ROUTER_MAX_OUTPUT_TOKENS = 1000;
 
-/** Classify with the router model. Throws on failure; honours `signal`. */
+/**
+ * Classify with the router model. Throws on failure; honours `signal`. With a `meter` (the student's
+ * fast-model allowance), prompt chars / 4 + ROUTER_MAX_OUTPUT_TOKENS is reserved first (refused: throws,
+ * no model call), then reconciled to the reported tokens; a failure after the request was sent
+ * (timeout, unusable output) keeps the estimate, and only "no provider answered" releases it.
+ */
 export async function classifyWithModel(
   input: RouterInput,
   signal?: AbortSignal,
-  onUsage?: UsageCallback,
+  meter?: TokenMeter,
 ): Promise<Classification> {
   const turns = input.history
     .slice(-MAX_HISTORY_TURNS)
     .map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.text.slice(0, MAX_TURN_CHARS)}`)
     .join("\n");
   const prompt = `Conversation so far:\n${turns || "(none)"}\n\nNew message:\n${input.message}`;
-  const { output, usage, text } = await generateText({
-    model: getChatModel(ROUTER_MODEL_ID),
-    instructions: CLASSIFIER_INSTRUCTIONS,
-    prompt,
-    output: Output.object({ schema: classifierSchema }),
-    temperature: 0,
-    abortSignal: signal,
-  });
-  await onUsage?.(tokensUsed(usage, CLASSIFIER_INSTRUCTIONS.length + prompt.length + text.length));
-  return output;
+  const promptChars = CLASSIFIER_INSTRUCTIONS.length + prompt.length;
+  let lease: UsageLease | undefined;
+  if (meter) {
+    const reserved = await meter.reserve(Math.ceil(promptChars / 4) + ROUTER_MAX_OUTPUT_TOKENS);
+    if (!reserved.ok) throw new AllowanceExceededError(reserved.usage);
+    lease = reserved.lease;
+  }
+  try {
+    const result = await generateText({
+      model: getChatModel(ROUTER_MODEL_ID),
+      instructions: CLASSIFIER_INSTRUCTIONS,
+      prompt,
+      output: Output.object({ schema: classifierSchema }),
+      temperature: 0,
+      maxOutputTokens: ROUTER_MAX_OUTPUT_TOKENS,
+      abortSignal: signal,
+    });
+    await lease?.commit(tokensUsed(result.usage, promptChars + result.text.length));
+    return result.output;
+  } catch (err) {
+    if (noProviderAnswered(err)) await lease?.release();
+    else await lease?.commit(lease.reserved);
+    throw err;
+  }
+}
+
+/**
+ * True when the router call got no answer from any provider: not configured, or an HTTP error
+ * response (possibly inside the SDK's RetryError). Timeouts and unusable output return false.
+ */
+function noProviderAnswered(err: unknown): boolean {
+  if (err instanceof AiChainError || err instanceof AiNotConfiguredError) return true;
+  const inner = (err as { lastError?: unknown } | null)?.lastError ?? err;
+  return typeof (inner as { statusCode?: unknown } | null)?.statusCode === "number";
 }
 
 /** Decide whether to skip retrieval (chitchat), and rewrite follow-ups into standalone search queries. */
 export async function routeQuery(
   input: RouterInput,
-  deps: { classify?: typeof classifyWithModel; timeoutMs?: number; onUsage?: UsageCallback } = {},
+  deps: { classify?: typeof classifyWithModel; timeoutMs?: number; meter?: TokenMeter } = {},
 ): Promise<{ intent: Intent; query: string }> {
   const { message, history } = input;
   if (isHeuristicChitchat(message)) return { intent: "chitchat", query: message };
@@ -99,7 +129,7 @@ export async function routeQuery(
   const signal = AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   try {
     const raw = await Promise.race([
-      classify(input, signal, deps.onUsage),
+      classify(input, signal, deps.meter),
       new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
     ]);
     const parsed = classifierSchema.safeParse(raw);

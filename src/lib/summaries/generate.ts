@@ -1,5 +1,6 @@
 import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { chatComplete } from "@/lib/ai-providers";
+import type { TokenMeter } from "@/lib/usage/types";
 import { splitSegments } from "./text";
 
 const SINGLE_PASS_CHARS = 18000; // short docs are summarized in one shot
@@ -52,15 +53,15 @@ function combinePrompt(noteBlocks: string): string {
 
 // Summarize the whole document. Short docs → one pass. Long docs → map-reduce:
 // summarize each part, then combine the parts into one clean summary.
-// `onUsage` receives each call's tokens (the student's daily allowance).
+// `meter`: the student's daily allowance; each call reserves its tokens first (see chatComplete).
 export async function generateSummary(
   fullText: string,
-  { onUsage }: { onUsage?: (tokens: number) => void | Promise<void> } = {}
+  { meter }: { meter?: TokenMeter } = {}
 ): Promise<string> {
   if (fullText.length <= SINGLE_PASS_CHARS) {
     return chatComplete(GENERATION_MODEL_ID, [{ role: "user", content: finalPrompt(fullText) }], {
       system: SUMMARY_SYSTEM,
-      onUsage,
+      meter,
     });
   }
 
@@ -71,7 +72,7 @@ export async function generateSummary(
       const part = await chatComplete(
         GENERATION_MODEL_ID,
         [{ role: "user", content: segmentPrompt(segments[i], i + 1, segments.length) }],
-        { system: SUMMARY_SYSTEM, maxTokens: 1300, onUsage }
+        { system: SUMMARY_SYSTEM, maxTokens: 1300, meter }
       );
       partials.push(`### Part ${i + 1}\n${part}`);
     } catch (err) {
@@ -82,6 +83,6 @@ export async function generateSummary(
 
   return chatComplete(GENERATION_MODEL_ID, [{ role: "user", content: combinePrompt(partials.join("\n\n")) }], {
     system: SUMMARY_SYSTEM,
-    onUsage,
+    meter,
   });
 }

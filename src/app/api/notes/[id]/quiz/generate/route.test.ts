@@ -6,11 +6,11 @@ vi.mock("@/lib/rate-limit", () => ({
   quizzesRatelimit: { limit: vi.fn().mockResolvedValue({ success: true }) },
 }));
 vi.mock("@/lib/quizzes/generate", () => ({ generateQuestions: vi.fn() }));
-const recorder = vi.fn();
+const meter = { reserve: vi.fn() };
 // Today's fast-model usage; set to 50_000 to exhaust the allowance.
 let fastUsed = 0;
 vi.mock("@/lib/usage/usage", () => ({
-  usageRecorder: vi.fn(() => recorder),
+  usageMeter: vi.fn(() => meter),
   studentTimeZone: vi.fn(async () => "UTC"),
   getUsage: vi.fn(async () => [
     { modelId: "qwen-3.8-27b", label: "Qwen (fast responses)", used: fastUsed, allowance: 50_000, resetAt: "2099-01-01T00:00:00.000Z" },
@@ -28,6 +28,7 @@ vi.mock("@/models/quiz.model", () => ({
 }));
 
 import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
+import { AllowanceExceededError } from "@/lib/usage/types";
 import { auth } from "@clerk/nextjs/server";
 import { generateQuestions } from "@/lib/quizzes/generate";
 import { POST } from "./route";
@@ -116,9 +117,9 @@ describe("POST /api/notes/[id]/quiz/generate", () => {
       expect.anything()
     );
     // The tokens count against the caller's own allowance for the model used.
-    const { usageRecorder } = await import("@/lib/usage/usage");
-    expect(usageRecorder).toHaveBeenCalledWith("user_123", GENERATION_MODEL_ID);
-    expect(vi.mocked(generateQuestions).mock.calls[0][0].onUsage).toBe(recorder);
+    const { usageMeter } = await import("@/lib/usage/usage");
+    expect(usageMeter).toHaveBeenCalledWith("user_123", GENERATION_MODEL_ID, "UTC");
+    expect(vi.mocked(generateQuestions).mock.calls[0][0].meter).toBe(meter);
   });
 
   it("returns 429 when rate limited", async () => {
@@ -136,5 +137,15 @@ describe("POST /api/notes/[id]/quiz/generate", () => {
     expect(body.error).toMatchObject({ code: "ALLOWANCE_REACHED", used: 50_000, allowance: 50_000, resetAt: "2099-01-01T00:00:00.000Z" });
     expect(body.error.message).toBe("You've used today's allowance for Qwen (fast responses).");
     expect(generateQuestions).not.toHaveBeenCalled();
+  });
+
+  it("a reservation refused mid-way (parallel requests) is a 429 ALLOWANCE_REACHED, not a 502", async () => {
+    findByIdMock.mockResolvedValue({ userId: "user_123", status: "ready", extractedText: "Real content. ".repeat(60) });
+    vi.mocked(generateQuestions).mockRejectedValue(new Error("You've used today's allowance for Qwen (fast responses).", {
+      cause: new AllowanceExceededError({ modelId: "qwen-3.8-27b", label: "Qwen (fast responses)", used: 48_000, allowance: 50_000, resetAt: "2099-01-01T00:00:00.000Z" }),
+    }));
+    const res = await POST(req({ types: ["mcq"] }), ctx("507f1f77bcf86cd799439011"));
+    expect(res.status).toBe(429);
+    expect((await res.json()).error).toMatchObject({ code: "ALLOWANCE_REACHED", used: 48_000, allowance: 50_000 });
   });
 });

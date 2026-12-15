@@ -9,6 +9,7 @@ import {
   type ModelId,
 } from "./ai/models";
 import { tokensUsed } from "./usage/tokens";
+import { AllowanceExceededError, type TokenMeter, type UsageLease } from "./usage/types";
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type ModelInfo = { id: string; label: string; description?: string; provider: string; available: boolean };
@@ -71,7 +72,9 @@ class AiUserError extends Error {}
  * to user-facing text. Never returns raw provider text.
  */
 export function toUserMessage(err: unknown): string {
-  if (err instanceof AiNotConfiguredError || err instanceof AiUserError) return err.message;
+  if (err instanceof AiNotConfiguredError || err instanceof AiUserError || err instanceof AllowanceExceededError) {
+    return err.message;
+  }
   if (err instanceof AiChainError) {
     if (err.kind === "rate-limit") return limitMessage(err);
     if (err.kind === "unavailable") return MSG_KEY;
@@ -91,11 +94,15 @@ export type ChatCompleteOptions = {
   maxTokens?: number;
   responseFormat?: { type: "json_object" };
   /**
-   * Called with the tokens the call used (the answering provider's reported total, else an estimate),
-   * so work done for a student counts against their daily allowance. Not called when no provider answered.
+   * The student's daily allowance: an upper bound (prompt chars / 4 + maxTokens) is reserved before the
+   * call and reconciled to the answering provider's reported tokens after it; released when no provider
+   * answered. A refused reservation throws the allowance message (cause: AllowanceExceededError).
    */
-  onUsage?: (tokens: number) => void | Promise<void>;
+  meter?: TokenMeter;
 };
+
+/** Output-token assumption for the reservation when the caller sets no maxTokens. */
+const DEFAULT_OUTPUT_ESTIMATE = 4096;
 
 export async function chatComplete(
   modelId: string,
@@ -114,18 +121,33 @@ export async function chatComplete(
       });
     }
     const instructions = options.system || SYSTEM_PROMPT;
-    const { text, usage } = await generateText({
-      model,
-      instructions,
-      messages,
-      temperature: options.temperature,
-      maxOutputTokens: options.maxTokens,
-      maxRetries: 1,
-    });
-    if (options.onUsage) {
-      const chars = instructions.length + messages.reduce((n, m) => n + m.content.length, 0) + text.length;
-      await options.onUsage(tokensUsed(usage, chars));
+    const promptChars = instructions.length + messages.reduce((n, m) => n + m.content.length, 0);
+    let lease: UsageLease | undefined;
+    if (options.meter) {
+      const reserved = await options.meter.reserve(
+        Math.ceil(promptChars / 4) + (options.maxTokens ?? DEFAULT_OUTPUT_ESTIMATE),
+      );
+      if (!reserved.ok) throw new AllowanceExceededError(reserved.usage);
+      lease = reserved.lease;
     }
+    let result;
+    try {
+      result = await generateText({
+        model,
+        instructions,
+        messages,
+        temperature: options.temperature,
+        maxOutputTokens: options.maxTokens,
+        maxRetries: 1,
+      });
+    } catch (err) {
+      // No provider answered: nothing was used. Anything else reached a provider: the estimate stands.
+      if (err instanceof AiChainError || err instanceof AiNotConfiguredError) await lease?.release();
+      else await lease?.commit(lease.reserved);
+      throw err;
+    }
+    const { text, usage } = result;
+    await lease?.commit(tokensUsed(usage, promptChars + text.length));
     if (!text) throw new AiUserError(MSG_EMPTY);
     return text;
   } catch (err) {

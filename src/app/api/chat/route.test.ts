@@ -9,7 +9,7 @@ vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/rate-limit", () => ({ chatRatelimit: { limit: vi.fn() } }));
 vi.mock("@/lib/rag/router", () => ({ routeQuery: vi.fn() }));
-vi.mock("@/lib/usage/usage", () => ({ getUsage: vi.fn(), chargeUsage: vi.fn(), studentTimeZone: vi.fn() }));
+vi.mock("@/lib/usage/usage", () => ({ getUsage: vi.fn(), reserveUsage: vi.fn(), usageMeter: vi.fn(), studentTimeZone: vi.fn() }));
 vi.mock("@/lib/rag/retrieve", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/rag/retrieve")>();
   return { RetrievalUnavailableError: real.RetrievalUnavailableError, retrieveWithTexts: vi.fn(), listNoteTitles: vi.fn() };
@@ -31,8 +31,8 @@ vi.mock("@/lib/chat/persistence", async (importOriginal) => {
 import { auth } from "@clerk/nextjs/server";
 import { chatRatelimit } from "@/lib/rate-limit";
 import { routeQuery } from "@/lib/rag/router";
-import { chargeUsage, getUsage, studentTimeZone } from "@/lib/usage/usage";
-import type { ModelUsage } from "@/lib/usage/types";
+import { getUsage, reserveUsage, studentTimeZone, usageMeter } from "@/lib/usage/usage";
+import type { ModelUsage, ReserveResult } from "@/lib/usage/types";
 import { retrieveWithTexts, listNoteTitles, RetrievalUnavailableError } from "@/lib/rag/retrieve";
 import {
   ConversationNotFoundError,
@@ -175,10 +175,29 @@ beforeEach(() => {
   installModel(async () => ({ stream: convertArrayToReadableStream(textParts(DELTAS)) }));
   vi.mocked(studentTimeZone).mockImplementation(async (_userId, tz) => (typeof tz === "string" ? tz : "UTC"));
   vi.mocked(getUsage).mockResolvedValue([fastUsage(0), deepUsage(0)]);
-  vi.mocked(chargeUsage).mockImplementation(async (_userId, modelId, tokens) =>
-    modelId === "qwen-3.8-27b" ? fastUsage(tokens) : deepUsage(tokens),
-  );
+  vi.mocked(reserveUsage).mockImplementation(async (_userId, modelId, estimate) => grantedLease(modelId, estimate));
+  vi.mocked(usageMeter).mockImplementation((_userId, modelId, _tz, onCommit) => ({
+    reserve: async (estimate) => grantedLease(modelId, estimate, onCommit),
+  }));
 });
+
+/** The leases handed out this test, for assertions on how each reservation was settled. */
+let leases: { modelId: string; estimate: number; commit: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn> }[] = [];
+beforeEach(() => {
+  leases = [];
+});
+/** A granted reservation whose commit reports `used` = the committed tokens (as if nothing was used before). */
+function grantedLease(modelId: string, estimate: number, onCommit?: (u: ModelUsage) => void): ReserveResult {
+  const snap = (used: number) => (modelId === "qwen-3.8-27b" ? fastUsage(used) : deepUsage(used));
+  const commit = vi.fn(async (actual: number) => {
+    const after = snap(actual);
+    onCommit?.(after);
+    return after;
+  });
+  const release = vi.fn(async () => {});
+  leases.push({ modelId, estimate, commit, release });
+  return { ok: true, usage: snap(estimate), lease: { reserved: estimate, commit, release } };
+}
 
 afterEach(() => {
   __setModelFactoryForTests(null);
@@ -310,7 +329,7 @@ describe("POST /api/chat - streaming", () => {
         { role: "user", text: "Earlier question" },
         { role: "assistant", text: "Earlier answer" },
       ],
-    }, { onUsage: expect.any(Function) });
+    }, { meter: expect.anything() });
   });
 
   it("chitchat: retrieve not called, citations [], no not-found rule, no context message", async () => {
@@ -685,8 +704,9 @@ describe("POST /api/chat - daily token allowance", () => {
       ]),
     }));
   }
+  const replyLease = (modelId = "qwen-3.8-27b") => leases.find((l) => l.modelId === modelId)!;
 
-  it("blocked before any provider call when the selected model's allowance is used: 429 ALLOWANCE_REACHED, nothing saved", async () => {
+  it("blocked before any provider call when the selected model's allowance is used: 429 ALLOWANCE_REACHED, nothing saved or reserved", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-15T15:00:00Z"));
     try {
@@ -714,8 +734,17 @@ describe("POST /api/chat - daily token allowance", () => {
     expect(routeQuery).not.toHaveBeenCalled();
     expect(getOrCreateConversation).not.toHaveBeenCalled();
     expect(saveUserMessage).not.toHaveBeenCalled();
-    expect(chargeUsage).not.toHaveBeenCalled();
+    expect(reserveUsage).not.toHaveBeenCalled();
     expect(getUsage).toHaveBeenCalledWith(USER, "Asia/Karachi");
+  });
+
+  it("fails closed (503) when the selected model's usage entry is missing", async () => {
+    vi.mocked(getUsage).mockResolvedValue([deepUsage(0)]);
+    const res = await POST(req(body()));
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.code).toBe("USAGE_UNAVAILABLE");
+    expect(doStream).not.toHaveBeenCalled();
+    expect(routeQuery).not.toHaveBeenCalled();
   });
 
   it("the other model still answers when only one allowance is used up", async () => {
@@ -732,13 +761,13 @@ describe("POST /api/chat - daily token allowance", () => {
     expect((await res.json()).error.alternative).toBeUndefined();
   });
 
-  it("uses the caller's validated time zone (sent in the body; remembered otherwise) and only the caller's usage", async () => {
-    await readAll(await POST(req(body({ timeZone: "America/New_York" }))));
-    expect(studentTimeZone).toHaveBeenCalledWith(USER, "America/New_York");
-    expect(getUsage).toHaveBeenCalledWith(USER, "America/New_York");
-    vi.mocked(studentTimeZone).mockClear();
-    await readAll(await POST(req(body())));
-    expect(studentTimeZone).toHaveBeenCalledWith(USER, undefined);
+  it("uses the student's server-stored zone (the requested one only goes through studentTimeZone's rules)", async () => {
+    vi.mocked(studentTimeZone).mockResolvedValue("Pacific/Kiritimati");
+    await readAll(await POST(req(body({ timeZone: "Etc/GMT+12" }))));
+    expect(studentTimeZone).toHaveBeenCalledWith(USER, "Etc/GMT+12");
+    expect(getUsage).toHaveBeenCalledWith(USER, "Pacific/Kiritimati");
+    expect(reserveUsage).toHaveBeenCalledWith(USER, "qwen-3.8-27b", expect.any(Number), "Pacific/Kiritimati");
+    expect(usageMeter).toHaveBeenCalledWith(USER, "qwen-3.8-27b", "Pacific/Kiritimati", expect.any(Function));
   });
 
   it("a client can't send its own usage or allowance numbers (strict schema)", async () => {
@@ -747,23 +776,37 @@ describe("POST /api/chat - daily token allowance", () => {
     expect(getUsage).not.toHaveBeenCalled();
   });
 
-  it("after the reply: INCRBY with the result's totalTokens (reasoning included) and a transient data-usage part", async () => {
+  it("reserves an upper bound (prompt chars / 4 + max output) before the model call, then reconciles to totalTokens", async () => {
     modelWithUsage(1_800, 700, 400);
+    vi.mocked(reserveUsage).mockImplementation(async (_u, modelId, estimate) => {
+      expect(doStream).not.toHaveBeenCalled(); // reserved first
+      return grantedLease(modelId, estimate);
+    });
     const { chunks } = await readAll(await POST(req(body({ model: "gpt-oss-120b", timeZone: "Asia/Karachi" }))));
-    expect(chargeUsage).toHaveBeenCalledWith(USER, "gpt-oss-120b", 2_500, "Asia/Karachi");
-    const usage = chunks.filter((c) => c.type === "data-usage");
-    expect(usage).toEqual([{ type: "data-usage", data: deepUsage(2_500), transient: true }]);
+    const lease = replyLease("gpt-oss-120b");
+    expect(lease.estimate).toBeGreaterThan(2000); // 2000 max output + the prompt
+    expect(lease.commit).toHaveBeenCalledWith(2_500);
+    expect(lease.release).not.toHaveBeenCalled();
+    expect(chunks.filter((c) => c.type === "data-usage")).toEqual([{ type: "data-usage", data: deepUsage(2_500), transient: true }]);
+  });
+
+  it("a reservation refused (parallel requests used the room): 429 before the model call, with the other model offered", async () => {
+    vi.mocked(getUsage).mockResolvedValue([fastUsage(48_000), deepUsage(0)]);
+    vi.mocked(reserveUsage).mockResolvedValue({ ok: false, usage: fastUsage(48_000) });
+    const res = await POST(req(body()));
+    expect(res.status).toBe(429);
+    const err = (await res.json()).error;
+    expect(err).toMatchObject({ code: "ALLOWANCE_REACHED", used: 48_000, alternative: { modelId: "gpt-oss-120b" } });
+    expect(doStream).not.toHaveBeenCalled();
   });
 
   it("a reply that crosses the allowance finishes and is counted; the next request is blocked", async () => {
     vi.mocked(getUsage).mockResolvedValue([fastUsage(49_900), deepUsage(0)]);
-    vi.mocked(chargeUsage).mockResolvedValue(fastUsage(50_400));
     modelWithUsage(300, 200);
     const { chunks } = await readAll(await POST(req(body())));
     const text = chunks.filter((c) => c.type === "text-delta").map((c) => c.delta).join("");
     expect(text).toBe("Mitosis is cell division.");
-    expect(chargeUsage).toHaveBeenCalledWith(USER, "qwen-3.8-27b", 500, "UTC");
-    expect(chunks.find((c) => c.type === "data-usage")?.data).toEqual(fastUsage(50_400));
+    expect(replyLease().commit).toHaveBeenCalledWith(500);
 
     vi.mocked(getUsage).mockResolvedValue([fastUsage(50_400), deepUsage(0)]);
     doStream.mockClear();
@@ -772,19 +815,22 @@ describe("POST /api/chat - daily token allowance", () => {
     expect(doStream).not.toHaveBeenCalled();
   });
 
-  it("router tokens count against the fast model, whichever model answers", async () => {
+  it("the router reserves on the fast model's meter, whichever model answers; both meters move", async () => {
     vi.mocked(routeQuery).mockImplementation(async (input, deps) => {
-      await deps?.onUsage?.(120);
+      const r = await deps!.meter!.reserve(600);
+      if (r.ok) await r.lease.commit(120);
       return { intent: "search", query: input.message };
     });
     const { chunks } = await readAll(await POST(req(body({ model: "gpt-oss-120b" }))));
-    expect(chargeUsage).toHaveBeenCalledWith(USER, "qwen-3.8-27b", 120, "UTC");
-    // Both meters move: the fast one (router) and the chosen one (the reply).
-    const models = chunks.filter((c) => c.type === "data-usage").map((c) => (c.data as ModelUsage).modelId);
-    expect(models.sort()).toEqual(["gpt-oss-120b", "qwen-3.8-27b"]);
+    expect(usageMeter).toHaveBeenCalledWith(USER, "qwen-3.8-27b", "UTC", expect.any(Function));
+    const router = leases.find((l) => l.modelId === "qwen-3.8-27b")!;
+    expect(router.estimate).toBe(600);
+    expect(router.commit).toHaveBeenCalledWith(120);
+    const usage = chunks.filter((c) => c.type === "data-usage").map((c) => c.data as ModelUsage);
+    expect(usage).toEqual([fastUsage(120), deepUsage(2)]);
   });
 
-  it("an aborted reply is still charged (an estimate from the prompt and the text so far)", async () => {
+  it("an aborted reply reconciles with the chars / 4 estimate of the prompt and the text so far", async () => {
     installModel(async ({ abortSignal }) => ({
       stream: new ReadableStream<LanguageModelV4StreamPart>({
         async start(controller) {
@@ -807,28 +853,33 @@ describe("POST /api/chat - daily token allowance", () => {
     }
     ac.abort();
     await reader.cancel().catch(() => {});
-    await vi.waitFor(() => expect(chargeUsage).toHaveBeenCalledTimes(1));
-    const [, modelId, tokens] = vi.mocked(chargeUsage).mock.calls[0];
-    expect(modelId).toBe("qwen-3.8-27b");
+    const lease = replyLease();
+    await vi.waitFor(() => expect(lease.commit).toHaveBeenCalledTimes(1));
+    const [tokens] = lease.commit.mock.calls[0];
     expect(tokens).toBeGreaterThan(100); // 400 output chars + the prompt
+    expect(tokens).toBeLessThan(lease.estimate); // well under the 2000-token output bound
+    expect(lease.release).not.toHaveBeenCalled();
   });
 
-  it("a provider failure before any output charges nothing", async () => {
+  it("a provider failure before any output releases the whole reservation", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     installModel(async () => {
       throw new Error("down");
     });
     await readAll(await POST(req(body())));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(chargeUsage).not.toHaveBeenCalled();
+    const lease = replyLease();
+    await vi.waitFor(() => expect(lease.release).toHaveBeenCalledTimes(1));
+    expect(lease.commit).not.toHaveBeenCalled();
   });
 
-  it("a failed charge is logged and never breaks the reply", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(chargeUsage).mockRejectedValue(new Error("upstash down"));
+  it("a failed reconcile (commit null) never breaks the reply; no data-usage part", async () => {
+    vi.mocked(reserveUsage).mockImplementation(async (_u, modelId, estimate) => {
+      const granted = grantedLease(modelId, estimate);
+      if (granted.ok) granted.lease.commit = vi.fn(async () => null);
+      return granted;
+    });
     const { chunks } = await readAll(await POST(req(body())));
     expect(chunks.some((c) => c.type === "error")).toBe(false);
     expect(chunks.some((c) => c.type === "data-usage")).toBe(false);
-    expect(error).toHaveBeenCalled();
   });
 });
-

@@ -3,10 +3,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/usage/usage", () => ({ getUsage: vi.fn(), studentTimeZone: vi.fn() }));
+vi.mock("@/lib/rate-limit", () => ({ usageRatelimit: { limit: vi.fn() } }));
 
 import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
 import { getUsage, studentTimeZone } from "@/lib/usage/usage";
+import { usageRatelimit } from "@/lib/rate-limit";
 import { GET } from "./route";
 
 const MODELS = [
@@ -21,6 +23,7 @@ beforeEach(() => {
   vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
   vi.mocked(studentTimeZone).mockImplementation(async (_u, tz) => (typeof tz === "string" ? tz : "UTC"));
   vi.mocked(getUsage).mockResolvedValue(MODELS as never);
+  vi.mocked(usageRatelimit.limit).mockResolvedValue({ success: true } as never);
 });
 
 describe("GET /api/chat/usage", () => {
@@ -39,6 +42,23 @@ describe("GET /api/chat/usage", () => {
     expect(connectDB).toHaveBeenCalled();
     expect(studentTimeZone).toHaveBeenCalledWith("user_123", "Asia/Karachi");
     expect(getUsage).toHaveBeenCalledWith("user_123", "Asia/Karachi");
+  });
+
+  it("rate limited per user: 429 RATE_LIMITED, nothing read or stored", async () => {
+    vi.mocked(usageRatelimit.limit).mockResolvedValue({ success: false, reset: Date.now() + 30_000 } as never);
+    const res = await get("?timeZone=UTC");
+    expect(res.status).toBe(429);
+    expect((await res.json()).error.code).toBe("RATE_LIMITED");
+    expect(usageRatelimit.limit).toHaveBeenCalledWith("user_123");
+    expect(studentTimeZone).not.toHaveBeenCalled();
+    expect(getUsage).not.toHaveBeenCalled();
+  });
+
+  it("the requested zone only goes through the stored-zone rule; the answer uses the stored zone", async () => {
+    vi.mocked(studentTimeZone).mockResolvedValue("Pacific/Kiritimati");
+    await get("?timeZone=Etc%2FGMT%2B12");
+    expect(studentTimeZone).toHaveBeenCalledWith("user_123", "Etc/GMT+12");
+    expect(getUsage).toHaveBeenCalledWith("user_123", "Pacific/Kiritimati");
   });
 
   it("the user id comes from Clerk, never from the query", async () => {

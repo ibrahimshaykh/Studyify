@@ -49,3 +49,7 @@ export const insightsRatelimit = createLazyRatelimit("ratelimit:insights", 20, "
 // 10 URL notes per hour per user — each one triggers an outbound page fetch
 // during ingestion.
 export const urlNotesRatelimit = createLazyRatelimit("ratelimit:url-notes", 10, "1 h");
+
+// 60 usage reads per minute per user -- the chat meter reads it on mount and after resets; this only
+// stops a script from hammering Redis (and the stored-zone check) through it.
+export const usageRatelimit = createLazyRatelimit("ratelimit:usage", 60, "1 m");

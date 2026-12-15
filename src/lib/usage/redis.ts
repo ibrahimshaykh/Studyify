@@ -1,7 +1,7 @@
 import { Redis } from "@upstash/redis";
 
 /** The Upstash commands the allowance and usage code uses. */
-export type UsageRedis = Pick<Redis, "get" | "mget" | "set" | "incrby" | "expire">;
+export type UsageRedis = Pick<Redis, "get" | "mget" | "set" | "incrby" | "expire" | "multi">;
 
 let client: UsageRedis | null = null;
 

@@ -15,7 +15,7 @@ import { chatRatelimit } from "@/lib/rate-limit";
 import { allowanceReachedResponse, rateLimitedResponse } from "@/lib/rate-limited";
 import { chatRequestSchema, type ChatRequest } from "@/lib/validators/chat.schema";
 import { AiChainError, AiNotConfiguredError, getChatModel } from "@/lib/ai/models";
-import { DEFAULT_MODEL_ID, MODEL_LABELS, type ModelId } from "@/lib/ai/model-ids";
+import { DEFAULT_MODEL_ID, MODEL_LABELS } from "@/lib/ai/model-ids";
 import { toUserMessage } from "@/lib/ai-providers";
 import { routeQuery } from "@/lib/rag/router";
 import { listNoteTitles, retrieveWithTexts, RetrievalUnavailableError } from "@/lib/rag/retrieve";
@@ -35,7 +35,7 @@ import {
 } from "@/lib/chat/persistence";
 import { textOf, type RateLimitData, type StudyifyUIMessage } from "@/lib/chat/ui-message";
 import { trimHistory } from "@/lib/chat/history";
-import { chargeUsage, getUsage, studentTimeZone } from "@/lib/usage/usage";
+import { getUsage, reserveUsage, studentTimeZone, usageMeter } from "@/lib/usage/usage";
 import { tokensUsed } from "@/lib/usage/tokens";
 import { isExhausted, type ModelUsage } from "@/lib/usage/types";
 
@@ -102,24 +102,17 @@ export async function POST(request: Request) {
 
   await connectDB();
 
-  // Daily token allowance: checked before any provider call (the router's included). Usage and
-  // allowance come only from the server; the client's time zone only picks its local day.
+  // Daily token allowance: checked before any provider call (the router's included), and every provider
+  // call reserves an upper bound of its tokens first. Usage and allowance come only from the server; the
+  // day comes from the student's server-stored zone (a requested zone only goes through its 7-day rule).
   const timeZone = await studentTimeZone(userId, body.timeZone);
   const usage = await getUsage(userId, timeZone);
   const selected = usage.find((u) => u.modelId === body.model);
-  if (selected && isExhausted(selected)) {
+  if (!selected) return errorJson("USAGE_UNAVAILABLE", "Your daily AI allowance couldn't be checked. Try again shortly.", 503);
+  if (isExhausted(selected)) {
     return allowanceReachedResponse(selected, usage.find((u) => u.modelId !== body.model));
   }
   const owner = userId; // narrowed const: closures lose the null-check on `userId`
-  /** Adds tokens to the student's day for the model; a failure is logged, never surfaced (the reply stands). */
-  async function charge(modelId: ModelId, tokens: number): Promise<ModelUsage | null> {
-    try {
-      return await chargeUsage(owner, modelId, tokens, timeZone);
-    } catch (err) {
-      console.error("[chat] failed to record token usage", { modelId, error: (err as Error)?.name });
-      return null;
-    }
-  }
 
   const userText = textOf(body.message);
   let conversation;
@@ -143,8 +136,11 @@ export async function POST(request: Request) {
   const history = isRetry ? stored.slice(0, -1) : stored;
   if (!isRetry) await saveUserMessage({ conversationId, userId, message: body.message });
 
-  // The router's tokens count against the fast model, whichever model answers.
+  // The router's tokens count against the fast model, whichever model answers (reserved before its call).
   let routerUsage: ModelUsage | null = null;
+  const fastMeter = usageMeter(owner, DEFAULT_MODEL_ID, timeZone, (after) => {
+    routerUsage = after;
+  });
   const { intent, query } = await routeQuery(
     {
       message: userText,
@@ -152,11 +148,7 @@ export async function POST(request: Request) {
         .filter((m) => m.role === "user" || m.role === "assistant")
         .map((m) => ({ role: m.role as "user" | "assistant", text: textOf(m) })),
     },
-    {
-      onUsage: async (tokens) => {
-        routerUsage = (await charge(DEFAULT_MODEL_ID, tokens)) ?? routerUsage;
-      },
-    },
+    { meter: fastMeter },
   );
 
   const noteIds = body.noteIds ?? (conversation.noteIds ?? []).map(String);
@@ -211,17 +203,19 @@ export async function POST(request: Request) {
     body.message as StudyifyUIMessage,
   ]);
 
-  let streamFailed = false;
-  // For calls whose usage is never reported (an aborted reply): estimate from the prompt and the output so far.
+  // Reserve an upper bound for the reply (prompt chars / 4 + the output cap) before the model call; parallel
+  // requests that don't fit are refused here. The lease is settled once: reconciled to the reported tokens
+  // (onEnd), to a chars / 4 estimate (onAbort), or released when the call failed before any output.
   const promptChars = instructions.length + JSON.stringify(messages).length;
+  const reservation = await reserveUsage(owner, body.model, Math.ceil(promptChars / 4) + MAX_OUTPUT_TOKENS, timeZone);
+  if (!reservation.ok) {
+    const other = (await getUsage(owner, timeZone)).find((u) => u.modelId !== body.model);
+    return allowanceReachedResponse(reservation.usage, other);
+  }
+  const { lease } = reservation;
+
+  let streamFailed = false;
   let outputChars = 0;
-  let replyCharged = false;
-  /** Charges the reply once (whichever of onEnd / onAbort comes first). */
-  const chargeReply = (tokens: number) => {
-    if (replyCharged) return Promise.resolve(null);
-    replyCharged = true;
-    return charge(body.model, tokens);
-  };
 
   const stream = createUIMessageStream<StudyifyUIMessage>({
     onError: streamErrorText,
@@ -242,21 +236,24 @@ export async function POST(request: Request) {
         temperature: TEMPERATURE,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
         abortSignal: request.signal,
-        onError: ({ error }) => {
+        onError: async ({ error }) => {
           streamFailed = true;
           console.error("[chat] model error", error);
+          // Failed before any output: no provider produced anything, so the whole reservation goes back.
+          // (After output began, onEnd still runs and reconciles.)
+          if (outputChars === 0) await lease.release();
         },
         onChunk: ({ chunk }) => {
           if (chunk.type === "text-delta" || chunk.type === "reasoning-delta") outputChars += chunk.text.length;
         },
-        // A reply that crosses the allowance still finishes; it is counted here and the next request is blocked.
+        // A reply that crosses the allowance still finishes; it is reconciled here and the next request is blocked.
         // The tokens come from the result's own usage (the provider that answered), never from the chain's config.
         onEnd: async ({ usage: replyUsage }) => {
-          const after = await chargeReply(tokensUsed(replyUsage, promptChars + outputChars));
+          const after = await lease.commit(tokensUsed(replyUsage, promptChars + outputChars));
           if (after) writer.write({ type: "data-usage", data: after, transient: true });
         },
         onAbort: async () => {
-          await chargeReply(tokensUsed(undefined, promptChars + outputChars));
+          await lease.commit(tokensUsed(undefined, promptChars + outputChars));
         },
       });
       // Drain the model stream even if the client disconnects, so onEnd still runs and persists.

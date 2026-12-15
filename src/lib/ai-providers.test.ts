@@ -3,6 +3,7 @@ import { streamText, APICallError, RetryError } from "ai";
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { chatComplete, listModels, toUserMessage } from "./ai-providers";
+import { allowanceErrorOf } from "./usage/types";
 import {
   getChatModel,
   AiNotConfiguredError,
@@ -229,7 +230,17 @@ describe("chatComplete", () => {
     expect(err.message).not.toMatch(/raw .* secret detail/);
   });
 
-  it("onUsage gets the answering provider's reported totalTokens (the fallback's, not the first provider's)", async () => {
+  /** A TokenMeter whose reservations are recorded; `room` false refuses them. */
+  function testMeter(room = true) {
+    const lease = { reserved: 0, commit: vi.fn(async () => null), release: vi.fn(async () => {}) };
+    const usage = { modelId: "qwen-3.8-27b" as const, label: "Qwen (fast responses)", used: 50_000, allowance: 50_000, resetAt: "2099-01-01T00:00:00.000Z" };
+    const reserve = vi.fn(async (estimate: number) =>
+      room ? { ok: true as const, lease: { ...lease, reserved: estimate }, usage } : { ok: false as const, usage },
+    );
+    return { meter: { reserve }, reserve, lease };
+  }
+
+  it("meter: reserves an upper bound (prompt chars / 4 + maxTokens) before the call, then commits the answering provider's totalTokens", async () => {
     const groq = failingGenerateModel(apiError(429, "rate limited"));
     const cloudflare = new MockLanguageModelV4({
       doGenerate: async () => ({
@@ -243,21 +254,41 @@ describe("chatComplete", () => {
       }),
     });
     installModels({ groq, cloudflare });
-    const onUsage = vi.fn();
-    await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], { onUsage });
-    expect(onUsage).toHaveBeenCalledWith(1000);
+    const { meter, reserve, lease } = testMeter();
+    await chatComplete("qwen-3.8-27b", [{ role: "user", content: "x".repeat(400) }], { system: "y".repeat(400), maxTokens: 350, meter });
+    expect(reserve).toHaveBeenCalledWith(200 + 350);
+    expect(lease.commit).toHaveBeenCalledWith(1000);
+    expect(lease.release).not.toHaveBeenCalled();
   });
 
-  it("onUsage still charges an empty answer (the tokens were spent) and is skipped when every provider fails", async () => {
-    const onUsage = vi.fn();
-    installModels({ groq: textModel(""), cloudflare: textModel("unused") });
-    await expect(chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], { onUsage })).rejects.toThrow();
-    expect(onUsage).toHaveBeenCalledWith(2);
+  it("meter: without maxTokens the estimate assumes 4096 output tokens", async () => {
+    installModels({ groq: textModel("ok"), cloudflare: textModel("unused") });
+    const { meter, reserve } = testMeter();
+    await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], { system: "s", meter });
+    expect(reserve).toHaveBeenCalledWith(1 + 4096);
+  });
 
-    onUsage.mockClear();
+  it("meter: a refused reservation throws the allowance message before any provider call", async () => {
+    const groq = textModel("never");
+    installModels({ groq, cloudflare: textModel("unused") });
+    const { meter } = testMeter(false);
+    const err = await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], { meter }).catch((e) => e);
+    expect(err.message).toBe("You've used today's allowance for Qwen (fast responses).");
+    expect(allowanceErrorOf(err)).not.toBeNull();
+    expect(groq.doGenerateCalls).toHaveLength(0);
+  });
+
+  it("meter: an empty answer is still committed; every provider failing releases the reservation", async () => {
+    let t = testMeter();
+    installModels({ groq: textModel(""), cloudflare: textModel("unused") });
+    await expect(chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], { meter: t.meter })).rejects.toThrow();
+    expect(t.lease.commit).toHaveBeenCalledWith(2);
+
+    t = testMeter();
     installModels({ groq: failingGenerateModel(apiError(500)), cloudflare: failingGenerateModel(apiError(500)) });
-    await expect(chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], { onUsage })).rejects.toThrow();
-    expect(onUsage).not.toHaveBeenCalled();
+    await expect(chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], { meter: t.meter })).rejects.toThrow();
+    expect(t.lease.release).toHaveBeenCalled();
+    expect(t.lease.commit).not.toHaveBeenCalled();
   });
 });
 

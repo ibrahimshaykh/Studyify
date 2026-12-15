@@ -26,12 +26,16 @@ const GROQ_POOL_ENV: Record<ModelId, { name: string; fallback: number }> = {
   "gpt-oss-120b": { name: "POOL_TOKENS_GROQ_DEEP", fallback: POOL_DEFAULTS.groqDeep },
 };
 
-function positiveInt(name: string, fallback: number): number {
+/** A whole-number env value (>= `min`), else `fallback`. */
+function envInt(name: string, fallback: number, min: number): number {
   const raw = process.env[name]?.trim();
   if (!raw || !/^\d+$/.test(raw)) return fallback;
   const n = Number(raw);
-  return Number.isSafeInteger(n) && n > 0 ? n : fallback;
+  return Number.isSafeInteger(n) && n >= min ? n : fallback;
 }
+const positiveInt = (name: string, fallback: number) => envInt(name, fallback, 1);
+/** Pool sizes may be 0, so the operator can zero out a provider. */
+const poolSize = (name: string, fallback: number) => envInt(name, fallback, 0);
 
 export type AllowanceBounds = { minPerStudent: number; maxPerStudent: number; minStudents: number };
 
@@ -64,9 +68,9 @@ export function poolTokensPerDay(modelId: ModelId, providers: Record<ProviderNam
   const groq = GROQ_POOL_ENV[modelId];
   const share = (n: number) => Math.floor(n / MODEL_IDS.length);
   return (
-    (providers.groq ? positiveInt(groq.name, groq.fallback) : 0) +
-    (providers.cloudflare ? share(positiveInt("POOL_TOKENS_CLOUDFLARE", POOL_DEFAULTS.cloudflare)) : 0) +
-    (providers.gemini ? share(positiveInt("POOL_TOKENS_GEMINI", POOL_DEFAULTS.gemini)) : 0)
+    (providers.groq ? poolSize(groq.name, groq.fallback) : 0) +
+    (providers.cloudflare ? share(poolSize("POOL_TOKENS_CLOUDFLARE", POOL_DEFAULTS.cloudflare)) : 0) +
+    (providers.gemini ? share(poolSize("POOL_TOKENS_GEMINI", POOL_DEFAULTS.gemini)) : 0)
   );
 }
 
@@ -95,10 +99,13 @@ function parseCached(value: unknown): DailyAllowance | null {
 }
 
 let memo: { utcDate: string; until: number; values: DailyAllowances } | null = null;
+/** The computation in flight, so concurrent first requests of the day share it. */
+let pending: { utcDate: string; promise: Promise<DailyAllowances> } | null = null;
 
 /** Test seam: forget the in-process memo (as a fresh server instance would). */
 export function __resetAllowanceCacheForTests(): void {
   memo = null;
+  pending = null;
 }
 
 async function compute(now: number): Promise<DailyAllowances> {
@@ -121,6 +128,15 @@ async function compute(now: number): Promise<DailyAllowances> {
 export async function getDailyAllowances(now: number = Date.now()): Promise<DailyAllowances> {
   const utcDate = new Date(now).toISOString().slice(0, 10);
   if (memo && memo.utcDate === utcDate && now < memo.until) return memo.values;
+  if (pending?.utcDate === utcDate) return pending.promise;
+  const promise = loadAllowances(now, utcDate).finally(() => {
+    if (pending?.promise === promise) pending = null;
+  });
+  pending = { utcDate, promise };
+  return promise;
+}
+
+async function loadAllowances(now: number, utcDate: string): Promise<DailyAllowances> {
   const endOfUtcDay = Date.parse(`${utcDate}T00:00:00.000Z`) + DAY_MS;
   const keys = MODEL_IDS.map((id) => cacheKey(id, utcDate));
   const remember = (values: DailyAllowances, cachedInRedis: boolean) => {
