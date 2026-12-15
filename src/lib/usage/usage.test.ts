@@ -6,7 +6,7 @@ import { getDailyAllowances } from "./allowance";
 import { __setUsageRedisForTests } from "./redis";
 import { fakeRedis, type FakeRedis } from "./fake-redis.test-util";
 import { getUsage, reserveUsage, studentTimeZone, usageMeter } from "./usage";
-import { tokensUsed } from "./tokens";
+import { promptTokenBound, tokensUsed } from "./tokens";
 
 const NOW = Date.parse("2026-12-14T20:30:00Z"); // 01:30 on the 15th in Karachi
 const DAY = 86_400_000;
@@ -42,6 +42,17 @@ describe("tokensUsed", () => {
     expect(tokensUsed({ totalTokens: undefined, inputTokens: undefined, outputTokens: undefined }, 4001)).toBe(1001);
     expect(tokensUsed(undefined, 10)).toBe(3);
     expect(tokensUsed(undefined, 0)).toBe(0);
+  });
+});
+
+describe("promptTokenBound", () => {
+  it("is the UTF-8 byte length / 3, rounded up", () => {
+    expect(promptTokenBound("abc")).toBe(1);
+    expect(promptTokenBound("abcd")).toBe(2);
+    expect(promptTokenBound("\u0633\u0644\u0627\u0645")).toBe(3); // Urdu: 4 letters, 8 bytes
+    expect(promptTokenBound("\u5b66\u4e60")).toBe(2); // CJK: 2 chars, 6 bytes
+    expect(promptTokenBound("a", "\u00e9")).toBe(1); // several parts: 1 + 2 bytes
+    expect(promptTokenBound("")).toBe(0);
   });
 });
 

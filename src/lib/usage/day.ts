@@ -3,13 +3,24 @@
 const MAX_ZONE_LENGTH = 64;
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
+/**
+ * A cached formatter for the zone, keyed by its canonical name only, so case variants and aliases of a
+ * zone ("asia/karachi") never grow the cache. Throws for a zone Intl doesn't support.
+ */
 function dateFormatter(timeZone: string): Intl.DateTimeFormat {
-  let f = formatters.get(timeZone);
-  if (!f) {
-    f = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
-    formatters.set(timeZone, f);
-  }
+  const cached = formatters.get(timeZone);
+  if (cached) return cached;
+  const f = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  const canonical = f.resolvedOptions().timeZone;
+  const existing = formatters.get(canonical);
+  if (existing) return existing;
+  formatters.set(canonical, f);
   return f;
+}
+
+/** Test seam: how many formatters are cached. */
+export function __formatterCacheSizeForTests(): number {
+  return formatters.size;
 }
 
 /** The IANA zone (canonical spelling) when Intl supports it, else null. */

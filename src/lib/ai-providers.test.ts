@@ -240,7 +240,7 @@ describe("chatComplete", () => {
     return { meter: { reserve }, reserve, lease };
   }
 
-  it("meter: reserves an upper bound (prompt chars / 4 + maxTokens) before the call, then commits the answering provider's totalTokens", async () => {
+  it("meter: reserves an upper bound (prompt UTF-8 bytes / 3 + maxTokens) before the call, then commits the answering provider's totalTokens", async () => {
     const groq = failingGenerateModel(apiError(429, "rate limited"));
     const cloudflare = new MockLanguageModelV4({
       doGenerate: async () => ({
@@ -256,16 +256,47 @@ describe("chatComplete", () => {
     installModels({ groq, cloudflare });
     const { meter, reserve, lease } = testMeter();
     await chatComplete("qwen-3.8-27b", [{ role: "user", content: "x".repeat(400) }], { system: "y".repeat(400), maxTokens: 350, meter });
-    expect(reserve).toHaveBeenCalledWith(200 + 350);
+    expect(reserve).toHaveBeenCalledWith(Math.ceil(800 / 3) + 350);
+    // The reserved output part is the cap actually sent.
+    expect(cloudflare.doGenerateCalls[0].maxOutputTokens).toBe(350);
     expect(lease.commit).toHaveBeenCalledWith(1000);
     expect(lease.release).not.toHaveBeenCalled();
   });
 
-  it("meter: without maxTokens the estimate assumes 4096 output tokens", async () => {
-    installModels({ groq: textModel("ok"), cloudflare: textModel("unused") });
+  it("without maxTokens: 4096 is both the reserved output part and the cap sent (never the provider's default)", async () => {
+    const groq = textModel("ok");
+    installModels({ groq, cloudflare: textModel("unused") });
     const { meter, reserve } = testMeter();
     await chatComplete("qwen-3.8-27b", [{ role: "user", content: "hi" }], { system: "s", meter });
     expect(reserve).toHaveBeenCalledWith(1 + 4096);
+    expect(groq.doGenerateCalls[0].maxOutputTokens).toBe(4096);
+  });
+
+  it("every call sends a finite output cap equal to the reserved output part, metered or not", async () => {
+    for (const maxTokens of [undefined, 1, 350, 2600]) {
+      const groq = textModel("ok");
+      installModels({ groq, cloudflare: textModel("unused") });
+      const { meter, reserve } = testMeter();
+      await chatComplete("qwen-3.8-27b", [{ role: "user", content: "abc" }], { system: "s", maxTokens, meter });
+      const cap = groq.doGenerateCalls[0].maxOutputTokens;
+      expect(Number.isFinite(cap)).toBe(true);
+      expect(reserve.mock.calls[0][0] - Math.ceil(4 / 3)).toBe(cap);
+
+      const plain = textModel("ok");
+      installModels({ groq: plain, cloudflare: textModel("unused") });
+      await chatComplete("qwen-3.8-27b", [{ role: "user", content: "abc" }], { maxTokens });
+      expect(plain.doGenerateCalls[0].maxOutputTokens).toBe(maxTokens ?? 4096);
+    }
+  });
+
+  it("an Urdu prompt is bounded by its UTF-8 bytes / 3 (2 bytes per letter), not chars / 4", async () => {
+    installModels({ groq: textModel("ok"), cloudflare: textModel("unused") });
+    const { meter, reserve } = testMeter();
+    // "\u0645\u0627\u0626\u0679\u0648\u0633\u0633" (mitosis) x 40 = 280 letters = 560 bytes
+    const urdu = "\u0645\u0627\u0626\u0679\u0648\u0633\u0633".repeat(40);
+    await chatComplete("qwen-3.8-27b", [{ role: "user", content: urdu }], { system: "s", maxTokens: 100, meter });
+    expect(reserve).toHaveBeenCalledWith(Math.ceil((1 + 560) / 3) + 100);
+    expect(Math.ceil((1 + 560) / 3)).toBeGreaterThan(Math.ceil((1 + 280) / 4) * 2);
   });
 
   it("meter: a refused reservation throws the allowance message before any provider call", async () => {

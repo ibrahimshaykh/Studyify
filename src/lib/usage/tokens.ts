@@ -19,3 +19,15 @@ export function tokensUsed(usage: UsageLike, fallbackChars: number): number {
   if (parts > 0) return Math.ceil(parts);
   return Math.ceil(Math.max(0, fallbackChars) / CHARS_PER_TOKEN);
 }
+
+const utf8 = new TextEncoder();
+
+/**
+ * An upper bound on the prompt's tokens for a reservation: its UTF-8 bytes / 3, rounded up. Safer than
+ * chars / 4 for Urdu, CJK and other non-Latin text (2-3 bytes per character, often ~1 token each).
+ */
+export function promptTokenBound(...parts: string[]): number {
+  let bytes = 0;
+  for (const part of parts) bytes += utf8.encode(part).length;
+  return Math.ceil(bytes / 3);
+}

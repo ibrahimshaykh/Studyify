@@ -1,7 +1,7 @@
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { AiChainError, AiNotConfiguredError, getChatModel, ROUTER_MODEL_ID } from "@/lib/ai/models";
-import { tokensUsed } from "@/lib/usage/tokens";
+import { promptTokenBound, tokensUsed } from "@/lib/usage/tokens";
 import { AllowanceExceededError, type TokenMeter, type UsageLease } from "@/lib/usage/types";
 
 export type Intent = "chitchat" | "followup" | "search";
@@ -66,7 +66,7 @@ export const ROUTER_MAX_OUTPUT_TOKENS = 1000;
 
 /**
  * Classify with the router model. Throws on failure; honours `signal`. With a `meter` (the student's
- * fast-model allowance), prompt chars / 4 + ROUTER_MAX_OUTPUT_TOKENS is reserved first (refused: throws,
+ * fast-model allowance), prompt UTF-8 bytes / 3 + ROUTER_MAX_OUTPUT_TOKENS is reserved first (refused: throws,
  * no model call), then reconciled to the reported tokens; a failure after the request was sent
  * (timeout, unusable output) keeps the estimate, and only "no provider answered" releases it.
  */
@@ -83,7 +83,7 @@ export async function classifyWithModel(
   const promptChars = CLASSIFIER_INSTRUCTIONS.length + prompt.length;
   let lease: UsageLease | undefined;
   if (meter) {
-    const reserved = await meter.reserve(Math.ceil(promptChars / 4) + ROUTER_MAX_OUTPUT_TOKENS);
+    const reserved = await meter.reserve(promptTokenBound(CLASSIFIER_INSTRUCTIONS, prompt) + ROUTER_MAX_OUTPUT_TOKENS);
     if (!reserved.ok) throw new AllowanceExceededError(reserved.usage);
     lease = reserved.lease;
   }

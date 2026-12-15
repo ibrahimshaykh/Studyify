@@ -36,7 +36,7 @@ import {
 import { textOf, type RateLimitData, type StudyifyUIMessage } from "@/lib/chat/ui-message";
 import { trimHistory } from "@/lib/chat/history";
 import { getUsage, reserveUsage, studentTimeZone, usageMeter } from "@/lib/usage/usage";
-import { tokensUsed } from "@/lib/usage/tokens";
+import { promptTokenBound, tokensUsed } from "@/lib/usage/tokens";
 import { isExhausted, type ModelUsage } from "@/lib/usage/types";
 
 export const maxDuration = 60;
@@ -203,11 +203,17 @@ export async function POST(request: Request) {
     body.message as StudyifyUIMessage,
   ]);
 
-  // Reserve an upper bound for the reply (prompt chars / 4 + the output cap) before the model call; parallel
+  // Reserve an upper bound for the reply (prompt UTF-8 bytes / 3 + the output cap) before the model call; parallel
   // requests that don't fit are refused here. The lease is settled once: reconciled to the reported tokens
   // (onEnd), to a chars / 4 estimate (onAbort), or released when the call failed before any output.
-  const promptChars = instructions.length + JSON.stringify(messages).length;
-  const reservation = await reserveUsage(owner, body.model, Math.ceil(promptChars / 4) + MAX_OUTPUT_TOKENS, timeZone);
+  const promptJson = JSON.stringify(messages);
+  const promptChars = instructions.length + promptJson.length; // for the chars / 4 estimate of an aborted reply
+  const reservation = await reserveUsage(
+    owner,
+    body.model,
+    promptTokenBound(instructions, promptJson) + MAX_OUTPUT_TOKENS,
+    timeZone,
+  );
   if (!reservation.ok) {
     const other = (await getUsage(owner, timeZone)).find((u) => u.modelId !== body.model);
     return allowanceReachedResponse(reservation.usage, other);

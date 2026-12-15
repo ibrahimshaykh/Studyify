@@ -8,7 +8,7 @@ import {
   AiChainError,
   type ModelId,
 } from "./ai/models";
-import { tokensUsed } from "./usage/tokens";
+import { promptTokenBound, tokensUsed } from "./usage/tokens";
 import { AllowanceExceededError, type TokenMeter, type UsageLease } from "./usage/types";
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
@@ -94,14 +94,14 @@ export type ChatCompleteOptions = {
   maxTokens?: number;
   responseFormat?: { type: "json_object" };
   /**
-   * The student's daily allowance: an upper bound (prompt chars / 4 + maxTokens) is reserved before the
+   * The student's daily allowance: an upper bound (prompt UTF-8 bytes / 3 + maxTokens) is reserved before the
    * call and reconciled to the answering provider's reported tokens after it; released when no provider
    * answered. A refused reservation throws the allowance message (cause: AllowanceExceededError).
    */
   meter?: TokenMeter;
 };
 
-/** Output-token assumption for the reservation when the caller sets no maxTokens. */
+/** Output cap (sent and reserved) when the caller sets no maxTokens; never the provider's own default. */
 const DEFAULT_OUTPUT_ESTIMATE = 4096;
 
 export async function chatComplete(
@@ -122,10 +122,12 @@ export async function chatComplete(
     }
     const instructions = options.system || SYSTEM_PROMPT;
     const promptChars = instructions.length + messages.reduce((n, m) => n + m.content.length, 0);
+    // Always a real output cap, so the reservation below is an upper bound for every caller.
+    const maxOutputTokens = options.maxTokens ?? DEFAULT_OUTPUT_ESTIMATE;
     let lease: UsageLease | undefined;
     if (options.meter) {
       const reserved = await options.meter.reserve(
-        Math.ceil(promptChars / 4) + (options.maxTokens ?? DEFAULT_OUTPUT_ESTIMATE),
+        promptTokenBound(instructions, ...messages.map((m) => m.content)) + maxOutputTokens,
       );
       if (!reserved.ok) throw new AllowanceExceededError(reserved.usage);
       lease = reserved.lease;
@@ -137,7 +139,7 @@ export async function chatComplete(
         instructions,
         messages,
         temperature: options.temperature,
-        maxOutputTokens: options.maxTokens,
+        maxOutputTokens,
         maxRetries: 1,
       });
     } catch (err) {

@@ -27,6 +27,19 @@ describe("generateSummary", () => {
     for (const call of chatCompleteMock.mock.calls) expect(call[2].meter).toBe(meter);
   });
 
+  it("every call has an explicit output cap: single pass, map and combine", async () => {
+    chatCompleteMock.mockResolvedValue("notes");
+    const { generateSummary } = await import("./generate");
+    await generateSummary("Short.");
+    await generateSummary("Sentence. ".repeat(2000));
+    expect(chatCompleteMock).toHaveBeenCalledTimes(4);
+    const caps = chatCompleteMock.mock.calls.map((c) => c[2].maxTokens);
+    for (const cap of caps) expect(Number.isInteger(cap) && cap > 0).toBe(true);
+    // single pass and combine write the full summary; the map parts are shorter.
+    expect(caps[0]).toBe(caps[3]);
+    expect(caps[1]).toBeLessThan(caps[0]);
+  });
+
   it("map-reduces long text: summarizes each segment with the fast model, then combines with the reduce model", async () => {
     chatCompleteMock
       .mockResolvedValueOnce("Part 1 notes")

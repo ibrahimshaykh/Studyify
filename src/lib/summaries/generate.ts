@@ -5,6 +5,9 @@ import { splitSegments } from "./text";
 
 const SINGLE_PASS_CHARS = 18000; // short docs are summarized in one shot
 const SEG_SIZE = 14000; // per-part size when a doc is long
+// Output caps (also what each call reserves from the daily allowance): a full summary vs one part's notes.
+const SUMMARY_MAX_TOKENS = 3000;
+const PART_MAX_TOKENS = 1300;
 
 const SUMMARY_SYSTEM =
   "You are an expert study assistant that writes clear, thorough, exam-ready summaries of a " +
@@ -61,6 +64,7 @@ export async function generateSummary(
   if (fullText.length <= SINGLE_PASS_CHARS) {
     return chatComplete(GENERATION_MODEL_ID, [{ role: "user", content: finalPrompt(fullText) }], {
       system: SUMMARY_SYSTEM,
+      maxTokens: SUMMARY_MAX_TOKENS,
       meter,
     });
   }
@@ -72,7 +76,7 @@ export async function generateSummary(
       const part = await chatComplete(
         GENERATION_MODEL_ID,
         [{ role: "user", content: segmentPrompt(segments[i], i + 1, segments.length) }],
-        { system: SUMMARY_SYSTEM, maxTokens: 1300, meter }
+        { system: SUMMARY_SYSTEM, maxTokens: PART_MAX_TOKENS, meter }
       );
       partials.push(`### Part ${i + 1}\n${part}`);
     } catch (err) {
@@ -83,6 +87,7 @@ export async function generateSummary(
 
   return chatComplete(GENERATION_MODEL_ID, [{ role: "user", content: combinePrompt(partials.join("\n\n")) }], {
     system: SUMMARY_SYSTEM,
+    maxTokens: SUMMARY_MAX_TOKENS,
     meter,
   });
 }

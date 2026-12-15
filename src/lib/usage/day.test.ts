@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dayKeyOf, nextLocalMidnight, resolveTimeZone } from "./day";
+import { __formatterCacheSizeForTests, dayKeyOf, nextLocalMidnight, resolveTimeZone } from "./day";
 
 const at = (iso: string) => Date.parse(iso);
 
@@ -8,6 +8,16 @@ describe("resolveTimeZone", () => {
     expect(resolveTimeZone("Asia/Karachi")).toBe("Asia/Karachi");
     expect(resolveTimeZone("America/New_York")).toBe("America/New_York");
     expect(resolveTimeZone("utc")).toBe("UTC");
+  });
+
+  it("the formatter cache is keyed by the canonical zone: case variants don't grow it", () => {
+    resolveTimeZone("Asia/Karachi");
+    const size = __formatterCacheSizeForTests();
+    for (const variant of ["asia/karachi", "ASIA/KARACHI", "aSiA/kArAcHi", "Asia/KARACHI"]) {
+      expect(resolveTimeZone(variant)).toBe("Asia/Karachi");
+      dayKeyOf(Date.now(), resolveTimeZone(variant));
+    }
+    expect(__formatterCacheSizeForTests()).toBe(size);
   });
 
   it("anything else falls back to UTC", () => {
