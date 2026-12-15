@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import dns from "node:dns";
 import { MongoClient } from "mongodb";
-import { ensureVectorIndex } from "../src/lib/rag/vector-index.ts";
+import { ensureCollection, ensureVectorIndex } from "../src/lib/rag/vector-index.ts";
 
 function loadEnvLocal() {
   let text = "";
@@ -46,7 +46,10 @@ async function main() {
   const client = new MongoClient(uri);
   try {
     await client.connect();
-    const collection = client.db().collection("chunks");
+    const db = client.db();
+    // A search index can't be created on a missing collection (fresh databases have no chunks yet).
+    if (!checkOnly) await ensureCollection(db, "chunks");
+    const collection = db.collection("chunks");
     const r = await ensureVectorIndex(collection, { name, dims, checkOnly });
     console.log(`index "${name}" (${dims} dims): ${r.action}, queryable=${r.queryable}`);
     if (checkOnly && (r.action === "missing" || !r.queryable)) process.exitCode = 1;

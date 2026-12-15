@@ -18,7 +18,7 @@ export type EnsureResult = {
   queryable: boolean;
 };
 
-type Listed = Document & { name: string; queryable?: boolean; latestDefinition?: Document };
+export type Listed = Document & { name: string; queryable?: boolean; latestDefinition?: Document };
 
 const POLL_MS = 2000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -31,6 +31,25 @@ function signature(def: Document | undefined): string {
       .map((f) => [f.type, f.path, f.numDimensions ?? null, f.similarity ?? null])
       .sort((a, b) => String(a[1]).localeCompare(String(b[1]))),
   );
+}
+
+/** True when a listed index has the wanted definition for `dims` (Atlas lists it as `latestDefinition`). */
+export function indexMatches(listed: { latestDefinition?: Document }, dims: number): boolean {
+  return signature(listed.latestDefinition) === signature(VECTOR_INDEX_DEFINITION(dims));
+}
+
+/** A search index can't be created on a collection that doesn't exist yet: create it, tolerating NamespaceExists. */
+export async function ensureCollection(
+  db: { createCollection: (name: string) => Promise<unknown> },
+  name: string,
+): Promise<void> {
+  try {
+    await db.createCollection(name);
+  } catch (err) {
+    const e = err as { code?: unknown; codeName?: unknown } | null;
+    if (e?.code === 48 || e?.codeName === "NamespaceExists") return;
+    throw err;
+  }
 }
 
 async function find(collection: Collection, name: string): Promise<Listed | undefined> {
@@ -64,7 +83,7 @@ export async function ensureVectorIndex(
   const wanted = VECTOR_INDEX_DEFINITION(dims);
   const current = await find(collection, name);
 
-  const matches = current && signature(current.latestDefinition) === signature(wanted);
+  const matches = current && indexMatches(current, dims);
 
   if (checkOnly) {
     if (!current) return { action: "missing", queryable: false };

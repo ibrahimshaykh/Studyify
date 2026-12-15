@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Collection } from "mongodb";
-import { VECTOR_INDEX_DEFINITION, ensureVectorIndex } from "./vector-index.ts";
+import { VECTOR_INDEX_DEFINITION, ensureCollection, ensureVectorIndex, indexMatches } from "./vector-index.ts";
 
 type Listed = {
   name: string;
@@ -97,5 +97,38 @@ describe("ensureVectorIndex", () => {
     const assertion = expect(p).rejects.toThrow(/not queryable after 5000ms/);
     await vi.advanceTimersByTimeAsync(10_000);
     await assertion;
+  });
+});
+
+describe("indexMatches", () => {
+  it("is true for the wanted definition in any field order", () => {
+    const def = VECTOR_INDEX_DEFINITION(768);
+    const listed = { name: NAME, latestDefinition: { fields: [...(def.fields as unknown[])].reverse() } };
+    expect(indexMatches(listed, 768)).toBe(true);
+  });
+
+  it("is false for other dimensions or a missing definition", () => {
+    expect(indexMatches(existing(384), 768)).toBe(false);
+    expect(indexMatches({ name: NAME }, 768)).toBe(false);
+  });
+});
+
+describe("ensureCollection", () => {
+  it("creates the collection", async () => {
+    const db = { createCollection: vi.fn(async () => ({})) };
+    await ensureCollection(db, "chunks");
+    expect(db.createCollection).toHaveBeenCalledWith("chunks");
+  });
+
+  it("ignores NamespaceExists (code 48)", async () => {
+    const err = Object.assign(new Error("Collection already exists"), { code: 48, codeName: "NamespaceExists" });
+    const db = { createCollection: vi.fn(async () => Promise.reject(err)) };
+    await expect(ensureCollection(db, "chunks")).resolves.toBeUndefined();
+  });
+
+  it("rethrows other errors", async () => {
+    const err = Object.assign(new Error("not authorized"), { code: 13 });
+    const db = { createCollection: vi.fn(async () => Promise.reject(err)) };
+    await expect(ensureCollection(db, "chunks")).rejects.toThrow("not authorized");
   });
 });

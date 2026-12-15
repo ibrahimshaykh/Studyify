@@ -16,6 +16,9 @@ vi.mock("@/models/chunk.model", () => ({
   },
 }));
 
+const ensureIndexOnceMock = vi.fn(async () => undefined);
+vi.mock("./vector-index-runtime", () => ({ ensureVectorIndexOnce: () => ensureIndexOnceMock() }));
+
 // Note.find(filter) -> chainable query whose .lean() resolves to noteRows(filter).
 const noteFindMock = vi.fn();
 const chain: Record<string, unknown> = {};
@@ -359,6 +362,20 @@ describe("index availability", () => {
     now += 2;
     await retrieve({ userId: USER, query: "q words" });
     expect(listSearchIndexesMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a missing index starts the self-healing creation without waiting for it", async () => {
+    indexes([]);
+    ensureIndexOnceMock.mockImplementationOnce(() => new Promise(() => {})); // never settles
+    await expect(retrieve({ userId: USER, query: "q words" })).rejects.toBeInstanceOf(RetrievalUnavailableError);
+    expect(ensureIndexOnceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the index definition on the first (uncached) retrieval even when it is queryable", async () => {
+    await retrieve({ userId: USER, query: "q words" });
+    expect(ensureIndexOnceMock).toHaveBeenCalledTimes(1);
+    await retrieve({ userId: USER, query: "q words" }); // cached: no further check
+    expect(ensureIndexOnceMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not cache a missing index (recovers as soon as it is queryable)", async () => {

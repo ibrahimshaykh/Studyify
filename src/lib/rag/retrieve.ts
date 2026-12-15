@@ -11,6 +11,7 @@ import { Note } from "@/models/note.model";
 import { embedQuery } from "@/lib/ai/embeddings";
 import { isRateLimitError, rateLimitResetOf } from "@/lib/ai/rate-limit-info";
 import { rerank, type Hit } from "./rerank";
+import { ensureVectorIndexOnce } from "./vector-index-runtime";
 import type { Citation, Loc } from "./types";
 
 /** Assumed wait when an embedding 429 carries no reset info (Gemini's limits are mostly per minute). */
@@ -66,6 +67,9 @@ export function __resetIndexCacheForTests(): void {
 async function ensureIndexQueryable(): Promise<void> {
   const name = vectorIndexName();
   if (indexOkUntil && indexOkUntil.name === name && Date.now() < indexOkUntil.until) return;
+  // Self-healing: creates (or fixes) the index in the background, once per process. Never awaited here:
+  // retrieval stays unavailable until the index is queryable.
+  void ensureVectorIndexOnce();
   let listed: { name?: string; queryable?: boolean }[];
   try {
     listed = await Chunk.collection.listSearchIndexes(name).toArray();

@@ -9,6 +9,7 @@ import { embedDocuments, EMBEDDING_MODEL_ID } from "@/lib/ai/embeddings";
 import { isRateLimitError, rateLimitResetOf } from "@/lib/ai/rate-limit-info";
 import { extractSegments } from "@/lib/text-extraction";
 import { IngestError } from "@/lib/rag/errors";
+import { ensureVectorIndexOnce } from "@/lib/rag/vector-index-runtime";
 import { isBlobStoreUrl } from "@/lib/blob-path";
 import { MAX_FILE_SIZE } from "@/lib/constants";
 import {
@@ -163,6 +164,8 @@ function capSegments(segments: Segment[]): { segments: Segment[]; capped: boolea
 export async function prepareStep(ctx: Ctx): Promise<{ version: number } | null> {
   const note = await loadNote(ctx);
   if (!note) return null;
+  // Chunks can be written before the index exists; this only makes sure it gets created (not awaited).
+  void ensureVectorIndexOnce();
   const version = (note.ingestVersion ?? 0) + 1;
   // A note with working chunks stays "ready" (old chunks keep serving) while
   // it is re-indexed; only notes without chunks show as processing.

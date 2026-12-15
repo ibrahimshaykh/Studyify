@@ -89,6 +89,9 @@ vi.mock("@/lib/rag/ingest-store", () => ({
 
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
+const ensureIndexOnce = vi.fn(async () => undefined);
+vi.mock("@/lib/rag/vector-index-runtime", () => ({ ensureVectorIndexOnce: () => ensureIndexOnce() }));
+
 const embedDocuments = vi.fn(async (texts: string[]) => texts.map(() => [0.1, 0.2]));
 vi.mock("@/lib/ai/embeddings", () => ({
   EMBEDDING_MODEL_ID: "gemini-embedding-2",
@@ -222,6 +225,13 @@ describe("ingest-note", () => {
     });
     await ingestNoteHandler({ event: event(), step: fakeStep().step });
     expect(stages).toEqual(["extracting", "embedding", "finalizing"]);
+  });
+
+  it("prepare starts the self-healing vector index check without waiting for it", async () => {
+    seedNote();
+    ensureIndexOnce.mockImplementationOnce(() => new Promise(() => {})); // never settles
+    await expect(prepareStep(ctx)).resolves.toEqual({ version: 1 });
+    expect(ensureIndexOnce).toHaveBeenCalledTimes(1);
   });
 
   it("old version stays until finalize", async () => {
