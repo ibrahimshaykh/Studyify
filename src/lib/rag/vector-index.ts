@@ -34,8 +34,10 @@ function signature(def: Document | undefined): string {
 }
 
 /** True when a listed index has the wanted definition for `dims` (Atlas lists it as `latestDefinition`). */
-export function indexMatches(listed: { latestDefinition?: Document }, dims: number): boolean {
-  return signature(listed.latestDefinition) === signature(VECTOR_INDEX_DEFINITION(dims));
+export function indexMatches(listed: Document, dims: number): boolean {
+  const def: unknown = listed.latestDefinition;
+  const actual = def && typeof def === "object" ? (def as Document) : undefined;
+  return signature(actual) === signature(VECTOR_INDEX_DEFINITION(dims));
 }
 
 /** A search index can't be created on a collection that doesn't exist yet: create it, tolerating NamespaceExists. */
