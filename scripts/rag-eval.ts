@@ -4,11 +4,17 @@
 //   npm run rag:eval                           ingest fixtures, run the golden set, print metrics
 //   npm run rag:eval -- --min-score=0.8        same, with RAG_MIN_SCORE overridden for this run
 //   npm run rag:eval -- --probes               also run the chitchat / follow-up probes (router + chat model)
+//   npm run rag:eval -- --only-probes          ingest, then run only the probes (no golden questions)
 //   npm run rag:eval -- --out=results.json     also write the per-question results as JSON
 //
 // Ingestion runs the real pipeline steps in-process (prepare -> segments artifact -> split -> embed
 // batches -> finalize) for a throwaway userId "eval-<timestamp>"; only the download/extract step is
-// replaced by reading the fixture with the real extractors. Everything written is deleted in `finally`.
+// replaced by reading the fixture with the real extractors. Everything written is deleted in `finally` (and
+// on SIGINT/SIGTERM). It refuses to run unless the database is studify_dev or its name contains dev/test.
+//
+// golden.json questions tagged `heldOut: true` (paraphrases, Urdu, Roman Urdu) are NOT the set the
+// threshold was first tuned on: they are reported separately, and RAG_MIN_SCORE must keep both sets'
+// recall@6 >= 0.9 with no off-topic citations (see the sweep's "feasible thresholds").
 // Free tiers: embedding requests are paced to <= 40/min (batches <= 50 texts) and a 429 stops the run;
 // chat-model calls are paced >= 3 s apart and capped at 15.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -16,6 +22,8 @@ import path from "node:path";
 import { loadEnvLocal } from "./lib/env-local.ts";
 import type { Segment, Citation } from "@/lib/rag/types";
 import type { HistoryTurn, Intent } from "@/lib/rag/router";
+import { isArabicNotUrdu, isFalseDisclaimer } from "./lib/answer-checks.ts";
+import { isDevDatabase } from "./lib/rollout.ts";
 
 loadEnvLocal(); // before the app modules load: embeddings.ts reads EMBEDDING_DIMS at import time
 
@@ -123,9 +131,9 @@ async function loadFixtures(): Promise<Fixture[]> {
   ];
 }
 
-type GoldenQuestion = { question: string; expectNote: FixtureKey; expectLocLabel: string };
+type GoldenQuestion = { question: string; expectNote: FixtureKey; expectLocLabel: string; heldOut?: boolean };
 type Probe = { kind: "chitchat" | "followup"; message: string; history?: HistoryTurn[] };
-type Golden = { questions: GoldenQuestion[]; negatives: { question: string }[]; probes: Probe[] };
+type Golden = { questions: GoldenQuestion[]; negatives: { question: string; heldOut?: boolean }[]; probes: Probe[] };
 
 // ---------------------------------------------------------------- pacing & helpers
 
@@ -264,8 +272,10 @@ async function waitUntilSearchable(userId: string, total: number): Promise<numbe
 type RawHit = { noteId: unknown; loc?: { label?: string }; score: number };
 type QuestionResult = {
   question: string;
+  heldOut: boolean;
   expectNote: string | null;
   expectLocLabel: string | null;
+  rawRank: number | null; // 1-based rank of the expected location in the raw $vectorSearch results
   rankAt: number | null; // 1-based position of the expected location in the citations
   noteRankAt: number | null; // 1-based position of the first citation from the expected note
   expectedScore: number | null; // best raw score of a chunk at the expected location (top 24)
@@ -280,7 +290,7 @@ type ChunkRef = { label: string; text: string };
 
 async function runQuestion(
   userId: string,
-  q: { question: string; expectNote?: FixtureKey; expectLocLabel?: string },
+  q: { question: string; expectNote?: FixtureKey; expectLocLabel?: string; heldOut?: boolean },
   notes: Map<string, Ingested>,
   chunksByNote: Map<string, ChunkRef[]>,
 ): Promise<QuestionResult> {
@@ -305,10 +315,15 @@ async function runQuestion(
   const searchMs = ms(t0);
   let expectedScore: number | null = null;
   let bestOtherScore: number | null = null;
-  for (const h of raw) {
-    if (q.expectNote && expected(String(h.noteId), h.loc?.label ?? "")) expectedScore = Math.max(expectedScore ?? 0, h.score);
-    else bestOtherScore = Math.max(bestOtherScore ?? 0, h.score);
-  }
+  let rawRank: number | null = null;
+  raw.forEach((h, i) => {
+    if (q.expectNote && expected(String(h.noteId), h.loc?.label ?? "")) {
+      expectedScore = Math.max(expectedScore ?? 0, h.score);
+      rawRank ??= i + 1;
+    } else {
+      bestOtherScore = Math.max(bestOtherScore ?? 0, h.score);
+    }
+  });
 
   // 2) The app's retrieval (threshold, live-version filter, rerank, k).
   await paceEmbed();
@@ -335,8 +350,10 @@ async function runQuestion(
   const noteRank = citations.findIndex((c) => keyOf(c.noteId) === q.expectNote);
   return {
     question: q.question,
+    heldOut: q.heldOut === true,
     expectNote: q.expectNote ?? null,
     expectLocLabel: q.expectLocLabel ?? null,
+    rawRank,
     rankAt: rank >= 0 ? rank + 1 : null,
     noteRankAt: noteRank >= 0 ? noteRank + 1 : null,
     expectedScore,
@@ -350,22 +367,7 @@ async function runQuestion(
 
 // ---------------------------------------------------------------- probes (router + chat chain)
 
-const DISCLAIMER = new RegExp(
-  [
-    "couldn['’]?t find",
-    "could not find",
-    "can['’]?t find",
-    "cannot find",
-    "(?:isn['’]?t|is not|wasn['’]?t|was not|aren['’]?t|are not) (?:in|covered in|mentioned in) your notes",
-    "not (?:found )?in your notes",
-    "no relevant notes",
-    "your notes don['’]?t",
-    "your notes do not",
-    "don['’]?t have (?:any )?(?:notes|information)",
-    "do not have (?:any )?(?:notes|information)",
-  ].join("|"),
-  "i",
-);
+// Disclaimer and language checks (EN, Urdu script, Roman Urdu, Arabic): scripts/lib/answer-checks.ts.
 
 type ProbeResult = {
   kind: string;
@@ -375,6 +377,7 @@ type ProbeResult = {
   citations: number;
   routerCalled: boolean;
   falseDisclaimer: boolean;
+  languageMismatch: boolean; // mostly Arabic-script but Arabic, not Urdu
   citationIdsValid: boolean;
   answer: string;
 };
@@ -445,7 +448,8 @@ async function runProbe(userId: string, p: Probe, noteTitles: string[]): Promise
     query,
     citations: citations.length,
     routerCalled,
-    falseDisclaimer: DISCLAIMER.test(answer),
+    falseDisclaimer: isFalseDisclaimer(answer),
+    languageMismatch: isArabicNotUrdu(answer),
     citationIdsValid: ids.every((n) => n >= 1 && n <= citations.length),
     answer,
   };
@@ -453,19 +457,39 @@ async function runProbe(userId: string, p: Probe, noteTitles: string[]): Promise
 
 // ---------------------------------------------------------------- report
 
+const T_MIN = 0.6;
+const T_MAX = 0.9;
+
+/** Approximate recall@6 at threshold t: the expected location ranks in the raw top 6 and scores >= t. */
+const passesAt = (r: QuestionResult, t: number) => r.rawRank !== null && r.rawRank <= K && (r.expectedScore ?? 0) >= t;
+const negHitAt = (r: QuestionResult, t: number) => Math.max(r.expectedScore ?? 0, r.bestOtherScore ?? 0) >= t;
+
 function sweep(results: QuestionResult[], negatives: QuestionResult[]) {
-  console.log("\nScore sweep (raw $vectorSearch scores, top 24):");
-  console.log("  threshold | expected location >= t | negatives with any chunk >= t");
-  for (let t = 0.6; t <= 0.9001; t += 0.01) {
-    const pass = results.filter((r) => (r.expectedScore ?? 0) >= t).length;
-    const neg = negatives.filter((r) => Math.max(r.expectedScore ?? 0, r.bestOtherScore ?? 0) >= t).length;
-    console.log(`  ${t.toFixed(2)}      | ${pct(pass, results.length).padEnd(22)} | ${pct(neg, negatives.length)}`);
+  const tune = results.filter((r) => !r.heldOut);
+  const held = results.filter((r) => r.heldOut);
+  console.log("\nScore sweep (raw $vectorSearch scores, top 24; recall = expected location in raw top 6 and >= t):");
+  console.log("  t    | tuning recall@6      | held-out recall@6    | off-topic with a chunk >= t");
+  const feasible: number[] = [];
+  for (let i = 0; T_MIN + i * 0.01 <= T_MAX + 1e-9; i++) {
+    const t = Number((T_MIN + i * 0.01).toFixed(2));
+    const a = tune.filter((r) => passesAt(r, t)).length;
+    const b = held.filter((r) => passesAt(r, t)).length;
+    const c = negatives.filter((r) => negHitAt(r, t)).length;
+    if (a >= 0.9 * tune.length && b >= 0.9 * held.length && c === 0) feasible.push(t);
+    console.log(`  ${t.toFixed(2)} | ${pct(a, tune.length).padEnd(20)} | ${pct(b, held.length).padEnd(20)} | ${pct(c, negatives.length)}`);
   }
-  const exp = results.map((r) => r.expectedScore ?? 0).sort((a, b) => a - b);
-  const negMax = negatives.map((r) => r.bestOtherScore ?? 0).sort((a, b) => a - b);
-  const fmt = (xs: number[]) => (xs.length ? `min=${xs[0].toFixed(3)} p50=${xs[Math.floor(xs.length / 2)].toFixed(3)} max=${xs[xs.length - 1].toFixed(3)}` : "n/a");
-  console.log(`  expected-location scores: ${fmt(exp)}`);
-  console.log(`  negatives' best scores:   ${fmt(negMax)}`);
+  const fmt = (xs: number[]) => {
+    const v = [...xs].sort((x, y) => x - y);
+    return v.length ? `min=${v[0].toFixed(3)} p10=${v[Math.floor(v.length / 10)].toFixed(3)} p50=${v[Math.floor(v.length / 2)].toFixed(3)} max=${v[v.length - 1].toFixed(3)}` : "n/a";
+  };
+  console.log(`  tuning expected-location scores:   ${fmt(tune.map((r) => r.expectedScore ?? 0))}`);
+  console.log(`  held-out expected-location scores: ${fmt(held.map((r) => r.expectedScore ?? 0))}`);
+  console.log(`  off-topic best scores:             ${fmt(negatives.map((r) => Math.max(r.expectedScore ?? 0, r.bestOtherScore ?? 0)))}`);
+  console.log(
+    feasible.length
+      ? `  feasible thresholds (both recall@6 >= 0.9, 0 off-topic): ${feasible[0].toFixed(2)}-${feasible[feasible.length - 1].toFixed(2)}`
+      : "  feasible thresholds: NONE (recall@6 >= 0.9 on both sets and 0 off-topic can't both hold): pick a compromise",
+  );
 }
 
 // ---------------------------------------------------------------- main
@@ -485,6 +509,35 @@ async function main(): Promise<void> {
   console.log(`userId ${userId}; RAG_MIN_SCORE=${process.env.RAG_MIN_SCORE ?? "(default)"}; k=${K}; ${total} chunks`);
 
   await connectDB();
+  const dbName = mongoose.connection.name;
+  if (!isDevDatabase(dbName)) {
+    await mongoose.disconnect();
+    throw new Error(`refusing to write eval data to database "${dbName}": use studify_dev or a database whose name contains dev or test`);
+  }
+  console.log(`database ${dbName} on ${mongoose.connection.host}`);
+
+  // Only what this run created: the throwaway user's chunks and notes, and their ingest artifacts.
+  let cleaning: Promise<void> | null = null;
+  const cleanup = () =>
+    (cleaning ??= (async () => {
+      const objectIds = created.map((id) => new Types.ObjectId(id));
+      await Chunk.deleteMany({ userId });
+      await IngestArtifact.deleteMany({ noteId: { $in: objectIds } });
+      await Note.deleteMany({ userId });
+      const left =
+        (await Chunk.countDocuments({ userId })) +
+        (await Note.countDocuments({ userId })) +
+        (await IngestArtifact.countDocuments({ noteId: { $in: objectIds } }));
+      console.log(`\ncleanup: ${left} documents left for ${userId}`);
+      await mongoose.disconnect();
+    })());
+  const onSignal = (signal: string) => {
+    console.error(`\n${signal}: cleaning up before exit...`);
+    void cleanup().finally(() => process.exit(130));
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+
   try {
     // Ingest
     const notes = new Map<string, Ingested>();
@@ -506,15 +559,16 @@ async function main(): Promise<void> {
     console.log(`all ${chunkDocs.length} chunks searchable after ${waited.toFixed(0)} ms`);
 
     // Golden questions and negatives
+    const onlyProbes = flag("only-probes");
     const results: QuestionResult[] = [];
-    for (const q of golden.questions) {
+    for (const q of onlyProbes ? [] : golden.questions) {
       const r = await runQuestion(userId, q, notes, chunksByNote);
       results.push(r);
-      const mark = r.rankAt ? `hit@${r.rankAt}` : "MISS";
-      console.log(`  ${mark.padEnd(6)} exp=${r.expectedScore?.toFixed(3) ?? "-"} other=${r.bestOtherScore?.toFixed(3) ?? "-"} n=${r.citations.length}  ${q.question}`);
+      const mark = (r.rankAt ? `hit@${r.rankAt}` : "MISS") + (r.heldOut ? "*" : "");
+      console.log(`  ${mark.padEnd(7)} exp=${r.expectedScore?.toFixed(3) ?? "-"} other=${r.bestOtherScore?.toFixed(3) ?? "-"} n=${r.citations.length}  ${q.question}`);
     }
     const negatives: QuestionResult[] = [];
-    for (const q of golden.negatives) {
+    for (const q of onlyProbes ? [] : golden.negatives) {
       const r = await runQuestion(userId, q, notes, chunksByNote);
       negatives.push(r);
       console.log(`  neg    best=${r.bestOtherScore?.toFixed(3) ?? "-"} n=${r.citations.length}  ${q.question}`);
@@ -522,23 +576,24 @@ async function main(): Promise<void> {
 
     // Probes
     const probes: ProbeResult[] = [];
-    if (flag("probes")) {
+    if (flag("probes") || onlyProbes) {
       const titles = await listNoteTitles(userId);
       for (const p of golden.probes) {
         const r = await runProbe(userId, p, titles);
         probes.push(r);
         console.log(
           `  probe ${r.kind.padEnd(8)} intent=${r.intent.padEnd(8)} router=${r.routerCalled ? "y" : "n"} cites=${r.citations} ` +
-            `disclaimer=${r.falseDisclaimer ? "YES" : "no"} ids=${r.citationIdsValid ? "ok" : "BAD"}  ${JSON.stringify(r.message)}` +
+            `disclaimer=${r.falseDisclaimer ? "YES" : "no"} arabic=${r.languageMismatch ? "YES" : "no"} ids=${r.citationIdsValid ? "ok" : "BAD"}  ${JSON.stringify(r.message)}` +
             (r.kind === "followup" ? ` -> ${JSON.stringify(r.query)}` : ""),
         );
       }
     }
 
     // Metrics
-    const n = results.length;
-    const at = (k: number) => results.filter((r) => r.rankAt !== null && r.rankAt <= k).length;
-    const noteAt6 = results.filter((r) => r.noteRankAt !== null).length;
+    const tune = results.filter((r) => !r.heldOut);
+    const held = results.filter((r) => r.heldOut);
+    const at = (set: QuestionResult[], k: number) => set.filter((r) => r.rankAt !== null && r.rankAt <= k).length;
+    const noteAt6 = (set: QuestionResult[]) => set.filter((r) => r.noteRankAt !== null).length;
     const allCites = [...results, ...negatives].flatMap((r) => r.citations);
     const validCites = allCites.filter((c) => c.valid).length;
     const answersAllValid = results.filter((r) => r.citations.length > 0 && r.citations.every((c) => c.valid)).length;
@@ -547,15 +602,18 @@ async function main(): Promise<void> {
 
     console.log("\n=== RAG eval ===");
     console.log(`RAG_MIN_SCORE              ${process.env.RAG_MIN_SCORE ?? "(default)"}`);
-    console.log(`recall@1 (note+location)   ${pct(at(1), n)}`);
-    console.log(`recall@5 (note+location)   ${pct(at(5), n)}`);
-    console.log(`recall@6 (note+location)   ${pct(at(6), n)}`);
-    console.log(`note recall@6              ${pct(noteAt6, n)}`);
+    for (const [label, set] of [["tuning", tune], ["held-out", held], ["all", results]] as const) {
+      console.log(
+        `${(label + " set").padEnd(15)}recall@1 ${pct(at(set, 1), set.length)}, recall@5 ${pct(at(set, 5), set.length)}, ` +
+          `recall@6 ${pct(at(set, 6), set.length)}, note recall@6 ${pct(noteAt6(set), set.length)}`,
+      );
+    }
     console.log(`citation validity          ${pct(validCites, allCites.length)} of citations; ${pct(answersAllValid, answered)} of answered questions all-valid`);
     console.log(`negatives with citations   ${pct(negWithHits, negatives.length)}`);
     if (probes.length) {
       const fd = probes.filter((p) => p.falseDisclaimer).length;
       console.log(`false-disclaimer rate      ${pct(fd, probes.length)}`);
+      console.log(`Arabic-not-Urdu replies    ${pct(probes.filter((p) => p.languageMismatch).length, probes.length)}`);
       console.log(`probe [S#] ids valid       ${pct(probes.filter((p) => p.citationIdsValid).length, probes.length)}`);
       console.log(`chat-model calls           ${chatCalls}`);
     }
@@ -564,7 +622,7 @@ async function main(): Promise<void> {
     console.log(`latency embed batch        ${stats(ingestEmbedMs)}`);
     console.log(`latency $vectorSearch      ${stats([...results, ...negatives].map((r) => r.searchMs))}`);
     console.log(`latency retrieveWithTexts  ${stats([...results, ...negatives].map((r) => r.retrieveMs))}`);
-    sweep(results, negatives);
+    if (results.length) sweep(results, negatives);
 
     const out = option("out");
     if (out) {
@@ -572,17 +630,9 @@ async function main(): Promise<void> {
       console.log(`\nresults written to ${out}`);
     }
   } finally {
-    // Only what this run created: the throwaway user's chunks and notes, and their ingest artifacts.
-    const objectIds = created.map((id) => new Types.ObjectId(id));
-    await Chunk.deleteMany({ userId });
-    await IngestArtifact.deleteMany({ noteId: { $in: objectIds } });
-    await Note.deleteMany({ userId });
-    const left =
-      (await Chunk.countDocuments({ userId })) +
-      (await Note.countDocuments({ userId })) +
-      (await IngestArtifact.countDocuments({ noteId: { $in: objectIds } }));
-    console.log(`\ncleanup: ${left} documents left for ${userId}`);
-    await mongoose.disconnect();
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    await cleanup();
   }
 }
 

@@ -3,9 +3,11 @@
 // Live smoke test against the real Atlas index and the real Gemini embedding API.
 // Skipped unless RAG_LIVE=1:  RAG_LIVE=1 npx vitest run src/lib/rag/live.test.ts --maxWorkers=1 --no-file-parallelism
 // Uses throwaway userIds (live-<timestamp>...) in the configured dev database and deletes everything it
-// wrote in afterAll. About 4 embedding requests per run.
+// wrote in afterAll (and on SIGINT/SIGTERM). Refuses to run unless the database is studify_dev or its name
+// contains dev/test. About 4 embedding requests per run.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEnvLocal } from "../../../scripts/lib/env-local";
+import { isDevDatabase } from "../../../scripts/lib/rollout";
 
 const LIVE = process.env.RAG_LIVE === "1";
 const T = 120_000;
@@ -38,6 +40,21 @@ type Mods = {
 };
 let m: Mods;
 const ids: Record<string, string> = {};
+
+// Only this run's throwaway users. Memoised: afterAll and a signal handler may both call it.
+let cleaning: Promise<number> | null = null;
+function cleanup(): Promise<number> {
+  return (cleaning ??= (async () => {
+    const users = { userId: { $in: [USER, OTHER] } };
+    await m.Chunk.deleteMany(users);
+    await m.Note.deleteMany(users);
+    return (await m.Chunk.countDocuments(users)) + (await m.Note.countDocuments(users));
+  })());
+}
+const onSignal = (signal: string) => {
+  console.error(`[live] ${signal}: cleaning up before exit`);
+  void cleanup().finally(() => process.exit(130));
+};
 
 async function seedNote(userId: string, title: string, texts: string[], vectors: number[][]): Promise<string> {
   const note = await m.Note.create({
@@ -80,15 +97,20 @@ describe.skipIf(!LIVE)("RAG live (Atlas + Gemini)", () => {
       vi: await import("./vector-index"),
     };
     await m.connectDB();
+    const dbName = m.mongoose.connection.name;
+    if (!isDevDatabase(dbName)) {
+      await m.mongoose.disconnect();
+      throw new Error(`refusing to write live-test data to database "${dbName}": use studify_dev or a *dev*/*test* database`);
+    }
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
   }, T);
 
   afterAll(async () => {
-    if (!m) return;
-    // Only this run's throwaway users.
-    const users = { userId: { $in: [USER, OTHER] } };
-    await m.Chunk.deleteMany(users);
-    await m.Note.deleteMany(users);
-    const left = (await m.Chunk.countDocuments(users)) + (await m.Note.countDocuments(users));
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    if (!m || m.mongoose.connection.readyState !== 1) return;
+    const left = await cleanup();
     console.log(`[live] cleanup: ${left} documents left for ${USER} / ${OTHER}`);
     await m.mongoose.disconnect();
   }, T);

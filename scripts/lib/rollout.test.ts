@@ -77,7 +77,7 @@ describe("runReindexAll", () => {
     const { deps, lines } = fakeReindexDb(notes(3, 10));
     expect(await runReindexAll(parseRolloutFlags([]), deps)).toBe(0);
     expect(deps.send).not.toHaveBeenCalled();
-    expect(lines.join("\n")).toMatch(/would send 3 reindex events.*--yes/is);
+    expect(lines.join("\n")).toMatch(/would send 3 reindex events[\s\S]*--yes/i);
   });
 
   it("with --yes sends one event per note, paced 1 s apart", async () => {
@@ -136,7 +136,7 @@ describe("runMigrateConversations", () => {
     const { deps, lines } = fakeMigrateDb();
     expect(await runMigrateConversations(parseRolloutFlags([]), deps)).toBe(0);
     expect(deps.migrate).not.toHaveBeenCalled();
-    expect(lines.join("\n")).toMatch(/would copy 6 legacy messages.*--yes/is);
+    expect(lines.join("\n")).toMatch(/would copy 6 legacy messages[\s\S]*--yes/i);
   });
 
   it("with --yes migrates", async () => {
