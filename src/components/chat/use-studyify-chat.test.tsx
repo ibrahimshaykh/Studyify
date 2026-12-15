@@ -91,6 +91,12 @@ describe("buildChatRequestBody", () => {
     });
     expect(body).toStrictEqual({ message: { id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }, noteIds: [], model: "qwen-3.8-27b" });
   });
+
+  it("copies the browser time zone when given (only a string)", () => {
+    const messages: StudyifyUIMessage[] = [{ id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }];
+    expect(buildChatRequestBody(messages, { model: "qwen-3.8-27b", timeZone: "Asia/Karachi" }).timeZone).toBe("Asia/Karachi");
+    expect("timeZone" in buildChatRequestBody(messages, { model: "qwen-3.8-27b", timeZone: 5 })).toBe(false);
+  });
 });
 
 describe("chatErrorMessage", () => {
@@ -108,7 +114,7 @@ describe("chatErrorMessage", () => {
 });
 
 describe("useStudyifyChat", () => {
-  it("POSTs exactly { message, noteIds, model } for a new chat (no metadata, no part state, no chat id)", async () => {
+  it("POSTs exactly { message, noteIds, model, timeZone } for a new chat (no metadata, no part state, no chat id)", async () => {
     const { result } = renderHook(() => useStudyifyChat({ ...defaults, noteIds: [NOTE] }));
     await act(async () => {
       await result.current.send("What is mitosis?");
@@ -117,7 +123,8 @@ describe("useStudyifyChat", () => {
     const [, init] = chatCalls()[0];
     expect(init.method).toBe("POST");
     const body = sentBody();
-    expect(Object.keys(body).sort()).toEqual(["message", "model", "noteIds"]);
+    expect(Object.keys(body).sort()).toEqual(["message", "model", "noteIds", "timeZone"]);
+    expect(body.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(body.message).toStrictEqual({ id: body.message.id, role: "user", parts: [{ type: "text", text: "What is mitosis?" }] });
     expect(typeof body.message.id).toBe("string");
     expect(body.noteIds).toEqual([NOTE]);
@@ -129,7 +136,7 @@ describe("useStudyifyChat", () => {
     await act(async () => {
       await result.current.send("Hi");
     });
-    expect(Object.keys(sentBody()).sort()).toEqual(["message", "model", "noteIds"]);
+    expect(Object.keys(sentBody()).sort()).toEqual(["message", "model", "noteIds", "timeZone"]);
     expect(sentBody().noteIds).toEqual([]);
   });
 
@@ -224,6 +231,60 @@ describe("useStudyifyChat", () => {
     });
     await waitFor(() => expect(result.current.status).toBe("ready"));
     expect(result.current.limit).toBeNull();
+  });
+
+  it("a data-usage part goes to onUsage (the meter)", async () => {
+    const usage = { modelId: "qwen-3.8-27b", label: "Qwen (fast responses)", used: 2_500, allowance: 50_000, resetAt: "2026-12-15T19:00:00.000Z" };
+    fetchMock.mockResolvedValueOnce(streamResponse([...reply().slice(0, -1), { type: "data-usage", data: usage, transient: true }, { type: "finish" }]));
+    const onUsage = vi.fn();
+    const { result } = renderHook(() => useStudyifyChat({ ...defaults, onUsage }));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(onUsage).toHaveBeenCalledWith(usage);
+  });
+
+  it("a 429 ALLOWANCE_REACHED: limit { scope allowance } and the meter learns the server's numbers", async () => {
+    const resetAt = "2026-12-15T19:00:00.000Z";
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "ALLOWANCE_REACHED",
+            message: "You've used today's allowance for Qwen (fast responses).",
+            modelId: "qwen-3.8-27b",
+            modelLabel: "Qwen (fast responses)",
+            used: 50_100,
+            allowance: 50_000,
+            resetAt,
+            retryAfterSeconds: 3600,
+          },
+        }),
+        { status: 429, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const onUsage = vi.fn();
+    const { result } = renderHook(() => useStudyifyChat({ ...defaults, onUsage }));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.limit).toEqual({
+      scope: "allowance",
+      modelId: "qwen-3.8-27b",
+      modelLabel: "Qwen (fast responses)",
+      used: 50_100,
+      allowance: 50_000,
+      resetAt,
+    });
+    expect(onUsage).toHaveBeenCalledWith({
+      modelId: "qwen-3.8-27b",
+      label: "Qwen (fast responses)",
+      used: 50_100,
+      allowance: 50_000,
+      resetAt,
+    });
   });
 
   it("other errors carry no limit", async () => {

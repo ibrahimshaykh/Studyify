@@ -3,21 +3,25 @@
 import { useEffect, useState } from "react";
 import { Clock, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { ModelId } from "@/lib/ai/model-ids";
+import { isModelId, type ModelId } from "@/lib/ai/model-ids";
 import { cn } from "@/lib/utils";
 
 /**
  * A reached limit, as the UI shows it. "model": the chosen chat model (every provider behind it);
- * "user": the app's per-student limit (429 JSON); "search": note search paused by the embedding limit.
+ * "user": the app's per-student limit (429 JSON); "search": note search paused by the embedding limit;
+ * "allowance": the student's daily token allowance for a model (resets at their local midnight).
  * `resetAt` (ISO) is absent when the reset is unknown.
  */
 export type LimitInfo = {
-  scope: "model" | "user" | "search";
+  scope: "model" | "user" | "search" | "allowance";
   modelId?: ModelId;
   modelLabel?: string;
   /** scope "user": the server's sentence ("You've sent a lot of messages."). */
   message?: string;
   resetAt?: string;
+  /** scope "allowance": the server's usage numbers for the model. */
+  used?: number;
+  allowance?: number;
 };
 
 const TWO_MINUTES = 2 * 60_000;
@@ -77,11 +81,33 @@ export function useNow(until?: string | null): number {
 
 const validTime = (iso?: string) => (iso && Number.isFinite(Date.parse(iso)) ? iso : undefined);
 
-/** The limit in an app 429 body (`{ error: { code: "RATE_LIMITED", message, resetAt } }`), else null. */
+const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : undefined);
+
+/**
+ * The limit in an app 429 body, else null: `RATE_LIMITED` (`{ message, resetAt }`) or
+ * `ALLOWANCE_REACHED` (`{ modelId, modelLabel, used, allowance, resetAt }`).
+ */
 export function limitFromErrorBody(body: unknown): LimitInfo | null {
-  const error = (body as { error?: { code?: unknown; message?: unknown; resetAt?: unknown } } | null)?.error;
-  if (!error || error.code !== "RATE_LIMITED") return null;
+  const error = (
+    body as {
+      error?: { code?: unknown; message?: unknown; resetAt?: unknown; modelId?: unknown; modelLabel?: unknown; used?: unknown; allowance?: unknown };
+    } | null
+  )?.error;
+  if (!error) return null;
   const resetAt = validTime(typeof error.resetAt === "string" ? error.resetAt : undefined);
+  if (error.code === "ALLOWANCE_REACHED") {
+    const used = count(error.used);
+    const allowance = count(error.allowance);
+    return {
+      scope: "allowance",
+      ...(isModelId(error.modelId) ? { modelId: error.modelId } : {}),
+      ...(typeof error.modelLabel === "string" ? { modelLabel: error.modelLabel } : {}),
+      ...(used !== undefined ? { used } : {}),
+      ...(allowance !== undefined ? { allowance } : {}),
+      ...(resetAt ? { resetAt } : {}),
+    };
+  }
+  if (error.code !== "RATE_LIMITED") return null;
   return {
     scope: "user",
     ...(typeof error.message === "string" ? { message: error.message } : {}),
@@ -105,7 +131,7 @@ export function LimitNotice({
 }: {
   limit: LimitInfo;
   onRetry?: () => void;
-  /** scope "model": the other model, which has its own limit. */
+  /** scope "model" / "allowance": the other model (its own limit / allowance left today). */
   switchTo?: { label: string; onSelect: () => void } | null;
   retryNow?: boolean;
   /** Tests pin a zone and locale; the browser's otherwise. */
@@ -126,7 +152,15 @@ export function LimitNotice({
   ) : null;
 
   let text: React.ReactNode;
-  if (limit.scope === "search") {
+  const label = limit.modelLabel ?? "this model";
+  if (limit.scope === "allowance") {
+    // The reset is the student's next local midnight, so the time alone reads naturally ("12:00 AM").
+    text = !resetAt
+      ? `You've used today's allowance for ${label}.`
+      : waiting
+        ? `You've used today's allowance for ${label}. It resets at ${new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone }).format(resetMs)}.`
+        : `Your allowance for ${label} has reset. You can try again now.`;
+  } else if (limit.scope === "search") {
     text = waiting ? (
       <>Searching your notes is paused (limit reached) until {at}. This answer uses general knowledge, not your notes.</>
     ) : (
@@ -165,7 +199,7 @@ export function LimitNotice({
         <Clock aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
         <div className="min-w-0">
           <p>{text}</p>
-          {limit.scope === "model" && switchTo && (
+          {(limit.scope === "model" || limit.scope === "allowance") && switchTo && (
             <p>
               Or{" "}
               <button
@@ -175,7 +209,7 @@ export function LimitNotice({
               >
                 switch to {switchTo.label}
               </button>{" "}
-              — it has its own limit.
+              {limit.scope === "allowance" ? "\u2014 it still has allowance left today." : "\u2014 it has its own limit."}
             </p>
           )}
         </div>

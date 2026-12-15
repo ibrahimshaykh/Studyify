@@ -13,6 +13,8 @@ import {
 } from "@/components/chat/note-scope-picker";
 import { useStudyifyChat } from "@/components/chat/use-studyify-chat";
 import { LimitNotice } from "@/components/chat/limit-notice";
+import { UsageMeter, useChatUsage } from "@/components/chat/usage-meter";
+import { isExhausted } from "@/lib/usage/types";
 import { DEFAULT_MODEL_ID, MODEL_IDS, MODEL_LABELS, isModelId, resolveModelId, type ModelId } from "@/lib/ai/model-ids";
 import { readCache, writeCache } from "@/lib/client-cache";
 
@@ -60,6 +62,8 @@ function ChatView() {
     setConversationsState((prev) => writeCache(CONVERSATIONS_KEY, next(prev)));
   }, []);
 
+  const usage = useChatUsage();
+
   const chat = useStudyifyChat({
     conversationId: urlId && OBJECT_ID.test(urlId) ? urlId : null,
     model,
@@ -74,6 +78,7 @@ function ChatView() {
       const savedModel = resolveModelId(saved.lastModel);
       if (savedModel) setModel(savedModel);
     },
+    onUsage: usage.apply,
   });
 
   useEffect(() => {
@@ -129,26 +134,43 @@ function ChatView() {
     if (chat.conversationId === id) startNewChat();
   }
 
-  // A reached model limit: offer the other model (its own limit); once it is selected, Retry is free.
+  const labelOf = (id: ModelId) => models.find((m) => m.id === id)?.label ?? MODEL_LABELS[id];
+  /** The other model, when it isn't known to have used up today's allowance too. */
+  const otherWithRoom = (id: ModelId) => {
+    const other = MODEL_IDS.find((m) => m !== id);
+    const otherUsage = other ? usage.models?.find((u) => u.modelId === other) : undefined;
+    return other && !(otherUsage && isExhausted(otherUsage)) ? other : undefined;
+  };
+
+  // The selected model's daily allowance is used up: the input shows the notice (and is locked).
+  const selectedUsage = usage.models?.find((u) => u.modelId === model);
+  const allowanceOther = selectedUsage && isExhausted(selectedUsage) ? otherWithRoom(model) : undefined;
+  const allowanceNotice =
+    selectedUsage && isExhausted(selectedUsage) ? (
+      <LimitNotice
+        limit={{ scope: "allowance", modelId: model, modelLabel: selectedUsage.label, resetAt: selectedUsage.resetAt }}
+        switchTo={allowanceOther ? { label: labelOf(allowanceOther), onSelect: () => setModel(allowanceOther) } : null}
+      />
+    ) : null;
+
+  // A reached model limit or allowance: offer the other model; once it is selected, Retry is free.
   const limit = chat.limit;
-  const limitedModel = limit?.scope === "model" ? limit.modelId : undefined;
-  const otherModel = limitedModel ? MODEL_IDS.find((id) => id !== limitedModel) : undefined;
+  const limitedModel = limit?.scope === "model" || limit?.scope === "allowance" ? limit.modelId : undefined;
+  const otherModel = limitedModel ? otherWithRoom(limitedModel) : undefined;
   const switched = !!limitedModel && model !== limitedModel;
-  const limitNotice = limit ? (
-    <LimitNotice
-      limit={limit}
-      onRetry={() => void chat.retry()}
-      retryNow={switched}
-      switchTo={
-        otherModel && !switched
-          ? {
-              label: models.find((m) => m.id === otherModel)?.label ?? MODEL_LABELS[otherModel],
-              onSelect: () => setModel(otherModel),
-            }
-          : null
-      }
-    />
-  ) : null;
+  let limitNotice: React.ReactNode = null;
+  if (limit?.scope === "allowance" && allowanceNotice) {
+    limitNotice = <></>; // already shown at the input; this keeps the thread from repeating it as an error
+  } else if (limit) {
+    limitNotice = (
+      <LimitNotice
+        limit={limit}
+        onRetry={() => void chat.retry()}
+        retryNow={switched}
+        switchTo={otherModel && !switched ? { label: labelOf(otherModel), onSelect: () => setModel(otherModel) } : null}
+      />
+    );
+  }
 
   const sidebarProps = {
     conversations,
@@ -189,11 +211,12 @@ function ChatView() {
           loading={chat.loading}
           limitNotice={limitNotice}
         />
+        {allowanceNotice}
         <ChatInput
           onSend={(text) => void chat.send(text)}
           onStop={() => void chat.stop()}
           busy={chat.busy}
-          disabled={chat.loading}
+          disabled={chat.loading || !!allowanceNotice}
           models={models.map((m) => ({ id: m.id, label: m.label }))}
           selectedModel={model}
           onModelChange={(id) => isModelId(id) && setModel(id)}
@@ -208,6 +231,7 @@ function ChatView() {
             />
           }
         />
+        <UsageMeter models={usage.models} modelId={model} className="-mt-2" />
       </div>
     </div>
   );

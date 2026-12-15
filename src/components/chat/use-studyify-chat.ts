@@ -4,12 +4,14 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
-import type { ModelId } from "@/lib/ai/model-ids";
+import { MODEL_LABELS, type ModelId } from "@/lib/ai/model-ids";
+import type { ModelUsage } from "@/lib/usage/types";
 import type { StudyifyDataParts, StudyifyUIMessage } from "@/lib/chat/ui-message";
 import { limitFromErrorBody, type LimitInfo } from "./limit-notice";
+import { browserTimeZone } from "./usage-meter";
 
 /** Per-request options, passed as the `body` of `sendMessage` / `regenerate`. */
-export type ChatRequestOptions = { conversationId?: string; noteIds?: string[]; model: ModelId };
+export type ChatRequestOptions = { conversationId?: string; noteIds?: string[]; model: ModelId; timeZone?: string };
 
 /** Exactly what POST /api/chat accepts (its schema is strict: no metadata, no part state, no chat id). */
 export type ChatRequestPayload = {
@@ -17,6 +19,8 @@ export type ChatRequestPayload = {
   message: { id: string; role: "user"; parts: { type: "text"; text: string }[] };
   noteIds?: string[];
   model: ModelId;
+  /** The browser's IANA zone: the daily allowance resets at the student's local midnight. */
+  timeZone?: string;
 };
 
 /** Builds the request from the newest (user) message, keeping only the fields the API accepts. */
@@ -32,6 +36,7 @@ export function buildChatRequestBody(messages: StudyifyUIMessage[], body: object
     // Always the exact selection: [] ("All notes") tells the route to clear the conversation's scope.
     ...(options.noteIds ? { noteIds: options.noteIds } : {}),
     model: options.model as ModelId,
+    ...(typeof options.timeZone === "string" ? { timeZone: options.timeZone } : {}),
   };
 }
 
@@ -123,6 +128,8 @@ export type UseStudyifyChatOptions = {
   onConversation?: (conversation: StudyifyDataParts["conversation"]) => void;
   /** An opened conversation's saved scope and model. */
   onLoaded?: (saved: { noteIds: string[]; lastModel?: string }) => void;
+  /** A model's daily usage changed (a reply's data-usage part, or an allowance-reached error). */
+  onUsage?: (usage: ModelUsage) => void;
 };
 
 /** `useChat` wired to /api/chat: strict request bodies, conversation adoption via `?c=`, switching, retry. */
@@ -133,6 +140,7 @@ export function useStudyifyChat({
   noteIds,
   onConversation,
   onLoaded,
+  onUsage,
 }: UseStudyifyChatOptions) {
   const router = useRouter();
   const pathname = usePathname();
@@ -150,7 +158,24 @@ export function useStudyifyChat({
     id: session.key,
     messages: session.seed,
     transport,
+    onError: (error) => {
+      // The server's own numbers for the used-up model, so the meter shows it full.
+      const limit = limitOfError(error);
+      if (limit?.scope !== "allowance" || !limit.modelId || limit.used === undefined) return;
+      if (limit.allowance === undefined || !limit.resetAt) return;
+      onUsage?.({
+        modelId: limit.modelId,
+        label: limit.modelLabel ?? MODEL_LABELS[limit.modelId],
+        used: limit.used,
+        allowance: limit.allowance,
+        resetAt: limit.resetAt,
+      });
+    },
     onData: (part) => {
+      if (part.type === "data-usage") {
+        onUsage?.(part.data);
+        return;
+      }
       if (part.type === "data-rate-limit") {
         const { data } = part;
         if (data.scope === "model") {
@@ -195,7 +220,13 @@ export function useStudyifyChat({
   }, [session.loadingId]);
 
   function requestOptions(): ChatRequestOptions {
-    return { ...(session.conversationId ? { conversationId: session.conversationId } : {}), noteIds, model };
+    const timeZone = browserTimeZone();
+    return {
+      ...(session.conversationId ? { conversationId: session.conversationId } : {}),
+      noteIds,
+      model,
+      ...(timeZone ? { timeZone } : {}),
+    };
   }
 
   async function send(text: string) {

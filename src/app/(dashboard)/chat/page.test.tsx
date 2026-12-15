@@ -93,6 +93,7 @@ describe("Chat page", () => {
       message: { id: expect.any(String), role: "user", parts: [{ type: "text", text: "What is mitosis?" }] },
       noteIds: [NOTE_READY],
       model: "qwen-3.8-27b",
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
     await waitFor(() => expect(replace).toHaveBeenCalledWith(`?c=${CONV}`, { scroll: false }));
     // the new conversation shows up in the sidebar
@@ -178,6 +179,102 @@ describe("Chat page", () => {
     await screen.findByText("Answer.");
     const posts = fetchMock.mock.calls.filter(([url]) => url === "/api/chat");
     expect(JSON.parse(posts[1][1].body as string).model).toBe("gpt-oss-120b");
+  });
+
+  describe("daily allowance", () => {
+    const resetAt = new Date(Date.now() + 5 * 3_600_000).toISOString();
+    const usageOf = (fastUsed: number, deepUsed: number) => [
+      { modelId: "qwen-3.8-27b", label: "Qwen (fast responses)", used: fastUsed, allowance: 50_000, resetAt },
+      { modelId: "gpt-oss-120b", label: "GPT (deeper analysis)", used: deepUsed, allowance: 25_000, resetAt },
+    ];
+    function serveUsage(models: object[]) {
+      const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+        url.startsWith("/api/chat/usage") ? Response.json({ models }) : base(url, init),
+      );
+    }
+
+    it("the meter shows the selected model's usage and follows the model picker", async () => {
+      serveUsage(usageOf(12_400, 2_000));
+      render(<ChatPage />);
+      const bar = await screen.findByRole("progressbar", { name: "Qwen (fast responses) tokens used today" });
+      expect(bar).toHaveAttribute("aria-valuenow", "12400");
+      expect(bar).toHaveAttribute("aria-valuemax", "50000");
+      fireEvent.click(screen.getByRole("button", { name: "Model" }));
+      fireEvent.click(screen.getByRole("option", { name: /GPT \(deeper analysis\)/ }));
+      expect(await screen.findByRole("progressbar", { name: "GPT (deeper analysis) tokens used today" })).toHaveAttribute(
+        "aria-valuenow",
+        "2000",
+      );
+    });
+
+    it("used up: the input shows the allowance notice and is locked; switching to the other model unlocks it", async () => {
+      serveUsage(usageOf(50_000, 100));
+      render(<ChatPage />);
+      const notice = await screen.findByText(/^You've used today's allowance for Qwen \(fast responses\)\. It resets at/);
+      const status = notice.closest("[role=status]") as HTMLElement;
+      expect(screen.getByLabelText("Message")).toBeDisabled();
+      fireEvent.click(within(status).getByRole("button", { name: "switch to GPT (deeper analysis)" }));
+      expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT (deeper analysis)");
+      await waitFor(() => expect(screen.getByLabelText("Message")).toBeEnabled());
+      expect(screen.queryByText(/today's allowance/)).not.toBeInTheDocument();
+    });
+
+    it("no switch offer when the other model is used up too", async () => {
+      serveUsage(usageOf(50_000, 25_000));
+      render(<ChatPage />);
+      const notice = await screen.findByText(/^You've used today's allowance for Qwen/);
+      expect(within(notice.closest("[role=status]") as HTMLElement).queryByRole("button", { name: /switch to/ })).toBeNull();
+    });
+
+    it("a reply's data-usage part moves the meter; a 429 ALLOWANCE_REACHED fills it and shows one notice", async () => {
+      serveUsage(usageOf(49_000, 0));
+      const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+      let posts = 0;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url === "/api/chat" && init?.method === "POST" && ++posts === 1)
+          return sse([
+            { type: "start" },
+            { type: "data-conversation", data: { conversationId: CONV, title: "Hi" } },
+            { type: "data-citations", data: [] },
+            { type: "text-start", id: "t1" },
+            { type: "text-delta", id: "t1", delta: "Answer." },
+            { type: "text-end", id: "t1" },
+            { type: "data-usage", data: usageOf(49_500, 0)[0], transient: true },
+            { type: "finish" },
+          ]);
+        if (url === "/api/chat" && init?.method === "POST")
+          return Response.json(
+            {
+              error: {
+                code: "ALLOWANCE_REACHED",
+                message: "You've used today's allowance for Qwen (fast responses).",
+                modelId: "qwen-3.8-27b",
+                modelLabel: "Qwen (fast responses)",
+                used: 50_200,
+                allowance: 50_000,
+                resetAt,
+                retryAfterSeconds: 18_000,
+                alternative: { modelId: "gpt-oss-120b", modelLabel: "GPT (deeper analysis)" },
+              },
+            },
+            { status: 429 },
+          );
+        return base(url, init);
+      });
+      render(<ChatPage />);
+      await screen.findByRole("progressbar");
+      fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hi" } });
+      fireEvent.click(screen.getByRole("button", { name: /send/i }));
+      await screen.findByText("Answer.");
+      await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "49500"));
+
+      fireEvent.change(screen.getByLabelText("Message"), { target: { value: "More" } });
+      fireEvent.click(screen.getByRole("button", { name: /send/i }));
+      await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50000"));
+      expect(screen.getAllByText(/today's allowance for Qwen/)).toHaveLength(1);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
   });
 
   it("All notes sends noteIds: []", async () => {

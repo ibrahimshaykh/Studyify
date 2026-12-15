@@ -148,7 +148,71 @@ describe("LimitNotice", () => {
   });
 });
 
+describe("LimitNotice allowance scope", () => {
+  // 15:00Z now; the student's local midnight (Karachi, UTC+5) is 19:00Z.
+  const allowance = (resetAt = "2026-12-12T19:00:00.000Z"): LimitInfo => ({
+    scope: "allowance",
+    modelId: "qwen-3.8-27b",
+    modelLabel: "Qwen (fast responses)",
+    resetAt,
+  });
+
+  it("says today's allowance is used and when it resets, in local time", () => {
+    render(<LimitNotice limit={allowance()} timeZone="Asia/Karachi" locale={LOCALE} />);
+    expect(statusText()).toBe("You've used today's allowance for Qwen (fast responses). It resets at 12:00 AM.");
+  });
+
+  it("offers the other model when it still has allowance left", () => {
+    const onSelect = vi.fn();
+    render(
+      <LimitNotice
+        limit={allowance()}
+        switchTo={{ label: "GPT (deeper analysis)", onSelect }}
+        timeZone="Asia/Karachi"
+        locale={LOCALE}
+      />,
+    );
+    expect(statusText()).toContain("Or switch to GPT (deeper analysis) \u2014 it still has allowance left today.");
+    fireEvent.click(screen.getByRole("button", { name: "switch to GPT (deeper analysis)" }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("once the reset has passed: says so", () => {
+    render(<LimitNotice limit={allowance(inMs(1000))} timeZone="Asia/Karachi" locale={LOCALE} />);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(statusText()).toBe("Your allowance for Qwen (fast responses) has reset. You can try again now.");
+  });
+});
+
 describe("limitFromErrorBody", () => {
+  it("reads an ALLOWANCE_REACHED body as the allowance scope", () => {
+    expect(
+      limitFromErrorBody({
+        error: {
+          code: "ALLOWANCE_REACHED",
+          message: "You've used today's allowance for Qwen (fast responses).",
+          modelId: "qwen-3.8-27b",
+          modelLabel: "Qwen (fast responses)",
+          used: 50_100,
+          allowance: 50_000,
+          resetAt: "2026-12-12T19:00:00.000Z",
+          retryAfterSeconds: 14_400,
+        },
+      }),
+    ).toEqual({
+      scope: "allowance",
+      modelId: "qwen-3.8-27b",
+      modelLabel: "Qwen (fast responses)",
+      used: 50_100,
+      allowance: 50_000,
+      resetAt: "2026-12-12T19:00:00.000Z",
+    });
+    // An unknown model id is dropped rather than trusted.
+    expect(limitFromErrorBody({ error: { code: "ALLOWANCE_REACHED", modelId: "evil", resetAt: "x" } })).toEqual({ scope: "allowance" });
+  });
+
   it("reads an app RATE_LIMITED body; anything else is null", () => {
     expect(
       limitFromErrorBody({ error: { code: "RATE_LIMITED", message: "You've added a lot of links.", retryAfterSeconds: 60, resetAt: "2026-12-12T15:01:00.000Z" } }),
