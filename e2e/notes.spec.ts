@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { Page, Response } from "@playwright/test";
-import { expect, noteRow, readRunState, test, updateRunState, waitForReady } from "./helpers";
+import { apiFromPage, expect, noteRow, readRunState, test, updateRunState, waitForReady } from "./helpers";
 import { BLOCKED_URL, FIXTURE_FILES, GENERATED_DIR, WIKI_URL, noteTitleOf, type FixtureKind } from "./paths";
 
 test.describe.configure({ mode: "serial" });
@@ -50,7 +50,21 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("uploads PDF, PPTX, DOCX, TXT, CSV and PNG; every note reaches Ready with chunks", async ({ page }) => {
-  // A retry reuses notes the first attempt already created (upload and embedding budgets are small).
+  if (test.info().retry === 0) {
+    // Leftovers of an earlier, interrupted invocation (moved to extraNotes by global setup) are deleted
+    // first, so nothing old can stand in for this run's uploads and the URL route's 10-minute
+    // de-duplication cannot hand back an old note.
+    for (const id of readRunState().extraNotes) {
+      const { status } = await apiFromPage(page, "DELETE", `/api/notes/${id}`);
+      expect([200, 404], `deleting leftover note ${id}`).toContain(status);
+      updateRunState((s) => {
+        s.extraNotes = s.extraNotes.filter((x) => x !== id);
+        s.deletedNotes = [...new Set([...(s.deletedNotes ?? []), id])];
+      });
+    }
+    expect(readRunState().notes, "no note may be reused on a first attempt").toEqual({});
+  }
+  // Only a retry of this invocation reuses what its first attempt created (upload and embedding budgets are small).
   const existing = readRunState().notes;
   const toUpload = KINDS.filter((k) => !existing[k]);
   if (toUpload.length) {
@@ -95,7 +109,9 @@ test("a public web page becomes a Ready note titled after the page", async ({ pa
   });
   await page.getByRole("button", { name: "Add link" }).click();
   const res = await created;
-  expect(res.status(), "POST /api/notes/url").toBeLessThan(300);
+  // A first attempt must create the note (201); only a retry may get back the one its first attempt made (200).
+  if (test.info().retry === 0) expect(res.status(), "POST /api/notes/url on a first attempt").toBe(201);
+  else expect(res.status(), "POST /api/notes/url").toBeLessThan(300);
   const { note } = (await res.json()) as { note: { _id: string } };
   // A 200 means the route's 10-minute de-duplication returned the note a previous attempt created: it is
   // this run's, so record it here (the listener only records 201s, which a retry never sees).

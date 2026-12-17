@@ -1,5 +1,6 @@
 import { clerkSetup } from "@clerk/testing/playwright";
 import { buildFixtures } from "./fixtures/build-fixtures";
+import { retireRecordedNotes } from "./run-state";
 
 const INNGEST_DEV = "http://127.0.0.1:8288/dev";
 
@@ -27,5 +28,7 @@ export default async function globalSetup(): Promise<void> {
   // Fetches a Clerk testing token (bot-protection bypass) with CLERK_SECRET_KEY from .env.local.
   await clerkSetup();
   buildFixtures();
+  // Notes recorded by an earlier, possibly interrupted, invocation are deleted, never reused.
+  retireRecordedNotes();
   await assertIngestRegistered();
 }

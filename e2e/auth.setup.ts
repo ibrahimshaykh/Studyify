@@ -71,7 +71,8 @@ test("sign in as the e2e user", async ({ page }) => {
   }
   expect(signedIn, `Clerk password sign-in failed: ${attempts.join(" | ")}`).toBe(true);
 
-  await page.goto("/notes", { waitUntil: "domcontentloaded" });
+  // The first /notes visit after `npm run dev` starts compiles it from cold (3+ min seen on this machine).
+  await page.goto("/notes", { waitUntil: "domcontentloaded", timeout: 480_000 });
   await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible({ timeout: 120_000 });
   await page.context().storageState({ path: STORAGE_STATE });
 });
