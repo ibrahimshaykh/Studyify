@@ -33,7 +33,10 @@ export function ChatMessage({ message }: { message: StudyifyUIMessage }) {
   const searchLimit = isUser ? null : searchLimitOf(message);
 
   return (
-    <div className={cn("flex", isUser ? "justify-end" : "flex-col items-start gap-1.5")}>
+    <div
+      data-testid={isUser ? "chat-message-user" : "chat-message-assistant"}
+      className={cn("flex", isUser ? "justify-end" : "flex-col items-start gap-1.5")}
+    >
       {searchLimit && <LimitNotice limit={{ scope: "search", ...searchLimit }} className="max-w-[80%]" />}
       <div
         dir="auto"

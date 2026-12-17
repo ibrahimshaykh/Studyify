@@ -10,6 +10,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "rag:index": "node --experimental-strip-types scripts/ensure-vector-index.ts",
     "rag:eval": "node --experimental-strip-types --no-warnings --import ./scripts/lib/register.mjs scripts/rag-eval.ts",
     "rag:reindex-all": "node --experimental-strip-types --no-warnings --import ./scripts/lib/register.mjs scripts/reindex-all.ts",
