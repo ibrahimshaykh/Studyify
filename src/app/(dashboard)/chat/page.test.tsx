@@ -38,8 +38,20 @@ beforeEach(() => {
     if (url === "/api/chat/models")
       return Response.json({
         models: [
-          { id: "qwen-3.8-27b", label: "Qwen (fast responses)", provider: "groq", available: true },
-          { id: "gpt-oss-120b", label: "GPT (deeper analysis)", provider: "groq", available: true },
+          {
+            id: "qwen-3.8-27b",
+            label: "Qwen (fast responses)",
+            description: "Quick answers for everyday questions",
+            provider: "groq",
+            available: true,
+          },
+          {
+            id: "gpt-oss-120b",
+            label: "GPT (deeper analysis)",
+            description: "Slower, more thorough explanations",
+            provider: "groq",
+            available: true,
+          },
         ],
       });
     if (url === `/api/chat/conversations/${CONV}`)
@@ -291,6 +303,16 @@ describe("Chat page", () => {
       expect(screen.getAllByText(/today's allowance for Qwen/)).toHaveLength(1);
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
+  });
+
+  it("the model picker shows each model's helper line from /api/chat/models", async () => {
+    render(<ChatPage />);
+    const picker = await screen.findByRole("button", { name: "Model" });
+    await waitFor(() => expect(picker).toHaveTextContent("Qwen (fast responses)"));
+    fireEvent.click(picker);
+    const list = screen.getByRole("listbox", { name: "Models" });
+    expect(within(list).getByText("Quick answers for everyday questions")).toBeInTheDocument();
+    expect(within(list).getByText("Slower, more thorough explanations")).toBeInTheDocument();
   });
 
   it("All notes sends noteIds: []", async () => {

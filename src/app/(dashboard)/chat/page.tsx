@@ -18,7 +18,7 @@ import { isExhausted } from "@/lib/usage/types";
 import { DEFAULT_MODEL_ID, MODEL_IDS, MODEL_LABELS, isModelId, resolveModelId, type ModelId } from "@/lib/ai/model-ids";
 import { readCache, writeCache } from "@/lib/client-cache";
 
-type ModelInfo = { id: string; label: string; provider: string; available: boolean };
+type ModelInfo = { id: string; label: string; description?: string; provider: string; available: boolean };
 
 const CONVERSATIONS_KEY = "api:/api/chat/conversations";
 const MODELS_KEY = "api:/api/chat/models";
@@ -219,7 +219,7 @@ function ChatView() {
           busy={chat.busy}
           disabled={chat.loading}
           sendDisabled={!!allowanceNotice}
-          models={models.map((m) => ({ id: m.id, label: m.label }))}
+          models={models.map((m) => ({ id: m.id, label: m.label, description: m.description }))}
           selectedModel={model}
           onModelChange={(id) => isModelId(id) && setModel(id)}
           scopePicker={
