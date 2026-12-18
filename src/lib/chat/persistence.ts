@@ -186,7 +186,8 @@ const OBJECT_ID = /^[0-9a-f]{24}$/i;
 /**
  * Re-checks reused citations before they ground a new answer (spec 6: a deleted note is no longer cited).
  * Keeps those whose note still exists as a ready note of this user and, when `scopeNoteIds` is non-empty,
- * lies inside that scope; survivors are renumbered S1..Sn in their original order.
+ * lies inside that scope; survivors are renumbered S1..Sn in their original order. A citation without
+ * snippet text (migrated legacy rows store "") is dropped: the snippet is its only grounding text here.
  */
 export async function revalidateCitations(
   userId: string,
@@ -196,7 +197,7 @@ export async function revalidateCitations(
   const scope = new Set(scopeNoteIds.map((id) => id.toLowerCase()));
   const candidates = citations.filter((c) => {
     const id = String(c.noteId).toLowerCase();
-    return OBJECT_ID.test(id) && (scope.size === 0 || scope.has(id));
+    return OBJECT_ID.test(id) && (scope.size === 0 || scope.has(id)) && Boolean(c.snippet?.trim());
   });
   if (candidates.length === 0) return [];
 

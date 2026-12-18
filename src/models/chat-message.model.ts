@@ -8,7 +8,8 @@ const citationSchema = new Schema(
     sourceUrl: { type: String },
     // "" for sources without a location (TXT, OCR'd images, text before the first heading).
     locLabel: { type: String, default: "" },
-    snippet: { type: String, required: true },
+    // "" on migrated legacy citations (scripts/migrate-conversations.ts).
+    snippet: { type: String, default: "" },
     score: { type: Number, required: true },
   },
   { _id: false }

@@ -38,6 +38,17 @@ describe("ChatMessage model", () => {
     expect(m.validateSync()).toBeUndefined();
     expect(m.citations[0].locLabel).toBe("");
   });
+  // Migrated legacy citations are stored with snippet "" (scripts/migrate-conversations.ts).
+  it("accepts a citation whose snippet is empty", () => {
+    const m = new ChatMessage({
+      conversationId: new Types.ObjectId(),
+      userId: "u",
+      role: "assistant",
+      citations: [{ id: "S1", noteId: "n1", sourceName: "Lecture notes", locLabel: "", snippet: "", score: 0 }],
+    });
+    expect(m.validateSync()).toBeUndefined();
+    expect(m.citations[0].snippet).toBe("");
+  });
   it("indexes conversationId+createdAt", () => {
     expect(
       ChatMessage.schema.indexes().some(([f]: [Record<string, unknown>]) => JSON.stringify(f) === JSON.stringify({ conversationId: 1, createdAt: 1 }))
