@@ -6,7 +6,8 @@ const citationSchema = new Schema(
     noteId: { type: String, required: true },
     sourceName: { type: String, required: true },
     sourceUrl: { type: String },
-    locLabel: { type: String, required: true },
+    // "" for sources without a location (TXT, OCR'd images, text before the first heading).
+    locLabel: { type: String, default: "" },
     snippet: { type: String, required: true },
     score: { type: Number, required: true },
   },

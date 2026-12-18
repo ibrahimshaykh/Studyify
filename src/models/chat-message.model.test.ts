@@ -14,6 +14,30 @@ describe("ChatMessage model", () => {
     expect(m.citations).toHaveLength(0);
     expect(m.validateSync()).toBeUndefined();
   });
+  // TXT notes, OCR'd images, DOCX text before the first heading and headingless web pages all have
+  // loc { kind: "none", label: "" }; a reply citing them must still be saved (it was rejected as
+  // "locLabel is required", so the streamed answer vanished on reload).
+  it("accepts a citation whose locLabel is empty", () => {
+    const m = new ChatMessage({
+      conversationId: new Types.ObjectId(),
+      userId: "u",
+      role: "assistant",
+      parts: [{ type: "text", text: "From your notes [S1]." }],
+      citations: [{ id: "S1", noteId: "n1", sourceName: "Lecture notes", locLabel: "", snippet: "Mitosis is…", score: 0.85 }],
+    });
+    expect(m.validateSync()).toBeUndefined();
+    expect(m.citations[0].locLabel).toBe("");
+  });
+  it("defaults a missing citation locLabel to an empty string", () => {
+    const m = new ChatMessage({
+      conversationId: new Types.ObjectId(),
+      userId: "u",
+      role: "assistant",
+      citations: [{ id: "S1", noteId: "n1", sourceName: "Lecture notes", snippet: "Mitosis is…", score: 0.85 }],
+    });
+    expect(m.validateSync()).toBeUndefined();
+    expect(m.citations[0].locLabel).toBe("");
+  });
   it("indexes conversationId+createdAt", () => {
     expect(
       ChatMessage.schema.indexes().some(([f]: [Record<string, unknown>]) => JSON.stringify(f) === JSON.stringify({ conversationId: 1, createdAt: 1 }))
