@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { createWorker, type Worker } from "tesseract.js";
 import { MAX_OCR_PAGES } from "@/lib/constants";
 import type { Segment } from "@/lib/rag/types";
@@ -5,13 +6,39 @@ import { normalizeText } from "./normalize";
 
 const RASTER_SCALE = 2; // higher = sharper page image = better OCR (but slower)
 
+/**
+ * Worker start-up (worker thread + WASM core + eng.traineddata download) normally takes seconds. A worker
+ * thread that dies while loading (on Vercel its files were once missing from the bundle) never settles
+ * the promise, which hung every image note until the 300 s function timeout, four times over with retries.
+ */
+export const WORKER_START_TIMEOUT_MS = 90_000;
+
 let workerPromise: Promise<Worker> | null = null;
 
-// One shared Tesseract worker, created on first use, reused across calls within
-// the same serverless instance's lifetime.
+/** Test seam: forget the shared worker. */
+export function __resetOcrWorkerForTests(): void {
+  workerPromise = null;
+}
+
+// One shared Tesseract worker, created on first use, reused across calls within the same serverless
+// instance's lifetime. A failed or timed-out start is not cached: the next call starts a fresh worker.
 async function getWorker(): Promise<Worker> {
   if (!workerPromise) {
-    workerPromise = createWorker("eng");
+    // The default cache path (the cwd) is read-only on Vercel; the OS temp dir is writable.
+    const starting = createWorker("eng", undefined, { cachePath: tmpdir() });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("OCR engine failed to start in time")), WORKER_START_TIMEOUT_MS);
+    });
+    const attempt: Promise<Worker> = Promise.race([starting, timeout])
+      .catch((err: unknown) => {
+        if (workerPromise === attempt) workerPromise = null;
+        // A start that finishes after the timeout is shut down rather than leaked.
+        starting.then((w) => w.terminate()).catch(() => {});
+        throw err;
+      })
+      .finally(() => clearTimeout(timer));
+    workerPromise = attempt;
   }
   return workerPromise;
 }
