@@ -21,7 +21,7 @@ const SECTIONS = [
     href: "/notes",
     label: "Notes",
     icon: FileText,
-    blurb: "Upload PDFs, images, or zips — Studify extracts and indexes the text.",
+    blurb: "Upload PDFs, slides, Word docs, images, text, CSVs or web pages — Studify extracts and indexes the text.",
   },
   {
     href: "/chat",
