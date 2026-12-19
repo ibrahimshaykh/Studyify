@@ -24,8 +24,14 @@ export function __resetOcrWorkerForTests(): void {
 // instance's lifetime. A failed or timed-out start is not cached: the next call starts a fresh worker.
 async function getWorker(): Promise<Worker> {
   if (!workerPromise) {
-    // The default cache path (the cwd) is read-only on Vercel; the OS temp dir is writable.
-    const starting = createWorker("eng", undefined, { cachePath: tmpdir() });
+    const starting = createWorker("eng", undefined, {
+      // The default cache path (the cwd) is read-only on Vercel; the OS temp dir is writable.
+      cachePath: tmpdir(),
+      // Without a handler tesseract.js rethrows a failed job inside its worker message listener: an
+      // uncaught exception that took down the whole function process in production. The job's own
+      // promise still rejects, so the caller sees the error either way.
+      errorHandler: (err: unknown) => console.error("[ocr] tesseract job failed:", err),
+    });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error("OCR engine failed to start in time")), WORKER_START_TIMEOUT_MS);

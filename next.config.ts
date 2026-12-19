@@ -1,14 +1,15 @@
 import type { NextConfig } from "next";
 
 /**
- * Everything tesseract.js's Node worker thread requires at runtime: its own sources, the LSTM builds of
- * the WASM core (the default engine mode only loads those), and the worker script's dependencies.
+ * Everything tesseract.js's Node worker thread requires at runtime: its own sources, every build of the
+ * WASM core (its Node getCore picks one by CPU features and, through a library quirk, ignores the engine
+ * mode, so the non-LSTM builds load too), and the worker script's dependencies.
  */
 const TESSERACT_WORKER_FILES = [
   "./node_modules/tesseract.js/package.json",
   "./node_modules/tesseract.js/src/**/*",
   "./node_modules/tesseract.js-core/package.json",
-  "./node_modules/tesseract.js-core/tesseract-core*lstm*",
+  "./node_modules/tesseract.js-core/tesseract-core*",
   "./node_modules/bmp-js/**/*",
   "./node_modules/idb-keyval/**/*",
   "./node_modules/is-url/**/*",

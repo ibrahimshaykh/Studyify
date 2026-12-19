@@ -27,6 +27,18 @@ describe("OCR worker start-up", () => {
     expect((options as { cachePath: string }).cachePath).toBe((await import("node:os")).tmpdir());
   });
 
+  // Production, 2026-12-20: a failed load job was rethrown inside tesseract's message listener
+  // ("Uncaught Exception") and the function process exited.
+  it("passes an errorHandler so a failed job is never rethrown as an uncaught exception", async () => {
+    createWorkerMock.mockResolvedValue(worker("x"));
+    await ocrImageBuffer(Buffer.from("img"));
+    const options = createWorkerMock.mock.calls[0][2] as { errorHandler?: (e: unknown) => void };
+    expect(typeof options.errorHandler).toBe("function");
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => options.errorHandler!("Cannot find module")).not.toThrow();
+    spy.mockRestore();
+  });
+
   it("reuses one worker across calls", async () => {
     createWorkerMock.mockResolvedValue(worker("x"));
     await ocrImageBuffer(Buffer.from("a"));
