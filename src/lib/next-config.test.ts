@@ -53,3 +53,15 @@ describe("files force-included in the Inngest function bundle", () => {
     for (const p of includes) expect(fs.existsSync(path.join(ROOT, base(p))), p).toBe(true);
   });
 });
+
+// Production, 2026-12-20: Stop never aborted the model call on Vercel (request cancellation is opt-in).
+describe("vercel.json", () => {
+  it("turns on request cancellation for the chat route, by a path that exists", () => {
+    const config = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8")) as {
+      functions?: Record<string, { supportsCancellation?: boolean }>;
+    };
+    const chat = "src/app/api/chat/route.ts";
+    expect(config.functions?.[chat]?.supportsCancellation).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, chat))).toBe(true);
+  });
+});

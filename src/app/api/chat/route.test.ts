@@ -6,6 +6,12 @@ import type { LanguageModelV4CallOptions, LanguageModelV4StreamPart } from "@ai-
 import type { Citation } from "@/lib/rag/types";
 
 vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn() }));
+// after() needs a Next request scope; here it just records the callbacks the route keeps alive.
+const afterCallbacks: (() => Promise<unknown> | unknown)[] = [];
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  after: (cb: () => Promise<unknown> | unknown) => void afterCallbacks.push(cb),
+}));
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/rate-limit", () => ({ chatRatelimit: { limit: vi.fn() } }));
 vi.mock("@/lib/rag/router", () => ({ routeQuery: vi.fn() }));
@@ -573,6 +579,64 @@ describe("POST /api/chat - streaming", () => {
     const texts = arg.message.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text);
     expect(texts.join("")).toBe("Mitosis ");
     expect(doStream.mock.calls[0][0].abortSignal).toBeDefined();
+  });
+
+  // Production, 2026-12-20: on Vercel, Stop didn't abort anything (request cancellation is opt-in), so the
+  // full reply was generated, charged and saved. With cancellation on, the invocation can be terminated on
+  // disconnect, so the partial save and usage reconcile run under after() until they finish.
+  it("keeps the partial save and the usage reconcile alive under after() when the client stops", async () => {
+    afterCallbacks.length = 0;
+    let releaseSave!: () => void;
+    vi.mocked(saveAssistantMessage).mockImplementationOnce(
+      () => new Promise((resolve) => (releaseSave = () => resolve(undefined as never))),
+    );
+    installModel(async ({ abortSignal }) => ({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
+        async start(controller) {
+          controller.enqueue({ type: "stream-start", warnings: [] });
+          controller.enqueue({ type: "text-start", id: "t1" });
+          controller.enqueue({ type: "text-delta", id: "t1", delta: "Mitosis " });
+          await new Promise<void>((resolve) => abortSignal?.addEventListener("abort", () => resolve(), { once: true }));
+          controller.error(abortSignal?.reason ?? new Error("aborted"));
+        },
+      }),
+    }));
+    const ac = new AbortController();
+    const res = await POST(req(body(), { signal: ac.signal }));
+    expect(afterCallbacks).toHaveLength(1);
+    const reader = res.body!.getReader();
+    let seen = "";
+    while (!seen.includes('"text-delta"')) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      seen += new TextDecoder().decode(value);
+    }
+    ac.abort();
+    await reader.cancel().catch(() => {});
+
+    let kept = false;
+    const keepAlive = Promise.resolve(afterCallbacks[0]()).then(() => (kept = true));
+    await vi.waitFor(() => expect(saveAssistantMessage).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(kept, "after() must wait for the partial reply to be saved").toBe(false);
+    releaseSave();
+    await keepAlive;
+    expect(kept).toBe(true);
+    expect(vi.mocked(saveAssistantMessage).mock.calls[0][0].truncated).toBe(true);
+  });
+
+  it("after() also settles when nothing was generated (no assistant row to save)", async () => {
+    afterCallbacks.length = 0;
+    installModel(async () => {
+      throw new APICallError({ message: "boom", url: "x", requestBodyValues: {}, statusCode: 500, isRetryable: false });
+    });
+    const res = await POST(req(body()));
+    await res.text();
+    await Promise.race([
+      Promise.resolve(afterCallbacks[0]()),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("after() never settled")), 2_000)),
+    ]);
+    expect(saveAssistantMessage).not.toHaveBeenCalled();
   });
 
   it("marks the reply truncated when the provider errors after text began", async () => {

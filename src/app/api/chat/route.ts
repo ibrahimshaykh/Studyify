@@ -1,5 +1,5 @@
 // POST /api/chat - grounded, streaming chat with persistence (spec 5.9).
-import { NextResponse } from "next/server";
+import { after as afterResponse, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import {
   convertToModelMessages,
@@ -220,6 +220,21 @@ export async function POST(request: Request) {
   }
   const { lease } = reservation;
 
+  // Stop (or leaving the page) disconnects the client. On Vercel that aborts request.signal, and so the model
+  // call, only with request cancellation on (vercel.json `supportsCancellation`), and the invocation may then
+  // be terminated: the partial-reply save and the usage reconcile are kept alive with after() until they finish.
+  let settle: () => void = () => {};
+  const persisted = new Promise<void>((resolve) => (settle = resolve));
+  const pending = new Set<Promise<unknown>>();
+  const track = <T,>(work: Promise<T>): Promise<T> => {
+    pending.add(work);
+    return work;
+  };
+  afterResponse(async () => {
+    await persisted;
+    await Promise.allSettled([...pending]);
+  });
+
   let streamFailed = false;
   let outputChars = 0;
 
@@ -247,7 +262,7 @@ export async function POST(request: Request) {
           console.error("[chat] model error", error);
           // Failed before any output: no provider produced anything, so the whole reservation goes back.
           // (After output began, onEnd still runs and reconciles.)
-          if (outputChars === 0) await lease.release();
+          if (outputChars === 0) await track(lease.release());
         },
         onChunk: ({ chunk }) => {
           if (chunk.type === "text-delta" || chunk.type === "reasoning-delta") outputChars += chunk.text.length;
@@ -255,11 +270,11 @@ export async function POST(request: Request) {
         // A reply that crosses the allowance still finishes; it is reconciled here and the next request is blocked.
         // The tokens come from the result's own usage (the provider that answered), never from the chain's config.
         onEnd: async ({ usage: replyUsage }) => {
-          const after = await lease.commit(tokensUsed(replyUsage, promptChars + outputChars));
-          if (after) writer.write({ type: "data-usage", data: after, transient: true });
+          const settled = await track(lease.commit(tokensUsed(replyUsage, promptChars + outputChars)));
+          if (settled) writer.write({ type: "data-usage", data: settled, transient: true });
         },
         onAbort: async () => {
-          await lease.commit(tokensUsed(undefined, promptChars + outputChars));
+          await track(lease.commit(tokensUsed(undefined, promptChars + outputChars)));
         },
       });
       // Drain the model stream even if the client disconnects, so onEnd still runs and persists.
@@ -282,13 +297,15 @@ export async function POST(request: Request) {
       );
     },
     onEnd: async ({ responseMessage, isAborted, isCancelled, outcome }) => {
-      // Nothing generated (e.g. the provider failed before the first token): store no assistant row.
-      if (!textOf(responseMessage).trim()) return;
-      const truncated = isAborted || isCancelled === true || outcome.status === "failed" || streamFailed;
       try {
+        // Nothing generated (e.g. the provider failed before the first token): store no assistant row.
+        if (!textOf(responseMessage).trim()) return;
+        const truncated = isAborted || isCancelled === true || outcome.status === "failed" || streamFailed;
         await saveAssistantMessage({ conversationId, userId, message: responseMessage, citations, model: body.model, truncated });
       } catch (err) {
         console.error("[chat] failed to save the assistant message", err);
+      } finally {
+        settle();
       }
     },
   });
