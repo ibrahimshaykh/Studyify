@@ -30,5 +30,6 @@ export default async function globalSetup(): Promise<void> {
   buildFixtures();
   // Notes recorded by an earlier, possibly interrupted, invocation are deleted, never reused.
   retireRecordedNotes();
-  await assertIngestRegistered();
+  // A deployed target (playwright.prod.config.ts) ingests on Inngest Cloud, not the local dev server.
+  if (!process.env.E2E_BASE_URL) await assertIngestRegistered();
 }

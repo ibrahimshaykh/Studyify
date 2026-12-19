@@ -320,6 +320,16 @@ Everything it writes is deleted at the end, including on Ctrl-C. It **refuses to
 
 Studify deploys as a single [Vercel](https://vercel.com) project — Next.js Functions, Vercel Blob, and the app all live on one platform. Push to `main` and Vercel builds and deploys automatically; production env vars are configured in the Vercel dashboard (at minimum the database, Clerk, Blob, Upstash, Inngest, `GROQ_API_KEY`, and `GOOGLE_GENERATIVE_AI_API_KEY`; add the Cloudflare pair to enable the second fallback). The vector index needs no manual step (it self-heals on first use); after the first deploy of this pipeline, run the re-index procedure above.
 
+**Sync Inngest after every production deploy.** This project has no Inngest–Vercel integration, so Inngest Cloud only learns about changed background functions when the app is synced. Without a sync, a renamed or new function never runs and uploads sit on "Queued…" (this happened on the first deploy of this pipeline). After each `vercel --prod`, run:
+
+```bash
+curl -X PUT https://studyify-mu.vercel.app/api/inngest   # expect {"message":"Successfully registered",...}
+```
+
+A note left in "Queued…" for 15 minutes gets a **Retry** button, so students can recover notes stranded by a missed sync.
+
+**Testing a deployment.** `npx playwright test -c playwright.prod.config.ts` runs the e2e suite against production (or `E2E_BASE_URL`) with the e2e test account, then deletes what it created. Each run spends shared free-tier quota (about 40 embeddings and 9 chat replies), so run it sparingly.
+
 ---
 
 ## 🔒 Security & data isolation
