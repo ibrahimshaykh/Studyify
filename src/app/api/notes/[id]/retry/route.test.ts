@@ -31,6 +31,7 @@ function makeNote(overrides: Record<string, unknown> = {}) {
     errorCode: "FETCH_FAILED",
     errorMessage: "boom",
     save: vi.fn().mockResolvedValue(undefined),
+    markModified: vi.fn(),
     ...overrides,
   };
 }
@@ -124,5 +125,38 @@ describe("POST /api/notes/[id]/retry", () => {
     expect(note.status).toBe("failed");
     expect(note.errorCode).toBe("FETCH_FAILED");
     expect(note.save).toHaveBeenCalledTimes(2);
+  });
+
+  // Production, 2026-12-20: Inngest Cloud wasn't synced after a deploy, so every upload sat on "Queued…"
+  // forever and Retry was refused (409) because the note wasn't failed.
+  describe("a note stuck in the queue", () => {
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
+
+    it("is re-queued once it has sat in 'queued' for 15 minutes", async () => {
+      const note = makeNote({ status: "processing", stage: "queued", errorCode: undefined, errorMessage: undefined, updatedAt: minutesAgo(16) });
+      findOneMock.mockResolvedValue(note);
+      sendMock.mockResolvedValue(undefined);
+      const res = await POST(req(), ctx(ID));
+      expect(res.status).toBe(200);
+      expect(note.status).toBe("processing");
+      expect(note.markModified).toHaveBeenCalledWith("stage");
+      expect(note.save).toHaveBeenCalledTimes(1);
+      expect(sendMock).toHaveBeenCalledWith({
+        name: "note/ingest.requested",
+        data: { noteId: ID, userId: "user_123", reason: "retry" },
+      });
+    });
+
+    it("is refused while it was queued recently", async () => {
+      findOneMock.mockResolvedValue(makeNote({ status: "processing", stage: "queued", updatedAt: minutesAgo(2) }));
+      expect((await POST(req(), ctx(ID))).status).toBe(409);
+      expect(sendMock).not.toHaveBeenCalled();
+    });
+
+    it("is refused once a run has moved it past 'queued', however old", async () => {
+      findOneMock.mockResolvedValue(makeNote({ status: "processing", stage: "embedding", updatedAt: minutesAgo(60) }));
+      expect((await POST(req(), ctx(ID))).status).toBe(409);
+      expect(sendMock).not.toHaveBeenCalled();
+    });
   });
 });

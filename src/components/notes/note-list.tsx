@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { formatResetTime, useNow } from "@/components/chat/limit-notice";
 import type { IngestErrorCode, NoteStage } from "@/lib/rag/types";
+import { isStaleQueued, STALE_QUEUED_MS } from "@/lib/note-stale";
 import { cn } from "@/lib/utils";
 
 export type NoteRow = {
@@ -24,6 +25,8 @@ export type NoteRow = {
   sourceType?: "file" | "url";
   sourceUrl?: string | null;
   truncated?: boolean;
+  /** Last change (ISO): a note "queued" for too long was never picked up and can be retried. */
+  updatedAt?: string | null;
 };
 
 const STAGE_LABEL: Record<NoteStage, string> = {
@@ -60,6 +63,7 @@ function statusOf(n: NoteRow, clock: Clock): { text: string; tone: "muted" | "bu
     return { text: n.resumeAt ? `${lead} You can try again now.` : lead, tone: "error" };
   }
   if (n.status === "failed") return { text: n.errorMessage || "Processing failed.", tone: "error" };
+  if (isStaleQueued(n, clock.now)) return { text: "Still waiting to start. Try again.", tone: "warn" };
   if (isNoteBusy(n) && n.stage === "waiting") {
     const text = resume !== null ? `${STAGE_LABEL.waiting} Continues automatically after ${at}.` : STAGE_LABEL.waiting;
     return { text, tone: "warn" };
@@ -83,11 +87,19 @@ function webSource(n: NoteRow): URL | null {
   }
 }
 
-const canRetry = (n: NoteRow) => n.status === "failed" || (n.status === "ready" && n.chunkCount === 0 && !n.stage);
+const canRetry = (n: NoteRow) =>
+  n.status === "failed" || (n.status === "ready" && n.chunkCount === 0 && !n.stage) || isStaleQueued(n);
+
+/** When a queued note starts counting as stuck (ISO), so its status line updates on its own then. */
+function staleAt(n: NoteRow): string | null {
+  if (n.status !== "processing" || n.stage !== "queued" || !n.updatedAt) return null;
+  const t = Date.parse(n.updatedAt);
+  return Number.isFinite(t) ? new Date(t + STALE_QUEUED_MS).toISOString() : null;
+}
 
 /** The row's status line; re-renders on its own while a `resumeAt` is ahead. */
 function NoteStatus({ note, timeZone, locale }: { note: NoteRow; timeZone?: string; locale?: string }) {
-  const now = useNow(note.resumeAt);
+  const now = useNow(note.resumeAt ?? staleAt(note));
   const status = statusOf(note, { now, timeZone, locale });
   return (
     <span

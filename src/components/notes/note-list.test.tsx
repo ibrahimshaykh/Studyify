@@ -185,3 +185,50 @@ describe("NoteList", () => {
     expect(rows[1]).toHaveAttribute("aria-current", "true");
   });
 });
+
+// Production, 2026-12-20: Inngest Cloud wasn't synced after a deploy and uploads sat on "Queued…"
+// forever with no way out but deleting them.
+describe("NoteList: a note stuck in the queue", () => {
+  const NOW = new Date("2026-12-20T10:00:00Z");
+  const queued = (minutesAgo: number) =>
+    note({ status: "processing", stage: "queued", chunkCount: 0, updatedAt: new Date(NOW.getTime() - minutesAgo * 60_000).toISOString() });
+
+  afterEach(() => vi.useRealTimers());
+
+  it("a recently queued note reads Queued and offers no Retry", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const { container } = render(<NoteList notes={[queued(2)]} onDelete={vi.fn()} onRetry={vi.fn()} />);
+    expect(container.textContent).toContain("Queued…");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("after 15 minutes in the queue it says so and offers Retry", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const onRetry = vi.fn();
+    const { container } = render(<NoteList notes={[queued(16)]} onDelete={vi.fn()} onRetry={onRetry} />);
+    expect(container.textContent).toContain("Still waiting to start. Try again.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledWith("n1");
+  });
+
+  it("the status line turns stuck on its own once the 15 minutes pass", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const { container } = render(<NoteList notes={[queued(14)]} onDelete={vi.fn()} onRetry={vi.fn()} />);
+    expect(container.textContent).toContain("Queued…");
+    act(() => {
+      vi.advanceTimersByTime(61_000);
+    });
+    expect(container.textContent).toContain("Still waiting to start. Try again.");
+  });
+
+  it("a note a run has moved past the queue is never offered Retry", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const extracting = note({ ...queued(60), stage: "extracting" });
+    render(<NoteList notes={[extracting]} onDelete={vi.fn()} onRetry={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});
