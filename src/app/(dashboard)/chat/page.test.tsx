@@ -346,3 +346,11 @@ describe("Chat page", () => {
     expect(body.noteIds).toEqual([]);
   });
 });
+
+// Production a11y pass, 2026-12-20: /chat was the only dashboard page without a level-1 heading.
+describe("ChatPage heading", () => {
+  it("has a level-1 heading for screen readers", async () => {
+    render(<ChatPage />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
+  });
+});

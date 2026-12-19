@@ -186,6 +186,8 @@ function ChatView() {
     // Fixed height (viewport minus header + main padding) so messages scroll inside this pane and the
     // input stays pinned at the bottom.
     <div className="flex h-[calc(100dvh-7.25rem)]">
+      {/* Every other dashboard page has a visible h1; chat's layout has no room for one. */}
+      <h1 className="sr-only">Chat</h1>
       <ConversationSidebar className="hidden md:flex" {...sidebarProps} />
       {listOpen && (
         <div className="fixed inset-0 z-30 md:hidden">
