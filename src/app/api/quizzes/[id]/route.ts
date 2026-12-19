@@ -27,7 +27,13 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     return NextResponse.json({ message: "Invalid quiz id." }, { status: 400 });
   }
 
-  const parsedBody = attemptSchema.safeParse(await request.json());
+  let raw: unknown;
+  try {
+    raw = await request.json();
+  } catch {
+    return NextResponse.json({ message: "Request body must be valid JSON." }, { status: 400 });
+  }
+  const parsedBody = attemptSchema.safeParse(raw);
   if (!parsedBody.success) {
     return NextResponse.json({ message: "Invalid attempt payload." }, { status: 400 });
   }

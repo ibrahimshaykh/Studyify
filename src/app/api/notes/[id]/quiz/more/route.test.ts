@@ -102,3 +102,16 @@ describe("POST /api/notes/[id]/quiz/more", () => {
     expect((await res.json()).error).toMatchObject({ code: "ALLOWANCE_REACHED", used: 48_000, allowance: 50_000 });
   });
 });
+
+
+// Production, 2026-12-20: a malformed JSON body made this route throw (bare 500, empty body).
+describe("malformed JSON body", () => {
+  it.each([["{not json"], ["null"]])("%s -> 400, never a 500", async (raw) => {
+    vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
+    const res = await POST(
+      new Request("http://localhost", { method: "POST", headers: { "content-type": "application/json" }, body: raw }),
+      ctx("507f1f77bcf86cd799439011"),
+    );
+    expect(res.status).toBe(400);
+  });
+});

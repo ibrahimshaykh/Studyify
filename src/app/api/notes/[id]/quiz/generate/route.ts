@@ -50,8 +50,13 @@ export async function POST(request: Request, { params }: RouteContext) {
     return NextResponse.json({ message: "Invalid note id." }, { status: 400 });
   }
 
-  const body = await request.json();
-  const { types, mcqCount, saqCount } = body as { types?: string[]; mcqCount?: number; saqCount?: number };
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ message: "Request body must be valid JSON." }, { status: 400 });
+  }
+  const { types, mcqCount, saqCount } = (body ?? {}) as { types?: string[]; mcqCount?: number; saqCount?: number };
   const wantMcq = Array.isArray(types) && types.includes("mcq");
   const wantSaq = Array.isArray(types) && types.includes("saq");
   if (!wantMcq && !wantSaq) {

@@ -7,7 +7,7 @@ const findByIdMock = vi.fn();
 vi.mock("@/models/quiz.model", () => ({ Quiz: { findById: (...args: unknown[]) => findByIdMock(...args) } }));
 
 import { auth } from "@clerk/nextjs/server";
-import { DELETE } from "./route";
+import { DELETE, PATCH } from "./route";
 
 function ctx(id: string) {
   return { params: Promise.resolve({ id }) };
@@ -41,5 +41,18 @@ describe("DELETE /api/quizzes/[id]", () => {
     const res = await DELETE(new Request("http://localhost", { method: "DELETE" }), ctx("507f1f77bcf86cd799439011"));
     expect(res.status).toBe(200);
     expect(deleteOneMock).toHaveBeenCalled();
+  });
+});
+
+
+// Production, 2026-12-20: a malformed JSON body made this route throw (bare 500, empty body).
+describe("malformed JSON body", () => {
+  it.each([["{not json"], ["null"]])("%s -> 400, never a 500", async (raw) => {
+    vi.mocked(auth).mockResolvedValue({ userId: "user_123" } as never);
+    const res = await PATCH(
+      new Request("http://localhost", { method: "PATCH", headers: { "content-type": "application/json" }, body: raw }),
+      ctx("507f1f77bcf86cd799439011"),
+    );
+    expect(res.status).toBe(400);
   });
 });
