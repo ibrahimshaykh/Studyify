@@ -10,6 +10,7 @@ import { TentacleLoader } from "@/components/ui/tentacle-loader";
 import { Skeleton } from "@/components/ui/skeleton";
 import { readCache, writeCache } from "@/lib/client-cache";
 import { LimitNotice, limitFromErrorBody, type LimitInfo } from "@/components/chat/limit-notice";
+import { MarkdownText } from "@/components/chat/markdown-content";
 
 type Analytics = {
   totals: {
@@ -160,7 +161,11 @@ export default function AnalyticsPage() {
         </div>
         {loadingInsights && <TentacleLoader label="Fetching insights" />}
         {insightsLimit && <LimitNotice limit={insightsLimit} />}
-        {insights && <p className="whitespace-pre-wrap text-sm">{insights}</p>}
+        {insights && (
+          <div className="text-sm">
+            <MarkdownText text={insights} />
+          </div>
+        )}
         <BorderBeam />
       </GlowCard>
     </div>

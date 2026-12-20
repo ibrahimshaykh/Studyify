@@ -88,4 +88,31 @@ describe("ChatMessage", () => {
     render(<ChatMessage message={assistant([{ type: "text", text: "Partial" }], { truncated: true })} />);
     expect(screen.getByText(/stopped early/i)).toBeInTheDocument();
   });
+
+  it("renders the assistant's reply as Markdown, not raw syntax", () => {
+    render(<ChatMessage message={assistant([{ type: "text", text: "## Mitosis\n\nIt has **four** phases." }])} />);
+    expect(screen.getByRole("heading", { level: 2, name: "Mitosis" })).toBeInTheDocument();
+    expect(screen.queryByText(/##/)).not.toBeInTheDocument();
+    const bold = screen.getByText("four");
+    expect(bold.tagName).toBe("STRONG");
+  });
+
+  it("renders a citation badge inside Markdown-formatted text", () => {
+    render(
+      <ChatMessage
+        message={assistant([
+          { type: "data-citations", data: [CITE] },
+          { type: "text", text: "**Mitosis** splits the cell [S1]." },
+        ])}
+      />,
+    );
+    expect(screen.getByText("Mitosis").tagName).toBe("STRONG");
+    expect(screen.getByRole("link", { name: /^Source S1/ })).toHaveAttribute("href", `/notes?focus=${CITE.noteId}`);
+  });
+
+  it("keeps the user's own text plain, without Markdown rendering", () => {
+    render(<ChatMessage message={{ id: "u1", role: "user", parts: [{ type: "text", text: "is **this** bold?" }] }} />);
+    expect(screen.getByText("is **this** bold?")).toBeInTheDocument();
+    expect(screen.queryByText("this")).not.toBeInTheDocument();
+  });
 });

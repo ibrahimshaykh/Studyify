@@ -80,12 +80,12 @@ describe("SummaryCard", () => {
     );
 
     const toggle = screen.getByRole("button", { name: /show more/i });
-    const paragraph = screen.getByText((content) => content.includes(longContent.trim()));
-    expect(paragraph.className).toContain("line-clamp-3");
+    const clampBox = screen.getByText((content) => content.includes(longContent.trim())).closest("div")!;
+    expect(clampBox.className).toContain("line-clamp-3");
 
     fireEvent.click(toggle);
     expect(screen.getByRole("button", { name: /show less/i })).toBeInTheDocument();
-    expect(paragraph.className).not.toContain("line-clamp-3");
+    expect(clampBox.className).not.toContain("line-clamp-3");
 
     fireEvent.click(screen.getByRole("button", { name: /show less/i }));
     expect(screen.getByRole("button", { name: /show more/i })).toBeInTheDocument();
@@ -102,5 +102,19 @@ describe("SummaryCard", () => {
       />
     );
     expect(screen.queryByRole("button", { name: /show more/i })).not.toBeInTheDocument();
+  });
+
+  it("renders the summary's Markdown, not raw syntax", () => {
+    render(
+      <SummaryCard
+        summary={summary}
+        onDownloadPdf={vi.fn()}
+        onDownloadCsv={vi.fn()}
+        onDelete={vi.fn()}
+        onRegenerate={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByText(/##/)).not.toBeInTheDocument();
   });
 });
