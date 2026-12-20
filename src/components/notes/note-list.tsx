@@ -263,8 +263,10 @@ export function NoteList({
                         {note.fileType.toUpperCase()} {"\u00b7"} {(note.sizeBytes / (1024 * 1024)).toFixed(1)}MB
                       </span>
                     )}
-                    <span aria-hidden="true">{"\u00b7"}</span>
-                    <NoteStatus note={note} timeZone={timeZone} locale={locale} />
+                    <span className="inline-flex items-center gap-x-1">
+                      <span aria-hidden="true">{"\u00b7"}</span>
+                      <NoteStatus note={note} timeZone={timeZone} locale={locale} />
+                    </span>
                   </p>
                 </div>
               </div>
