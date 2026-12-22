@@ -343,15 +343,9 @@ A note left in "Queued…" for 15 minutes gets a **Retry** button, so students c
 
 ---
 
-## ⚠️ Known issues
+## Known issues
 
-1. **An Upstash Redis outage is still reported badly.** This was live in production once already (the free database had been auto-deleted after 14 days of inactivity) and has been fixed for that specific incident, but the underlying error handling is not hardened: if Redis becomes unreachable again, when Redis is unreachable:
-   - `GET /api/notes/upload-quota` and `GET /api/chat/usage` return a bare 500 with an empty body, instead of the usual `{ error: { code, message } }`.
-   - The upload flow tells the student "Upload was refused (limit reached or file not allowed)", which reads like a quota problem rather than an outage.
-   - Adding a web page and sending a chat message fail the same way, because they also check the rate limiter first.
-   - If uploads suddenly report "limit reached" for everyone, check that the Upstash database still exists: free databases are deleted after 14 days of inactivity.
-
-Two other issues found during end-to-end testing — raw Markdown in chat/summary replies, and a layout squeeze at ~360 px — have been fixed and verified live in production.
+All three issues found during end-to-end testing — a mis-reported Upstash Redis outage, raw Markdown in chat/summary replies, and a layout squeeze at ~360 px — have been fixed and verified. If uploads suddenly report "limit reached" for everyone, check that the Upstash database still exists: free databases are deleted after 14 days of inactivity.
 
 ---
 
