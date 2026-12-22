@@ -88,6 +88,15 @@ describe("POST /api/notes/upload", () => {
     expect(notesRatelimit.limit).not.toHaveBeenCalled();
   });
 
+  it("Redis unreachable -> 503 SERVICE_UNAVAILABLE, not the generic 400 catch-all", async () => {
+    vi.mocked(notesRatelimit.getRemaining).mockRejectedValueOnce(new Error("fetch failed"));
+    const res = await POST(req());
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({
+      error: { code: "SERVICE_UNAVAILABLE", message: "Uploads are temporarily unavailable. Please try again in a moment." },
+    });
+  });
+
   it("returns 403 when pathname is outside the caller's prefix", async () => {
     const res = await POST(
       req({ ...TOKEN_BODY, payload: { ...TOKEN_BODY.payload, pathname: "notes/user_999/a.pdf" } })

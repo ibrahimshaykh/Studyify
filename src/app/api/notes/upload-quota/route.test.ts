@@ -36,4 +36,13 @@ describe("GET /api/notes/upload-quota", () => {
     vi.mocked(notesRatelimit.getRemaining).mockResolvedValue({ remaining: 7, reset: 0, limit: 20 });
     expect(await (await GET()).json()).toEqual({ remaining: 7, resetAt: null });
   });
+
+  it("503 with an honest message when Redis is unreachable, not a bare 500", async () => {
+    vi.mocked(notesRatelimit.getRemaining).mockRejectedValue(new Error("fetch failed"));
+    const res = await GET();
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({
+      error: { code: "SERVICE_UNAVAILABLE", message: "Can't check your upload limit right now. Try again in a moment." },
+    });
+  });
 });

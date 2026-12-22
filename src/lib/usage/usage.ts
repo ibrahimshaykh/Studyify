@@ -43,30 +43,46 @@ function parseZone(raw: unknown): StoredZone | null {
  * Every day key and reset comes from this zone, so hopping across the date line gains nothing.
  */
 export async function studentTimeZone(userId: string, requested?: unknown, now: number = Date.now()): Promise<string> {
-  const redis = usageRedis();
-  const key = timeZoneKey(userId);
-  const stored = parseZone(await redis.get(key));
-  const wanted = validTimeZone(requested);
-  if (!stored) {
-    if (!wanted) return "UTC";
-    if ((await redis.set(key, { tz: wanted, changedAt: now }, { nx: true })) === "OK") return wanted;
-    return parseZone(await redis.get(key))?.tz ?? "UTC"; // another request stored first: its zone wins
+  try {
+    const redis = usageRedis();
+    const key = timeZoneKey(userId);
+    const stored = parseZone(await redis.get(key));
+    const wanted = validTimeZone(requested);
+    if (!stored) {
+      if (!wanted) return "UTC";
+      if ((await redis.set(key, { tz: wanted, changedAt: now }, { nx: true })) === "OK") return wanted;
+      return parseZone(await redis.get(key))?.tz ?? "UTC"; // another request stored first: its zone wins
+    }
+    if (wanted && wanted !== stored.tz && now - stored.changedAt >= TIME_ZONE_CHANGE_MS) {
+      await redis.set(key, { tz: wanted, changedAt: now });
+      return wanted;
+    }
+    return stored.tz;
+  } catch {
+    // Redis unreachable: a safe default, not a correctness issue -- getUsage/usageMeter fail closed
+    // on the same outage regardless of which zone this picks.
+    return "UTC";
   }
-  if (wanted && wanted !== stored.tz && now - stored.changedAt >= TIME_ZONE_CHANGE_MS) {
-    await redis.set(key, { tz: wanted, changedAt: now });
-    return wanted;
-  }
-  return stored.tz;
 }
 
-/** Both models' usage today (the student's local day) for this student only. */
+/**
+ * Both models' usage today (the student's local day) for this student only. Returns `[]` instead of
+ * throwing when Redis can't be reached, so a caller's "no entry for this model" check (fail closed,
+ * never treated as a free allowance) is the single place that decides what the student sees.
+ */
 export async function getUsage(userId: string, timeZone: string, now: number = Date.now()): Promise<ModelUsage[]> {
   const dayKey = dayKeyOf(now, timeZone);
   const resetAt = nextLocalMidnight(now, timeZone);
-  const [allowances, used] = await Promise.all([
-    getDailyAllowances(now),
-    usageRedis().mget<unknown[]>(...MODEL_IDS.map((id) => usageKey(userId, id, dayKey))),
-  ]);
+  let allowances: Awaited<ReturnType<typeof getDailyAllowances>>;
+  let used: unknown[];
+  try {
+    [allowances, used] = await Promise.all([
+      getDailyAllowances(now),
+      usageRedis().mget<unknown[]>(...MODEL_IDS.map((id) => usageKey(userId, id, dayKey))),
+    ]);
+  } catch {
+    return [];
+  }
   return MODEL_IDS.map((modelId, i) => ({
     modelId,
     label: MODEL_LABELS[modelId],

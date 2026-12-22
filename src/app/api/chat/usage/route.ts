@@ -5,6 +5,7 @@ import { z } from "zod";
 import { connectDB } from "@/lib/db";
 import { usageRatelimit } from "@/lib/rate-limit";
 import { rateLimitedResponse } from "@/lib/rate-limited";
+import { usageUnavailableResponse } from "@/lib/usage/guard";
 import { getUsage, studentTimeZone } from "@/lib/usage/usage";
 
 const querySchema = z.object({ timeZone: z.string().max(64).optional() });
@@ -17,7 +18,12 @@ export async function GET(request: Request) {
   const { userId } = await auth();
   if (!userId) return errorJson("UNAUTHORIZED", "Unauthorized", 401);
 
-  const { success, reset } = await usageRatelimit.limit(userId);
+  let success: boolean, reset: unknown;
+  try {
+    ({ success, reset } = await usageRatelimit.limit(userId));
+  } catch {
+    return usageUnavailableResponse("Couldn't check your usage right now. Try again shortly.");
+  }
   if (!success) return rateLimitedResponse("Too many usage checks.", reset);
 
   // Only the time zone is read from the query; the user is always the Clerk session's.
@@ -29,5 +35,6 @@ export async function GET(request: Request) {
   // The requested zone only becomes the student's under the 7-day rule; the stored zone is used either way.
   const timeZone = await studentTimeZone(userId, parsed.data.timeZone);
   const models = await getUsage(userId, timeZone);
+  if (models.length === 0) return usageUnavailableResponse("Couldn't check your usage right now. Try again shortly.");
   return NextResponse.json({ models }, { headers: { "Cache-Control": "no-store" } });
 }

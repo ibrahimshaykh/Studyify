@@ -65,7 +65,16 @@ export async function POST(request: Request) {
         if (!userId) throw new UploadHttpError("UNAUTHORIZED", "Unauthorized", 401);
 
         // Checked, not consumed: POST /api/notes consumes the one upload request per file.
-        const { remaining, reset } = await notesRatelimit.getRemaining(userId);
+        let remaining: number, reset: number;
+        try {
+          ({ remaining, reset } = await notesRatelimit.getRemaining(userId));
+        } catch {
+          throw new UploadHttpError(
+            "SERVICE_UNAVAILABLE",
+            "Uploads are temporarily unavailable. Please try again in a moment.",
+            503,
+          );
+        }
         if (remaining <= 0) throw new UploadRateLimitedError(reset);
 
         const policy = checkNotePathname(pathname, userId);

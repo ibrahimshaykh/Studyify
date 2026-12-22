@@ -81,4 +81,19 @@ describe("GET /api/chat/usage", () => {
     const res = await get();
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
+
+  it("503 USAGE_UNAVAILABLE, not a bare 500, when the rate limiter itself can't reach Redis", async () => {
+    vi.mocked(usageRatelimit.limit).mockRejectedValue(new Error("fetch failed"));
+    const res = await get();
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.code).toBe("USAGE_UNAVAILABLE");
+    expect(studentTimeZone).not.toHaveBeenCalled();
+  });
+
+  it("503 USAGE_UNAVAILABLE when getUsage comes back empty (Redis unreachable, fails closed)", async () => {
+    vi.mocked(getUsage).mockResolvedValue([]);
+    const res = await get();
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.code).toBe("USAGE_UNAVAILABLE");
+  });
 });

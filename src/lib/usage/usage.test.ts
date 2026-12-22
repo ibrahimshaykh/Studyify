@@ -104,6 +104,11 @@ describe("studentTimeZone (stored on the server)", () => {
     await expect(studentTimeZone("user_a")).resolves.toBe("Asia/Karachi");
     await expect(studentTimeZone("user_a", "Europe/Berlin")).resolves.toBe("Europe/Berlin");
   });
+
+  it("Redis unreachable: a safe UTC default, never throws", async () => {
+    redis.fail(true);
+    await expect(studentTimeZone("user_a", "Asia/Karachi")).resolves.toBe("UTC");
+  });
 });
 
 describe("getUsage", () => {
@@ -122,6 +127,11 @@ describe("getUsage", () => {
     redis.store.set("usage:user_a:qwen-3.8-27b:2026-12-14", "junk");
     const [fast] = await getUsage("user_a", "UTC");
     expect(fast.used).toBe(0);
+  });
+
+  it("Redis unreachable: [] instead of throwing, so a caller fails closed rather than crashing", async () => {
+    redis.fail(true);
+    await expect(getUsage("user_a", "UTC")).resolves.toEqual([]);
   });
 });
 

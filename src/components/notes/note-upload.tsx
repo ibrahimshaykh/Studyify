@@ -55,22 +55,34 @@ type UploadItem = {
 type Failure = { error: string; limit?: LimitInfo };
 
 const UPLOADS_LIMIT_MESSAGE = "You've uploaded a lot of files.";
+const UPLOADS_UNAVAILABLE_MESSAGE = "Uploads are temporarily unavailable. Please try again in a moment.";
+
+type QuotaCheck = { status: "ok" } | { status: "exhausted"; limit: LimitInfo } | { status: "unavailable" };
 
 /**
- * The upload limit, read without consuming it, when nothing is left; null otherwise. upload() hides the
- * token route's 429 body, so this is how the student sees when they can upload again. A failed check
- * lets the upload go ahead (the server still enforces the limit).
+ * The upload limit, read without consuming it. upload() hides the token route's 429 body, so this is
+ * how the student sees when they can upload again -- and, when the server reports its own outage
+ * (SERVICE_UNAVAILABLE), how an honest "try again" message is shown instead of letting the upload
+ * proceed into upload()'s opaque failure, which would otherwise look like a quota or file-type refusal.
+ * Any other failure to check (a client-side network blip, an unexpected status) still lets the upload
+ * go ahead: the server still enforces the real limit either way.
  */
-async function uploadsExhausted(): Promise<LimitInfo | null> {
+async function checkUploadQuota(): Promise<QuotaCheck> {
   try {
     const res = await fetch("/api/notes/upload-quota");
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (res.status === 503) {
+        const body = (await res.json().catch(() => null)) as { error?: { code?: unknown } } | null;
+        if (body?.error?.code === "SERVICE_UNAVAILABLE") return { status: "unavailable" };
+      }
+      return { status: "ok" };
+    }
     const body = (await res.json()) as { remaining?: unknown; resetAt?: unknown };
-    if (typeof body.remaining !== "number" || body.remaining > 0) return null;
+    if (typeof body.remaining !== "number" || body.remaining > 0) return { status: "ok" };
     const resetAt = typeof body.resetAt === "string" && Number.isFinite(Date.parse(body.resetAt)) ? body.resetAt : undefined;
-    return { scope: "user", message: UPLOADS_LIMIT_MESSAGE, ...(resetAt ? { resetAt } : {}) };
+    return { status: "exhausted", limit: { scope: "user", message: UPLOADS_LIMIT_MESSAGE, ...(resetAt ? { resetAt } : {}) } };
   } catch {
-    return null;
+    return { status: "ok" };
   }
 }
 
@@ -90,8 +102,9 @@ export function NoteUpload({ onUploaded }: { onUploaded: (note: NoteRow) => void
     const check = validateNoteFile({ name: file.name, type: file.type, size: file.size });
     if (!check.valid) return { error: check.error };
     if (!userId) return { error: "Still signing you in. Please try again in a moment." };
-    const exhausted = await uploadsExhausted();
-    if (exhausted) return { error: UPLOADS_LIMIT_MESSAGE, limit: exhausted };
+    const quota = await checkUploadQuota();
+    if (quota.status === "exhausted") return { error: UPLOADS_LIMIT_MESSAGE, limit: quota.limit };
+    if (quota.status === "unavailable") return { error: UPLOADS_UNAVAILABLE_MESSAGE };
 
     update(id, { state: "uploading", progress: 0 });
     let blob: Awaited<ReturnType<typeof upload>>;

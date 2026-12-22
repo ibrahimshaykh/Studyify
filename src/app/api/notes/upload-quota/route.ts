@@ -12,7 +12,15 @@ export async function GET() {
   if (!userId) {
     return NextResponse.json({ error: { code: "UNAUTHORIZED", message: "Unauthorized" } }, { status: 401 });
   }
-  const { remaining, reset } = await notesRatelimit.getRemaining(userId);
+  let remaining: number, reset: number;
+  try {
+    ({ remaining, reset } = await notesRatelimit.getRemaining(userId));
+  } catch {
+    return NextResponse.json(
+      { error: { code: "SERVICE_UNAVAILABLE", message: "Can't check your upload limit right now. Try again in a moment." } },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
   const resetAt = Number.isFinite(reset) && reset > Date.now() ? new Date(reset).toISOString() : null;
   return NextResponse.json({ remaining, resetAt }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -234,6 +234,27 @@ describe("NoteUpload", () => {
     await waitFor(() => expect(onUploaded).toHaveBeenCalled());
   });
 
+  it("the quota route's own outage shows an honest message, not 'limit reached'", async () => {
+    quotaMock.mockResolvedValue(
+      reply(false, { error: { code: "SERVICE_UNAVAILABLE", message: "Can't check your upload limit right now." } }, 503),
+    );
+    render(<NoteUpload onUploaded={vi.fn()} />);
+    pick(new File(["x"], "a.pdf", { type: "application/pdf" }));
+    expect(await screen.findByText(/temporarily unavailable/i)).toBeInTheDocument();
+    expect(screen.queryByText(/limit reached or file not allowed/i)).not.toBeInTheDocument();
+    expect(uploadMock).not.toHaveBeenCalled();
+  });
+
+  it("an unexpected quota-route failure still lets the upload go ahead", async () => {
+    quotaMock.mockResolvedValue(reply(false, { error: { code: "UNAUTHORIZED", message: "Unauthorized" } }, 401));
+    uploadMock.mockResolvedValue({ url: "https://x.public.blob.vercel-storage.com/a", pathname: "notes/user_1/a.pdf" });
+    fetchMock.mockResolvedValue(reply(true, { note: { _id: "1" } }));
+    const onUploaded = vi.fn();
+    render(<NoteUpload onUploaded={onUploaded} />);
+    pick(new File(["x"], "a.pdf", { type: "application/pdf" }));
+    await waitFor(() => expect(onUploaded).toHaveBeenCalled());
+  });
+
   it("shows the server's message when registering the note fails", async () => {
     uploadMock.mockResolvedValue({ url: "https://x.public.blob.vercel-storage.com/a", pathname: "notes/user_1/a.pdf" });
     fetchMock.mockResolvedValue(
