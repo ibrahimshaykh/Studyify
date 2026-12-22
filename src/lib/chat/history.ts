@@ -1,7 +1,5 @@
+import { historyChars } from "@/lib/rag/budgets";
 import { textOf, type StudyifyUIMessage } from "./ui-message";
-
-/** About 8k tokens of history text (spec 5.9). */
-export const HISTORY_MAX_CHARS = 32000;
 
 /** Keeps the last `maxChars` characters of the message's text, merged into one text part after its other parts. */
 function keepTail(message: StudyifyUIMessage, maxChars: number): StudyifyUIMessage {
@@ -17,7 +15,7 @@ function keepTail(message: StudyifyUIMessage, maxChars: number): StudyifyUIMessa
  * leaves a leading assistant message (so user/assistant pairs stay together). When even the newest
  * message alone is over budget, it is kept, truncated from its start. Pure; the input is not mutated.
  */
-export function trimHistory(messages: StudyifyUIMessage[], maxChars = HISTORY_MAX_CHARS): StudyifyUIMessage[] {
+export function trimHistory(messages: StudyifyUIMessage[], maxChars = historyChars()): StudyifyUIMessage[] {
   if (messages.length === 0) return [];
 
   let start = messages.length;

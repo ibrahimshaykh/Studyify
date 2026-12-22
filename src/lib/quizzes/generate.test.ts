@@ -1,3 +1,4 @@
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const chatCompleteMock = vi.fn();
@@ -19,12 +20,20 @@ describe("generateQuestions", () => {
     );
 
     const { generateQuestions } = await import("./generate");
-    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 5, model: "llama-3.3-70b-versatile" });
+    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 5, model: GENERATION_MODEL_ID });
 
     expect(result).toHaveLength(5);
     expect(chatCompleteMock).toHaveBeenCalledTimes(1);
     const options = chatCompleteMock.mock.calls[0][2];
     expect(options.responseFormat).toEqual({ type: "json_object" });
+  });
+
+  it("passes the token meter to every chatComplete call (the student's allowance pays for it)", async () => {
+    chatCompleteMock.mockResolvedValue(JSON.stringify({ questions: [] }));
+    const { generateQuestions } = await import("./generate");
+    const meter = { reserve: vi.fn() };
+    await generateQuestions({ kind: "saq", text: "source", target: 3, model: GENERATION_MODEL_ID, meter });
+    expect(chatCompleteMock.mock.calls[0][2].meter).toBe(meter);
   });
 
   it("makes multiple batched calls when target exceeds the batch size of 10", async () => {
@@ -42,7 +51,7 @@ describe("generateQuestions", () => {
     });
 
     const { generateQuestions } = await import("./generate");
-    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 15, model: "llama-3.3-70b-versatile" });
+    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 15, model: GENERATION_MODEL_ID });
 
     expect(result).toHaveLength(15);
     expect(chatCompleteMock).toHaveBeenCalledTimes(2);
@@ -64,7 +73,7 @@ describe("generateQuestions", () => {
       text: "source material",
       target: 2,
       existing: ["What is 2+2?"],
-      model: "llama-3.3-70b-versatile",
+      model: GENERATION_MODEL_ID,
     });
 
     expect(result).toHaveLength(1);
@@ -75,7 +84,7 @@ describe("generateQuestions", () => {
     chatCompleteMock.mockResolvedValue(JSON.stringify({ questions: [] }));
 
     const { generateQuestions } = await import("./generate");
-    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 20, model: "llama-3.3-70b-versatile" });
+    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 20, model: GENERATION_MODEL_ID });
 
     expect(result).toHaveLength(0);
     // Should not have looped indefinitely — bounded by maxAttempts, not target.
@@ -90,7 +99,7 @@ describe("generateQuestions", () => {
       .mockRejectedValueOnce(new Error("rate limited"));
 
     const { generateQuestions } = await import("./generate");
-    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 20, model: "llama-3.3-70b-versatile" });
+    const result = await generateQuestions({ kind: "mcq", text: "source material", target: 20, model: GENERATION_MODEL_ID });
 
     expect(result).toHaveLength(10);
   });
@@ -99,7 +108,7 @@ describe("generateQuestions", () => {
     chatCompleteMock.mockRejectedValue(new Error("AI unavailable"));
     const { generateQuestions } = await import("./generate");
     await expect(
-      generateQuestions({ kind: "mcq", text: "source material", target: 10, model: "llama-3.3-70b-versatile" })
+      generateQuestions({ kind: "mcq", text: "source material", target: 10, model: GENERATION_MODEL_ID })
     ).rejects.toThrow("AI unavailable");
   });
 
@@ -109,7 +118,7 @@ describe("generateQuestions", () => {
     );
 
     const { generateQuestions } = await import("./generate");
-    const result = await generateQuestions({ kind: "saq", text: "source material", target: 1, model: "llama-3.3-70b-versatile" });
+    const result = await generateQuestions({ kind: "saq", text: "source material", target: 1, model: GENERATION_MODEL_ID });
 
     expect(result).toEqual([{ question: "Explain X.", answer: "X is..." }]);
   });

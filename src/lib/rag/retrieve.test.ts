@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Types } from "mongoose";
+import { APICallError } from "ai";
 
 const embedQueryMock = vi.fn();
 vi.mock("@/lib/ai/embeddings", () => ({ embedQuery: (...a: unknown[]) => embedQueryMock(...a) }));
@@ -14,6 +15,9 @@ vi.mock("@/models/chunk.model", () => ({
     collection: { listSearchIndexes: (...a: unknown[]) => listSearchIndexesMock(...a) },
   },
 }));
+
+const ensureIndexOnceMock = vi.fn(async () => undefined);
+vi.mock("./vector-index-runtime", () => ({ ensureVectorIndexOnce: () => ensureIndexOnceMock() }));
 
 // Note.find(filter) -> chainable query whose .lean() resolves to noteRows(filter).
 const noteFindMock = vi.fn();
@@ -159,15 +163,15 @@ describe("retrieve pipeline", () => {
 });
 
 describe("retrieve filtering", () => {
-  it("drops hits below RAG_MIN_SCORE (default 0.72, Atlas scale, no conversion)", async () => {
+  it("drops hits below RAG_MIN_SCORE (default 0.81, tuned by scripts/rag-eval.ts; Atlas scale, no conversion)", async () => {
     aggregateMock.mockResolvedValue([
       row({ noteId: N1, text: "kept high", score: 0.9 }),
-      row({ noteId: N1, text: "kept edge", score: 0.72 }),
-      row({ noteId: N1, text: "dropped low", score: 0.71 }),
+      row({ noteId: N1, text: "kept edge", score: 0.81 }),
+      row({ noteId: N1, text: "dropped low", score: 0.809 }),
     ]);
     const out = await retrieveWithTexts({ userId: USER, query: "q words" });
     expect([...out.texts.values()].sort()).toEqual(["kept edge", "kept high"]);
-    expect(out.citations.map((c) => c.score)).toEqual([0.9, 0.72]);
+    expect(out.citations.map((c) => c.score)).toEqual([0.9, 0.81]);
   });
 
   it("honours RAG_MIN_SCORE from env", async () => {
@@ -210,7 +214,7 @@ describe("retrieve filtering", () => {
     ownedNotes({ [N1]: 1 }); // N2 is missing from the ready+owned result
     aggregateMock.mockResolvedValue([
       row({ noteId: N2, text: "processing note", score: 0.95 }),
-      row({ noteId: N1, text: "ready note", score: 0.8 }),
+      row({ noteId: N1, text: "ready note", score: 0.85 }),
     ]);
     const out = await retrieveWithTexts({ userId: USER, query: "q words" });
     expect([...out.texts.values()]).toEqual(["ready note"]);
@@ -225,15 +229,47 @@ describe("retrieve filtering", () => {
   });
 });
 
+describe("embedding rate limit", () => {
+  const limited = (headers?: Record<string, string>, body?: string) =>
+    new APICallError({ message: "quota", url: "u", requestBodyValues: {}, statusCode: 429, responseHeaders: headers, responseBody: body });
+
+  it("an embedding 429 -> RetrievalUnavailableError with the parsed resetAt", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T15:00:00Z"));
+    try {
+      const body = JSON.stringify({
+        error: { code: 429, message: "q", status: "RESOURCE_EXHAUSTED", details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "34s" }] },
+      });
+      embedQueryMock.mockRejectedValue(limited(undefined, body));
+      const err = await retrieveWithTexts({ userId: USER, query: "q words" }).catch((e) => e);
+      expect(err).toBeInstanceOf(RetrievalUnavailableError);
+      expect(err.resetAt).toBe("2026-12-12T15:00:34.000Z");
+
+      embedQueryMock.mockRejectedValue(limited()); // no reset info: assume a minute
+      const err2 = await retrieveWithTexts({ userId: USER, query: "q words" }).catch((e) => e);
+      expect(err2.resetAt).toBe("2026-12-12T15:01:00.000Z");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("other embedding failures carry no resetAt", async () => {
+    embedQueryMock.mockRejectedValue(new Error("network down"));
+    const err = await retrieveWithTexts({ userId: USER, query: "q words" }).catch((e) => e);
+    expect(err).toBeInstanceOf(RetrievalUnavailableError);
+    expect(err.resetAt).toBeUndefined();
+  });
+});
+
 describe("retrieve citations", () => {
   it("numbers citations S1..Sn in final (reranked) order with loc label, source and texts", async () => {
     ownedNotes({ [N1]: 1, [N2]: 1 }, { [N2]: "Chem Title" });
-    const r1 = row({ noteId: N1, text: "Cells divide using spindles and chromosomes.", score: 0.81, label: "p. 4" });
-    const r2 = row({ noteId: N2, text: "Mitosis splits the nucleus into identical nuclei.", score: 0.8, label: "Slide 3", sourceName: "" });
+    const r1 = row({ noteId: N1, text: "Cells divide using spindles and chromosomes.", score: 0.86, label: "p. 4" });
+    const r2 = row({ noteId: N2, text: "Mitosis splits the nucleus into identical nuclei.", score: 0.85, label: "Slide 3", sourceName: "" });
     aggregateMock.mockResolvedValue([r1, r2]);
     const { citations, texts } = await retrieveWithTexts({ userId: USER, query: "mitosis nucleus" });
     expect(citations.map((c) => c.id)).toEqual(["S1", "S2"]);
-    expect(citations[0]).toMatchObject({ noteId: N2, locLabel: "Slide 3", sourceName: "Chem Title", score: 0.8 });
+    expect(citations[0]).toMatchObject({ noteId: N2, locLabel: "Slide 3", sourceName: "Chem Title", score: 0.85 });
     expect(citations[1]).toMatchObject({ noteId: N1, locLabel: "p. 4", sourceName: "Biology.pdf" });
     expect(texts.get("S1")).toBe(r2.text);
     expect(texts.get("S2")).toBe(r1.text);
@@ -326,6 +362,20 @@ describe("index availability", () => {
     now += 2;
     await retrieve({ userId: USER, query: "q words" });
     expect(listSearchIndexesMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a missing index starts the self-healing creation without waiting for it", async () => {
+    indexes([]);
+    ensureIndexOnceMock.mockImplementationOnce(() => new Promise(() => {})); // never settles
+    await expect(retrieve({ userId: USER, query: "q words" })).rejects.toBeInstanceOf(RetrievalUnavailableError);
+    expect(ensureIndexOnceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the index definition on the first (uncached) retrieval even when it is queryable", async () => {
+    await retrieve({ userId: USER, query: "q words" });
+    expect(ensureIndexOnceMock).toHaveBeenCalledTimes(1);
+    await retrieve({ userId: USER, query: "q words" }); // cached: no further check
+    expect(ensureIndexOnceMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not cache a missing index (recovers as soon as it is queryable)", async () => {

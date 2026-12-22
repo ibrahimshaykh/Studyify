@@ -130,7 +130,7 @@ describe("loadHistory", () => {
         role: "assistant",
         parts: [{ type: "text", text: "Mitosis is cell division [S1]." }],
         citations: [CITE],
-        model: "llama-3.1-8b-instant",
+        model: "qwen-3.8-27b",
         truncated: true,
         createdAt: t(2),
       },
@@ -150,7 +150,7 @@ describe("loadHistory", () => {
       { type: "data-citations", data: [CITE] },
       { type: "text", text: "Mitosis is cell division [S1]." },
     ]);
-    expect(history[1].metadata).toEqual({ model: "llama-3.1-8b-instant", truncated: true });
+    expect(history[1].metadata).toEqual({ model: "qwen-3.8-27b", truncated: true });
     expect(convFindOne).not.toHaveBeenCalled();
   });
 
@@ -216,7 +216,7 @@ describe("saveAssistantMessage", () => {
         ],
       },
       citations: [CITE],
-      model: "llama-3.3-70b-versatile",
+      model: "gpt-oss-120b",
       truncated: true,
     });
     expect(msgCreate).toHaveBeenCalledWith({
@@ -225,12 +225,12 @@ describe("saveAssistantMessage", () => {
       role: "assistant",
       parts: [{ type: "text", text: "Mitosis is cell division [S1]." }],
       citations: [CITE],
-      model: "llama-3.3-70b-versatile",
+      model: "gpt-oss-120b",
       truncated: true,
     });
     const [filter, update] = convUpdateOne.mock.calls[0];
     expect(filter).toEqual({ _id: CONV, userId: USER });
-    expect(update.$set.lastModel).toBe("llama-3.3-70b-versatile");
+    expect(update.$set.lastModel).toBe("gpt-oss-120b");
     expect(update.$set.updatedAt).toBeInstanceOf(Date);
   });
 });
@@ -289,5 +289,22 @@ describe("revalidateCitations", () => {
   it("returns [] when no cited note survives", async () => {
     noteFind.mockReturnValue(query([]));
     expect(await revalidateCitations(USER, [cite("S1", N1)], [])).toEqual([]);
+  });
+
+  // Migrated legacy citations carry snippet "": reused, they ground nothing (the context block would be a
+  // bare "[S1] (Title)" while the model is told it has hits) and the reply's save was rejected.
+  it("drops citations with an empty or whitespace-only snippet and renumbers the rest", async () => {
+    noteFind.mockReturnValue(query([N1, N2, N3].map((id) => ({ _id: new Types.ObjectId(id) }))));
+    const out = await revalidateCitations(
+      USER,
+      [{ ...cite("S1", N1), snippet: "" }, cite("S2", N2), { ...cite("S3", N3), snippet: "  \n " }],
+      [],
+    );
+    expect(out).toEqual([{ ...cite("S2", N2), id: "S1" }]);
+  });
+
+  it("returns [] without querying when every snippet is empty", async () => {
+    expect(await revalidateCitations(USER, [{ ...cite("S1", N1), snippet: "" }], [])).toEqual([]);
+    expect(noteFind).not.toHaveBeenCalled();
   });
 });

@@ -5,8 +5,9 @@ vi.mock("@upstash/redis", () => ({
 }));
 
 const limitMock = vi.fn().mockResolvedValue({ success: true });
+const getRemainingMock = vi.fn().mockResolvedValue({ remaining: 3, reset: 1_800_000_000_000, limit: 20 });
 const RatelimitConstructorMock = vi.fn(function (this: unknown) {
-  return { limit: limitMock };
+  return { limit: limitMock, getRemaining: getRemainingMock };
 });
 vi.mock("@upstash/ratelimit", () => ({
   Ratelimit: Object.assign(RatelimitConstructorMock, {
@@ -27,6 +28,17 @@ describe("notesRatelimit", () => {
     expect(RatelimitConstructorMock).toHaveBeenCalledTimes(1);
     expect(limitMock).toHaveBeenCalledWith("user_123");
     expect(result).toEqual({ success: true });
+  });
+});
+
+describe("getRemaining (check without consuming)", () => {
+  it("delegates to the lazily built limiter and never calls limit()", async () => {
+    vi.clearAllMocks();
+    vi.resetModules();
+    const { notesRatelimit } = await import("./rate-limit");
+    await expect(notesRatelimit.getRemaining("user_123")).resolves.toEqual({ remaining: 3, reset: 1_800_000_000_000, limit: 20 });
+    expect(getRemainingMock).toHaveBeenCalledWith("user_123");
+    expect(limitMock).not.toHaveBeenCalled();
   });
 });
 

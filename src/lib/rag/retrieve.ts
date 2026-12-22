@@ -9,20 +9,35 @@ import { Types } from "mongoose";
 import { Chunk } from "@/models/chunk.model";
 import { Note } from "@/models/note.model";
 import { embedQuery } from "@/lib/ai/embeddings";
+import { isRateLimitError, rateLimitResetOf } from "@/lib/ai/rate-limit-info";
 import { rerank, type Hit } from "./rerank";
+import { ensureVectorIndexOnce } from "./vector-index-runtime";
 import type { Citation, Loc } from "./types";
 
+/** Assumed wait when an embedding 429 carries no reset info (Gemini's limits are mostly per minute). */
+const UNKNOWN_RESET_MS = 60_000;
+
 export class RetrievalUnavailableError extends Error {
-  constructor(message = "Note search is temporarily unavailable.", options?: { cause?: unknown }) {
+  /** Set when search is paused by the embedding rate limit: when it resets (ISO). */
+  readonly resetAt?: string;
+
+  constructor(message = "Note search is temporarily unavailable.", options?: { cause?: unknown; resetAt?: string }) {
     super(message, options);
     this.name = "RetrievalUnavailableError";
+    this.resetAt = options?.resetAt;
   }
 }
 
 const DEFAULT_K = 6;
 const NUM_CANDIDATES = 200;
 const LIMIT = 24;
-const DEFAULT_MIN_SCORE = 0.72;
+// Tuned by scripts/rag-eval.ts (2026-12-16, gemini-embedding-2 at 768 dims). Answering chunks scored
+// 0.842-0.899 on the tuning set and 0.832-0.888 on a held-out set of paraphrases, Urdu and Roman-Urdu
+// questions; off-topic questions' best chunks (English, Urdu, Roman Urdu) scored 0.764-0.792. Recall@6
+// >= 0.9 on both sets with no off-topic citations holds for 0.80-0.83; 0.81 sits near the middle of
+// that gap (about 0.02 of margin each side). The eval corpus is small (26 chunks): re-run it after
+// changing the embedding model, dimensions or chunking.
+const DEFAULT_MIN_SCORE = 0.81;
 const SNIPPET_MAX = 240;
 const INDEX_CACHE_TTL_MS = 5 * 60_000;
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
@@ -58,6 +73,9 @@ export function __resetIndexCacheForTests(): void {
 async function ensureIndexQueryable(): Promise<void> {
   const name = vectorIndexName();
   if (indexOkUntil && indexOkUntil.name === name && Date.now() < indexOkUntil.until) return;
+  // Self-healing: creates (or fixes) the index in the background, once per process. Never awaited here:
+  // retrieval stays unavailable until the index is queryable.
+  void ensureVectorIndexOnce();
   let listed: { name?: string; queryable?: boolean }[];
   try {
     listed = await Chunk.collection.listSearchIndexes(name).toArray();
@@ -140,7 +158,10 @@ export async function retrieveWithTexts(opts: RetrieveOptions): Promise<Retrieva
   try {
     queryVector = await embedQuery(query);
   } catch (cause) {
-    throw new RetrievalUnavailableError("Could not embed the query.", { cause });
+    const resetAt = isRateLimitError(cause)
+      ? (rateLimitResetOf(cause)?.resetAt ?? new Date(Date.now() + UNKNOWN_RESET_MS).toISOString())
+      : undefined;
+    throw new RetrievalUnavailableError("Could not embed the query.", { cause, resetAt });
   }
 
   const filter: Record<string, unknown> = { userId };

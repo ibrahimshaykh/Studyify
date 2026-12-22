@@ -6,8 +6,10 @@ const citationSchema = new Schema(
     noteId: { type: String, required: true },
     sourceName: { type: String, required: true },
     sourceUrl: { type: String },
-    locLabel: { type: String, required: true },
-    snippet: { type: String, required: true },
+    // "" for sources without a location (TXT, OCR'd images, text before the first heading).
+    locLabel: { type: String, default: "" },
+    // "" on migrated legacy citations (scripts/migrate-conversations.ts).
+    snippet: { type: String, default: "" },
     score: { type: Number, required: true },
   },
   { _id: false }
@@ -28,6 +30,8 @@ const chatMessageSchema = new Schema(
 
 chatMessageSchema.index({ conversationId: 1, createdAt: 1 });
 chatMessageSchema.index({ userId: 1 });
+// Distinct students with a recent message (the daily allowance's active-student count).
+chatMessageSchema.index({ createdAt: 1, userId: 1 });
 
 export type ChatMessageDoc = InferSchemaType<typeof chatMessageSchema>;
 export const ChatMessage =

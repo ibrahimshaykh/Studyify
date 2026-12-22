@@ -10,12 +10,16 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "rag:index": "node --experimental-strip-types scripts/ensure-vector-index.ts"
+    "test:e2e": "playwright test",
+    "rag:index": "node --experimental-strip-types scripts/ensure-vector-index.ts",
+    "rag:eval": "node --experimental-strip-types --no-warnings --import ./scripts/lib/register.mjs scripts/rag-eval.ts",
+    "rag:reindex-all": "node --experimental-strip-types --no-warnings --import ./scripts/lib/register.mjs scripts/reindex-all.ts",
+    "rag:migrate-conversations": "node --experimental-strip-types --no-warnings --import ./scripts/lib/register.mjs scripts/migrate-conversations.ts"
   },
   "dependencies": {
-    "@ai-sdk/cerebras": "^3.0.105",
     "@ai-sdk/google": "^4.0.138",
     "@ai-sdk/groq": "^4.0.94",
+    "@ai-sdk/openai-compatible": "3.0.104",
     "@ai-sdk/react": "^4.0.200",
     "@base-ui/react": "^1.6.0",
     "@clerk/nextjs": "^7.5.17",
@@ -45,6 +49,7 @@
     "pdf-to-img": "^6.2.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
+    "react-markdown": "^10.1.0",
     "recharts": "^3.9.2",
     "tailwind-merge": "^3.6.0",
     "tesseract.js": "^7.0.0",

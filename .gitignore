@@ -61,3 +61,9 @@ check-*.png
 fixed-*.png
 cards-*.png
 mobile-*.png
+
+# Playwright e2e output, auth state (session cookies) and generated upload fixtures
+playwright-report/
+test-results/
+e2e/.auth/
+e2e/.generated/

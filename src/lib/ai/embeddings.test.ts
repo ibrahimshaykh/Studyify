@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { APICallError } from "ai";
 import { MockEmbeddingModelV4 } from "ai/test";
 import {
   EMBEDDING_DIMS,
@@ -62,10 +63,22 @@ describe("embeddings", () => {
     await expect(embedQuery("a")).rejects.toBeInstanceOf(EmbeddingDimensionError);
   });
 
-  it("rejects more than 100 texts per call", async () => {
+  it("rejects more than 50 texts per call (one batch stays well under the 30K tokens/min free tier)", async () => {
     __setEmbeddingModelForTests(mockModel().model);
-    await expect(embedDocuments(Array.from({ length: 101 }, (_, i) => `t${i}`))).rejects.toThrow(/100/);
-    await expect(embedDocuments(Array.from({ length: 100 }, (_, i) => `t${i}`))).resolves.toHaveLength(100);
+    await expect(embedDocuments(Array.from({ length: 51 }, (_, i) => `t${i}`))).rejects.toThrow(/50/);
+    await expect(embedDocuments(Array.from({ length: 50 }, (_, i) => `t${i}`))).resolves.toHaveLength(50);
+  });
+
+  it("embedDocuments does not retry a 429 itself (Inngest retries the step at the reset)", async () => {
+    const model = new MockEmbeddingModelV4({
+      maxEmbeddingsPerCall: 100,
+      doEmbed: async () => {
+        throw new APICallError({ message: "quota", url: "u", requestBodyValues: {}, statusCode: 429, isRetryable: true });
+      },
+    });
+    __setEmbeddingModelForTests(model);
+    await expect(embedDocuments(["a"])).rejects.toMatchObject({ statusCode: 429 });
+    expect(model.doEmbedCalls).toHaveLength(1);
   });
 
   it("uses maxParallelCalls 2", async () => {

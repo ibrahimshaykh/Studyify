@@ -1,3 +1,4 @@
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
@@ -5,8 +6,9 @@ import { chatComplete } from "@/lib/ai-providers";
 import { insightsRatelimit } from "@/lib/rate-limit";
 import { getNoteStats, getConversationStats, getSummaryStats, getQuizStats } from "@/lib/analytics/aggregate";
 import { computeStreak } from "@/lib/analytics/streak";
+import { allowanceErrorResponse, generationBudget } from "@/lib/usage/guard";
 
-const INSIGHTS_MODEL = "llama-3.1-8b-instant";
+const INSIGHTS_MODEL = GENERATION_MODEL_ID;
 
 const SYSTEM =
   "You are an encouraging study coach. Given a student's usage stats on the Studify app, " +
@@ -29,6 +31,11 @@ export async function GET() {
   }
 
   await connectDB();
+
+  // The student's daily allowance for the generation model: checked before any provider call, and each
+  // call reserves its tokens through the meter (parallel requests can't overrun it).
+  const budget = await generationBudget(userId, INSIGHTS_MODEL);
+  if (budget.blocked) return budget.blocked;
 
   const [notes, conversations, summaries, quizzes] = await Promise.all([
     getNoteStats(userId),
@@ -57,9 +64,11 @@ export async function GET() {
     insights = await chatComplete(
       INSIGHTS_MODEL,
       [{ role: "user", content: `Here are my Studify stats:\n${stats}\n\nGive me my study insights.` }],
-      { system: SYSTEM, temperature: 0.7, maxTokens: 350 }
+      { system: SYSTEM, temperature: 0.7, maxTokens: 350, meter: budget.meter }
     );
   } catch (err) {
+    const refused = allowanceErrorResponse(err);
+    if (refused) return refused;
     return NextResponse.json({ message: (err as Error).message || "Could not generate insights." }, { status: 502 });
   }
 

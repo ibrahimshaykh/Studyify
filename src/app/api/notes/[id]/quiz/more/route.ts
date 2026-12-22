@@ -1,3 +1,4 @@
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
@@ -6,9 +7,10 @@ import { Quiz } from "@/models/quiz.model";
 import { noteIdParamSchema } from "@/lib/validators/note.schema";
 import { quizzesRatelimit } from "@/lib/rate-limit";
 import { generateQuestions } from "@/lib/quizzes/generate";
+import { allowanceErrorResponse, generationBudget } from "@/lib/usage/guard";
 import type { Mcq, Saq } from "@/lib/quizzes/sanitize";
 
-const QUIZ_MODEL = "llama-3.3-70b-versatile";
+const QUIZ_MODEL = GENERATION_MODEL_ID;
 const MAX_CHARS = 12000;
 const MORE_MAX = 50;
 const TOTAL_MCQ_CAP = 300;
@@ -36,8 +38,13 @@ export async function POST(request: Request, { params }: RouteContext) {
     return NextResponse.json({ message: "Invalid note id." }, { status: 400 });
   }
 
-  const body = await request.json();
-  const { kind, count } = body as { kind?: string; count?: number };
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ message: "Request body must be valid JSON." }, { status: 400 });
+  }
+  const { kind, count } = (body ?? {}) as { kind?: string; count?: number };
   if (kind !== "mcq" && kind !== "saq") {
     return NextResponse.json({ message: "Invalid question type." }, { status: 400 });
   }
@@ -51,6 +58,11 @@ export async function POST(request: Request, { params }: RouteContext) {
   }
 
   await connectDB();
+
+  // The student's daily allowance for the generation model: checked before any provider call, and each
+  // call reserves its tokens through the meter (parallel requests can't overrun it).
+  const budget = await generationBudget(userId, QUIZ_MODEL);
+  if (budget.blocked) return budget.blocked;
 
   const note = await Note.findById(parsed.data);
   if (!note) {
@@ -91,8 +103,10 @@ export async function POST(request: Request, { params }: RouteContext) {
 
   let more: Awaited<ReturnType<typeof generateQuestions>>;
   try {
-    more = await generateQuestions({ kind, text: source, target, existing, model: QUIZ_MODEL });
+    more = await generateQuestions({ kind, text: source, target, existing, model: QUIZ_MODEL, meter: budget.meter });
   } catch (err) {
+    const refused = allowanceErrorResponse(err);
+    if (refused) return refused;
     return NextResponse.json({ message: (err as Error).message || "The AI request failed." }, { status: 502 });
   }
 

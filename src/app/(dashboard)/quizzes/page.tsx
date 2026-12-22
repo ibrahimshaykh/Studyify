@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { GeneratingIndicator } from "@/components/ui/generating-indicator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { readCache, writeCache } from "@/lib/client-cache";
+import { LimitNotice, limitFromErrorBody, type LimitInfo } from "@/components/chat/limit-notice";
 
 type Note = { _id: string; title: string; status: "processing" | "ready" | "failed" };
 type Mcq = { question: string; options: string[]; correctIndex: number; explanation: string };
@@ -27,6 +28,8 @@ export default function QuizzesPage() {
   const [addingMore, setAddingMore] = useState<{ quizId: string; kind: "mcq" | "saq" } | null>(null);
   const [removing, setRemoving] = useState<{ quizId: string; kind: "mcq" | "saq" } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A reached limit (the daily AI allowance) is shown as a notice instead of error text.
+  const [limit, setLimit] = useState<LimitInfo | null>(null);
   // Skeletons show only on the true first visit (nothing cached yet).
   const [loaded, setLoaded] = useState(() => readCache<Quiz[]>("api:/api/quizzes") !== undefined);
 
@@ -51,6 +54,7 @@ export default function QuizzesPage() {
 
   async function generateQuiz(noteId: string) {
     setError(null);
+    setLimit(null);
     setGeneratingNoteId(noteId);
     try {
       const res = await fetch(`/api/notes/${noteId}/quiz/generate`, {
@@ -60,7 +64,9 @@ export default function QuizzesPage() {
       });
       const body = await res.json();
       if (!res.ok) {
-        setError(body.message ?? "Could not generate quiz.");
+        const reached = limitFromErrorBody(body);
+        if (reached) setLimit(reached);
+        else setError(body.message ?? "Could not generate quiz.");
         return;
       }
       await load();
@@ -77,6 +83,7 @@ export default function QuizzesPage() {
 
   async function addMore(noteId: string, quizId: string, kind: "mcq" | "saq", count: number) {
     setError(null);
+    setLimit(null);
     setAddingMore({ quizId, kind });
     try {
       const res = await fetch(`/api/notes/${noteId}/quiz/more`, {
@@ -86,7 +93,9 @@ export default function QuizzesPage() {
       });
       const body = await res.json();
       if (!res.ok) {
-        setError(body.message ?? "Could not add more questions.");
+        const reached = limitFromErrorBody(body);
+        if (reached) setLimit(reached);
+        else setError(body.message ?? "Could not add more questions.");
         return;
       }
       await load();
@@ -141,6 +150,7 @@ export default function QuizzesPage() {
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-semibold">Quizzes</h1>
       {error && <p className="text-sm text-destructive">{error}</p>}
+      {limit && <LimitNotice limit={limit} />}
 
       <Card className="relative flex flex-col gap-3 overflow-hidden p-5">
         <span

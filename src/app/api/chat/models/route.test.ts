@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/ai-providers", () => ({
-  listModels: vi.fn().mockReturnValue([{ id: "llama-3.1-8b-instant", label: "Llama 3.1 8B", provider: "groq", available: true }]),
+  listModels: vi.fn().mockReturnValue([{ id: "qwen-3.8-27b", label: "Qwen (fast responses)", provider: "groq", available: true }]),
 }));
 
 import { auth } from "@clerk/nextjs/server";

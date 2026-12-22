@@ -1,4 +1,5 @@
 import { chatComplete } from "@/lib/ai-providers";
+import type { TokenMeter } from "@/lib/usage/types";
 import { parseJsonArray } from "./json-parse";
 import { normalize, sanitizeMcq, sanitizeSaq, type Mcq, type Saq } from "./sanitize";
 import { QUIZ_SYSTEM, mcqPrompt, saqPrompt } from "./prompts";
@@ -11,12 +12,15 @@ export async function generateQuestions({
   target,
   existing = [],
   model,
+  meter,
 }: {
   kind: "mcq" | "saq";
   text: string;
   target: number;
   existing?: string[];
   model: string;
+  /** The student's daily allowance: each call reserves its tokens first (see chatComplete). */
+  meter?: TokenMeter;
 }): Promise<(Mcq | Saq)[]> {
   const out: (Mcq | Saq)[] = [];
   const seen = new Set<string>();
@@ -42,6 +46,7 @@ export async function generateQuestions({
         temperature: 0.6,
         maxTokens: kind === "mcq" ? 4096 : 2600,
         responseFormat: { type: "json_object" },
+        meter,
       });
     } catch (err) {
       if (out.length) break; // partial success — keep what we have

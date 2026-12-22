@@ -17,14 +17,19 @@ function createLazyRatelimit(
     }
     return instance;
   }
-  return { limit: (key: string) => get().limit(key) };
+  return {
+    /** Consumes one request. */
+    limit: (key: string) => get().limit(key),
+    /** Reads what is left (and when it resets) without consuming anything. */
+    getRemaining: (key: string) => get().getRemaining(key),
+  };
 }
 
 // 20 uploads per 15 minutes per user — closes the old app's gap where notes
 // upload (OCR + text extraction, both CPU/IO heavy) had no rate limit at all.
 export const notesRatelimit = createLazyRatelimit("ratelimit:notes", 20, "15 m");
 
-// 30 chat messages per 15 minutes per user — protects the shared Groq/Cerebras
+// 30 chat messages per 15 minutes per user — protects the shared Groq/Cloudflare/Gemini
 // API key budget, mirroring the old app's aiLimiter.
 export const chatRatelimit = createLazyRatelimit("ratelimit:chat", 30, "15 m");
 
@@ -44,3 +49,7 @@ export const insightsRatelimit = createLazyRatelimit("ratelimit:insights", 20, "
 // 10 URL notes per hour per user — each one triggers an outbound page fetch
 // during ingestion.
 export const urlNotesRatelimit = createLazyRatelimit("ratelimit:url-notes", 10, "1 h");
+
+// 60 usage reads per minute per user -- the chat meter reads it on mount and after resets; this only
+// stops a script from hammering Redis (and the stored-zone check) through it.
+export const usageRatelimit = createLazyRatelimit("ratelimit:usage", 60, "1 m");

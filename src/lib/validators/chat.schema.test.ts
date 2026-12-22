@@ -3,7 +3,7 @@ import { chatRequestSchema } from "./chat.schema";
 
 const msg = (text: string, role = "user") => ({ id: "m1", role, parts: [{ type: "text", text }] });
 const oid = "a".repeat(24);
-const ok = { message: msg("hello"), model: "llama-3.1-8b-instant" };
+const ok = { message: msg("hello"), model: "qwen-3.8-27b" };
 
 describe("chatRequestSchema", () => {
   it("accepts a valid body", () => {
@@ -44,5 +44,33 @@ describe("chatRequestSchema", () => {
   it("rejects step-start and tool parts", () => {
     expect(chatRequestSchema.safeParse(withParts([{ type: "text", text: "a" }, { type: "step-start" }])).success).toBe(false);
     expect(chatRequestSchema.safeParse(withParts([{ type: "text", text: "a" }, { type: "tool-x", toolCallId: "1" }])).success).toBe(false);
+  });
+});
+
+describe("chatRequestSchema model aliases", () => {
+  it("aliases retired ids to the default model", () => {
+    for (const model of ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"]) {
+      const r = chatRequestSchema.safeParse({ ...ok, model });
+      expect(r.success && r.data.model).toBe("qwen-3.8-27b");
+    }
+  });
+  it("accepts the new ids unchanged", () => {
+    const r = chatRequestSchema.safeParse({ ...ok, model: "gpt-oss-120b" });
+    expect(r.success && r.data.model).toBe("gpt-oss-120b");
+  });
+  it("rejects prototype-key ids", () => {
+    expect(chatRequestSchema.safeParse({ ...ok, model: "constructor" }).success).toBe(false);
+  });
+  it("accepts an optional timeZone string up to 64 chars (validated against Intl by the route)", () => {
+    expect(chatRequestSchema.safeParse({ ...ok, timeZone: "Asia/Karachi" }).success).toBe(true);
+    expect(chatRequestSchema.safeParse({ ...ok, timeZone: "x".repeat(64) }).success).toBe(true);
+    expect(chatRequestSchema.safeParse({ ...ok, timeZone: "x".repeat(65) }).success).toBe(false);
+    expect(chatRequestSchema.safeParse({ ...ok, timeZone: 5 }).success).toBe(false);
+  });
+  it("is strict: a client can't send usage or allowance numbers (or any unknown field)", () => {
+    expect(chatRequestSchema.safeParse({ ...ok, used: 0 }).success).toBe(false);
+    expect(chatRequestSchema.safeParse({ ...ok, allowance: 1_000_000 }).success).toBe(false);
+    expect(chatRequestSchema.safeParse({ ...ok, resetAt: "2026-12-15T00:00:00Z" }).success).toBe(false);
+    expect(chatRequestSchema.safeParse({ ...ok, userId: "user_other" }).success).toBe(false);
   });
 });

@@ -1,10 +1,13 @@
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { chatComplete } from "@/lib/ai-providers";
+import type { TokenMeter } from "@/lib/usage/types";
 import { splitSegments } from "./text";
 
-const REDUCE_MODEL = "llama-3.3-70b-versatile"; // final, higher-quality pass
-const MAP_MODEL = "llama-3.1-8b-instant"; // fast pass over each part
 const SINGLE_PASS_CHARS = 18000; // short docs are summarized in one shot
 const SEG_SIZE = 14000; // per-part size when a doc is long
+// Output caps (also what each call reserves from the daily allowance): a full summary vs one part's notes.
+const SUMMARY_MAX_TOKENS = 3000;
+const PART_MAX_TOKENS = 1300;
 
 const SUMMARY_SYSTEM =
   "You are an expert study assistant that writes clear, thorough, exam-ready summaries of a " +
@@ -53,10 +56,16 @@ function combinePrompt(noteBlocks: string): string {
 
 // Summarize the whole document. Short docs → one pass. Long docs → map-reduce:
 // summarize each part, then combine the parts into one clean summary.
-export async function generateSummary(fullText: string): Promise<string> {
+// `meter`: the student's daily allowance; each call reserves its tokens first (see chatComplete).
+export async function generateSummary(
+  fullText: string,
+  { meter }: { meter?: TokenMeter } = {}
+): Promise<string> {
   if (fullText.length <= SINGLE_PASS_CHARS) {
-    return chatComplete(REDUCE_MODEL, [{ role: "user", content: finalPrompt(fullText) }], {
+    return chatComplete(GENERATION_MODEL_ID, [{ role: "user", content: finalPrompt(fullText) }], {
       system: SUMMARY_SYSTEM,
+      maxTokens: SUMMARY_MAX_TOKENS,
+      meter,
     });
   }
 
@@ -65,9 +74,9 @@ export async function generateSummary(fullText: string): Promise<string> {
   for (let i = 0; i < segments.length; i++) {
     try {
       const part = await chatComplete(
-        MAP_MODEL,
+        GENERATION_MODEL_ID,
         [{ role: "user", content: segmentPrompt(segments[i], i + 1, segments.length) }],
-        { system: SUMMARY_SYSTEM, maxTokens: 1300 }
+        { system: SUMMARY_SYSTEM, maxTokens: PART_MAX_TOKENS, meter }
       );
       partials.push(`### Part ${i + 1}\n${part}`);
     } catch (err) {
@@ -76,7 +85,9 @@ export async function generateSummary(fullText: string): Promise<string> {
     }
   }
 
-  return chatComplete(REDUCE_MODEL, [{ role: "user", content: combinePrompt(partials.join("\n\n")) }], {
+  return chatComplete(GENERATION_MODEL_ID, [{ role: "user", content: combinePrompt(partials.join("\n\n")) }], {
     system: SUMMARY_SYSTEM,
+    maxTokens: SUMMARY_MAX_TOKENS,
+    meter,
   });
 }

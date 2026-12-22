@@ -43,6 +43,11 @@ export function validateNoteFile(file: {
   if (file.size > MAX_FILE_SIZE) {
     return { valid: false, error: "Files must be 50MB or smaller." };
   }
+  // An empty file has nothing to index; refused before upload (the server then rejected it with a
+  // generic "Invalid upload details." and the uploaded blob was left behind).
+  if (file.size === 0) {
+    return { valid: false, error: "This file is empty." };
+  }
 
   const byMime = MIME_TO_TYPE[file.type];
   const byExt = EXT_TO_TYPE[extOf(file.name)];

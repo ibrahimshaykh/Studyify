@@ -54,4 +54,9 @@ describe("Note model (rag rebuild)", () => {
       expect(new Note({ ...base, fileType, stage: "reindexing" }).validateSync()).toBeUndefined();
     }
   });
+  it("accepts the waiting stage with a resumeAt date", () => {
+    const n = new Note({ ...base, fileType: "pdf", stage: "waiting", resumeAt: "2026-12-13T08:00:00.000Z" });
+    expect(n.validateSync()).toBeUndefined();
+    expect(n.resumeAt).toBeInstanceOf(Date);
+  });
 });

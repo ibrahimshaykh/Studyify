@@ -108,6 +108,21 @@ describe("POST /api/notes", () => {
     expect(res.status).toBe(429);
   });
 
+  it("consumes the upload limit exactly once per upload", async () => {
+    vi.mocked(notesRatelimit.limit).mockClear();
+    await POST(makeRequest(goodBody));
+    expect(notesRatelimit.limit).toHaveBeenCalledTimes(1);
+  });
+
+  it("429 JSON carries retryAfterSeconds + resetAt from the limiter's reset", async () => {
+    const reset = Date.now() + 90_000;
+    vi.mocked(notesRatelimit.limit).mockResolvedValueOnce({ success: false, reset } as never);
+    const body = await (await POST(makeRequest(goodBody))).json();
+    expect(body.error).toMatchObject({ code: "RATE_LIMITED", message: "You've uploaded a lot of files.", resetAt: new Date(reset).toISOString() });
+    expect(body.error.retryAfterSeconds).toBeGreaterThanOrEqual(89);
+    expect(body.error.retryAfterSeconds).toBeLessThanOrEqual(90);
+  });
+
   it("returns 400 INVALID_JSON for malformed JSON", async () => {
     const res = await POST(makeRequest(null, "{not json"));
     expect(res.status).toBe(400);

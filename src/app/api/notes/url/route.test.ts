@@ -50,6 +50,14 @@ describe("POST /api/notes/url", () => {
     expect((await POST(req({ url: "https://example.com" }))).status).toBe(429);
   });
 
+  it("429 JSON carries retryAfterSeconds + resetAt from the limiter's reset", async () => {
+    const reset = Date.now() + 30 * 60_000;
+    vi.mocked(urlNotesRatelimit.limit).mockResolvedValue({ success: false, reset } as never);
+    const body = await (await POST(req({ url: "https://example.com" }))).json();
+    expect(body.error).toMatchObject({ code: "RATE_LIMITED", message: "You've added a lot of links.", resetAt: new Date(reset).toISOString() });
+    expect(body.error.retryAfterSeconds).toBeGreaterThanOrEqual(1799);
+  });
+
   it("400 INVALID_JSON for malformed JSON", async () => {
     const res = await POST(req(null, "{nope"));
     expect(res.status).toBe(400);

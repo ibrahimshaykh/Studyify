@@ -13,7 +13,8 @@ function readDims(): number {
 export const EMBEDDING_DIMS: number = readDims();
 export const EMBEDDING_MODEL_ID: string = process.env.EMBEDDING_MODEL || "gemini-embedding-2";
 
-const MAX_TEXTS_PER_CALL = 100;
+/** Gemini Embedding free tier: 30K tokens/min; 50 chunks of <= 1,000 chars stay well under it. */
+const MAX_TEXTS_PER_CALL = 50;
 const MAX_PARALLEL_CALLS = 2;
 // gemini-embedding-2 has no taskType; the task is expressed through these text prefixes.
 const DOCUMENT_PREFIX = "title: none | text: ";
@@ -34,7 +35,7 @@ export function __setEmbeddingModelForTests(model: EmbeddingModelV4 | null): voi
 }
 
 function getModel(): EmbeddingModelV4 {
-  return modelOverride ?? createGoogle({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY }).embeddingModel(EMBEDDING_MODEL_ID);
+  return modelOverride ?? createGoogle({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() }).embeddingModel(EMBEDDING_MODEL_ID);
 }
 
 const providerOptions = { google: { outputDimensionality: EMBEDDING_DIMS } };
@@ -51,6 +52,8 @@ export async function embedDocuments(texts: string[]): Promise<number[][]> {
     model: getModel(),
     values: texts.map((t) => DOCUMENT_PREFIX + t),
     maxParallelCalls: MAX_PARALLEL_CALLS,
+    // Ingestion only: Inngest retries the step (at the parsed reset for a 429), so no SDK backoff first.
+    maxRetries: 0,
     providerOptions,
   });
   return check(embeddings);

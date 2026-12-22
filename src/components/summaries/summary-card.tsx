@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { MarkdownText } from "@/components/chat/markdown-content";
 import { cn } from "@/lib/utils";
 
 type Summary = {
@@ -53,14 +54,9 @@ export function SummaryCard({
           Note: source was long; this summary covers the first part.
         </p>
       )}
-      <p
-        className={cn(
-          "text-sm text-muted-foreground whitespace-pre-wrap",
-          !expanded && "line-clamp-3"
-        )}
-      >
-        {summary.content}
-      </p>
+      <div className={cn("text-sm text-muted-foreground", !expanded && "line-clamp-3")}>
+        <MarkdownText text={summary.content} />
+      </div>
       {isLong && (
         <button
           type="button"

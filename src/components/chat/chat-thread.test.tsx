@@ -45,6 +45,19 @@ describe("ChatThread", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
+  it("a limit notice replaces the error banner", () => {
+    render(
+      <ChatThread
+        {...base}
+        status="error"
+        errorText="Limit reached."
+        limitNotice={<div role="status">Limit reached for Qwen (fast responses).</div>}
+      />,
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Limit reached for Qwen (fast responses).");
+  });
+
   it("has no error banner when there is no error", () => {
     render(<ChatThread {...base} />);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

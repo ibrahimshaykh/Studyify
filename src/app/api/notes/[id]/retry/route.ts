@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/db";
 import { Note } from "@/models/note.model";
 import { noteIdParamSchema } from "@/lib/validators/note.schema";
 import { inngest, NOTE_INGEST_REQUESTED } from "@/inngest/client";
+import { isStaleQueued } from "@/lib/note-stale";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -28,15 +29,26 @@ export async function POST(_request: Request, { params }: RouteContext) {
   if (!note) return errorJson("NOT_FOUND", "Note not found.", 404);
 
   const wasFailed = note.status === "failed";
-  if (!wasFailed && !(note.status === "ready" && note.chunkCount === 0)) {
+  // A note stuck in "queued" (never picked up) can be re-queued too; a live run would have moved it on.
+  const stuck = isStaleQueued(note);
+  if (!wasFailed && !stuck && !(note.status === "ready" && note.chunkCount === 0)) {
     return errorJson("NOT_RETRYABLE", "This note can't be retried right now.", 409);
   }
 
-  const previous = { status: note.status, errorCode: note.errorCode, errorMessage: note.errorMessage };
+  const previous = {
+    status: note.status,
+    errorCode: note.errorCode,
+    errorMessage: note.errorMessage,
+    resumeAt: note.resumeAt,
+  };
   if (wasFailed) note.status = "processing";
   note.stage = "queued";
   note.errorCode = undefined;
   note.errorMessage = undefined;
+  note.resumeAt = undefined;
+  // A stuck note already reads processing/queued: mark it changed so the save refreshes updatedAt,
+  // which hides Retry again for STALE_QUEUED_MS.
+  if (stuck) note.markModified("stage");
   await note.save();
 
   try {
@@ -48,6 +60,7 @@ export async function POST(_request: Request, { params }: RouteContext) {
     note.status = previous.status;
     note.errorCode = previous.errorCode;
     note.errorMessage = previous.errorMessage;
+    note.resumeAt = previous.resumeAt;
     await note.save();
     return errorJson("QUEUE_FAILED", "Still couldn't queue processing. Please try again in a moment.", 500);
   }

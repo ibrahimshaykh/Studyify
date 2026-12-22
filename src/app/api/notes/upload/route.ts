@@ -4,6 +4,7 @@ import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { connectDB } from "@/lib/db";
 import { Note } from "@/models/note.model";
 import { notesRatelimit } from "@/lib/rate-limit";
+import { rateLimitedResponse } from "@/lib/rate-limited";
 import { checkNotePathname } from "@/lib/blob-path";
 import { MAX_FILE_SIZE, MAX_USER_STORAGE_BYTES } from "@/lib/constants";
 
@@ -28,6 +29,13 @@ class UploadHttpError extends Error {
     readonly status: number
   ) {
     super(message);
+  }
+}
+
+/** The per-user upload limit; carries the limiter's reset (Unix ms) for the 429 body. */
+class UploadRateLimitedError extends Error {
+  constructor(readonly reset: number | undefined) {
+    super("You've uploaded a lot of files.");
   }
 }
 
@@ -56,14 +64,18 @@ export async function POST(request: Request) {
         const { userId } = await auth();
         if (!userId) throw new UploadHttpError("UNAUTHORIZED", "Unauthorized", 401);
 
-        const { success } = await notesRatelimit.limit(userId);
-        if (!success) {
+        // Checked, not consumed: POST /api/notes consumes the one upload request per file.
+        let remaining: number, reset: number;
+        try {
+          ({ remaining, reset } = await notesRatelimit.getRemaining(userId));
+        } catch {
           throw new UploadHttpError(
-            "RATE_LIMITED",
-            "Too many uploads. Please wait a few minutes and try again.",
-            429
+            "SERVICE_UNAVAILABLE",
+            "Uploads are temporarily unavailable. Please try again in a moment.",
+            503,
           );
         }
+        if (remaining <= 0) throw new UploadRateLimitedError(reset);
 
         const policy = checkNotePathname(pathname, userId);
         if ("error" in policy) {
@@ -95,6 +107,7 @@ export async function POST(request: Request) {
     });
     return NextResponse.json(result);
   } catch (err) {
+    if (err instanceof UploadRateLimitedError) return rateLimitedResponse(err.message, err.reset);
     if (err instanceof UploadHttpError) return errorJson(err.code, err.message, err.status);
     return errorJson("UPLOAD_REJECTED", "Upload could not be authorized.", 400);
   }

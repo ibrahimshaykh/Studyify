@@ -1,3 +1,4 @@
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
@@ -7,6 +8,7 @@ import { noteIdParamSchema } from "@/lib/validators/note.schema";
 import { summariesRatelimit } from "@/lib/rate-limit";
 import { cleanText } from "@/lib/summaries/text";
 import { generateSummary } from "@/lib/summaries/generate";
+import { allowanceErrorResponse, generationBudget } from "@/lib/usage/guard";
 
 const MAX_TOTAL = 14000 * 6; // SEG_SIZE * MAX_SEGMENTS, matches generate.ts
 
@@ -33,6 +35,11 @@ export async function POST(_request: Request, { params }: RouteContext) {
   }
 
   await connectDB();
+
+  // The student's daily allowance for the generation model: checked before any provider call, and each
+  // call reserves its tokens through the meter (parallel requests can't overrun it).
+  const budget = await generationBudget(userId, GENERATION_MODEL_ID);
+  if (budget.blocked) return budget.blocked;
 
   const note = await Note.findById(parsed.data);
   if (!note) {
@@ -61,14 +68,16 @@ export async function POST(_request: Request, { params }: RouteContext) {
 
   let content: string;
   try {
-    content = await generateSummary(source);
+    content = await generateSummary(source, { meter: budget.meter });
   } catch (err) {
+    const refused = allowanceErrorResponse(err);
+    if (refused) return refused;
     return NextResponse.json({ message: (err as Error).message || "The AI request failed." }, { status: 502 });
   }
 
   const summary = await Summary.findOneAndUpdate(
     { userId, noteId: note._id },
-    { userId, noteId: note._id, content, aiModel: "llama-3.3-70b-versatile", truncated },
+    { userId, noteId: note._id, content, aiModel: GENERATION_MODEL_ID, truncated },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
 

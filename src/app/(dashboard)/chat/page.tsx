@@ -12,10 +12,13 @@ import {
   type ScopeNotesStatus,
 } from "@/components/chat/note-scope-picker";
 import { useStudyifyChat } from "@/components/chat/use-studyify-chat";
-import { DEFAULT_MODEL_ID, isModelId, type ModelId } from "@/lib/ai/model-ids";
+import { LimitNotice } from "@/components/chat/limit-notice";
+import { UsageMeter, useChatUsage } from "@/components/chat/usage-meter";
+import { isExhausted } from "@/lib/usage/types";
+import { DEFAULT_MODEL_ID, MODEL_IDS, MODEL_LABELS, isModelId, resolveModelId, type ModelId } from "@/lib/ai/model-ids";
 import { readCache, writeCache } from "@/lib/client-cache";
 
-type ModelInfo = { id: string; label: string; provider: string; available: boolean };
+type ModelInfo = { id: string; label: string; description?: string; provider: string; available: boolean };
 
 const CONVERSATIONS_KEY = "api:/api/chat/conversations";
 const MODELS_KEY = "api:/api/chat/models";
@@ -59,6 +62,8 @@ function ChatView() {
     setConversationsState((prev) => writeCache(CONVERSATIONS_KEY, next(prev)));
   }, []);
 
+  const usage = useChatUsage();
+
   const chat = useStudyifyChat({
     conversationId: urlId && OBJECT_ID.test(urlId) ? urlId : null,
     model,
@@ -70,8 +75,10 @@ function ChatView() {
       ]),
     onLoaded: (saved) => {
       setNoteIds(saved.noteIds.slice(0, MAX_SCOPE_NOTES));
-      if (isModelId(saved.lastModel)) setModel(saved.lastModel);
+      const savedModel = resolveModelId(saved.lastModel);
+      if (savedModel) setModel(savedModel);
     },
+    onUsage: usage.apply,
   });
 
   useEffect(() => {
@@ -127,6 +134,45 @@ function ChatView() {
     if (chat.conversationId === id) startNewChat();
   }
 
+  const labelOf = (id: ModelId) => models.find((m) => m.id === id)?.label ?? MODEL_LABELS[id];
+  /** The other model, when it isn't known to have used up today's allowance too. */
+  const otherWithRoom = (id: ModelId) => {
+    const other = MODEL_IDS.find((m) => m !== id);
+    const otherUsage = other ? usage.models?.find((u) => u.modelId === other) : undefined;
+    return other && !(otherUsage && isExhausted(otherUsage)) ? other : undefined;
+  };
+
+  // The selected model's daily allowance is used up: the input shows the notice and only sending is blocked
+  // (the model picker stays usable, so picking a model with allowance left re-enables sending).
+  const selectedUsage = usage.models?.find((u) => u.modelId === model);
+  const allowanceOther = selectedUsage && isExhausted(selectedUsage) ? otherWithRoom(model) : undefined;
+  const allowanceNotice =
+    selectedUsage && isExhausted(selectedUsage) ? (
+      <LimitNotice
+        limit={{ scope: "allowance", modelId: model, modelLabel: selectedUsage.label, resetAt: selectedUsage.resetAt }}
+        switchTo={allowanceOther ? { label: labelOf(allowanceOther), onSelect: () => setModel(allowanceOther) } : null}
+      />
+    ) : null;
+
+  // A reached model limit or allowance: offer the other model; once it is selected, Retry is free.
+  const limit = chat.limit;
+  const limitedModel = limit?.scope === "model" || limit?.scope === "allowance" ? limit.modelId : undefined;
+  const otherModel = limitedModel ? otherWithRoom(limitedModel) : undefined;
+  const switched = !!limitedModel && model !== limitedModel;
+  let limitNotice: React.ReactNode = null;
+  if (limit?.scope === "allowance" && allowanceNotice) {
+    limitNotice = <></>; // already shown at the input; this keeps the thread from repeating it as an error
+  } else if (limit) {
+    limitNotice = (
+      <LimitNotice
+        limit={limit}
+        onRetry={() => void chat.retry()}
+        retryNow={switched}
+        switchTo={otherModel && !switched ? { label: labelOf(otherModel), onSelect: () => setModel(otherModel) } : null}
+      />
+    );
+  }
+
   const sidebarProps = {
     conversations,
     activeId: chat.conversationId,
@@ -140,6 +186,8 @@ function ChatView() {
     // Fixed height (viewport minus header + main padding) so messages scroll inside this pane and the
     // input stays pinned at the bottom.
     <div className="flex h-[calc(100dvh-7.25rem)]">
+      {/* Every other dashboard page has a visible h1; chat's layout has no room for one. */}
+      <h1 className="sr-only">Chat</h1>
       <ConversationSidebar className="hidden md:flex" {...sidebarProps} />
       {listOpen && (
         <div className="fixed inset-0 z-30 md:hidden">
@@ -164,13 +212,16 @@ function ChatView() {
           errorText={chat.errorText ?? chat.loadError}
           onRetry={chat.errorText ? () => void chat.retry() : undefined}
           loading={chat.loading}
+          limitNotice={limitNotice}
         />
+        {allowanceNotice}
         <ChatInput
           onSend={(text) => void chat.send(text)}
           onStop={() => void chat.stop()}
           busy={chat.busy}
           disabled={chat.loading}
-          models={models.map((m) => ({ id: m.id, label: m.label }))}
+          sendDisabled={!!allowanceNotice}
+          models={models.map((m) => ({ id: m.id, label: m.label, description: m.description }))}
           selectedModel={model}
           onModelChange={(id) => isModelId(id) && setModel(id)}
           scopePicker={
@@ -184,6 +235,7 @@ function ChatView() {
             />
           }
         />
+        <UsageMeter models={usage.models} modelId={model} className="-mt-2" />
       </div>
     </div>
   );

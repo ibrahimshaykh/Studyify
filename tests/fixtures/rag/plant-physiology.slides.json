@@ -1,0 +1,76 @@
+{
+  "title": "Plant Physiology Lecture.pptx",
+  "about": "Slide set for scripts/rag-eval.ts, packed into a minimal .pptx (ppt/slides/slideN.xml) at run time and read by the real PPTX extractor. Original lecture notes written for this eval.",
+  "slides": [
+    {
+      "title": "Light-dependent reactions",
+      "bullets": [
+        "Take place on the thylakoid membranes inside the chloroplast",
+        "Chlorophyll in photosystem II and photosystem I absorbs light and excites electrons",
+        "Photolysis splits water molecules; this is where the oxygen released by plants comes from",
+        "The energy of the excited electrons is used to make ATP and the reduced carrier NADPH",
+        "Both products are passed on to the light-independent reactions"
+      ]
+    },
+    {
+      "title": "The Calvin cycle",
+      "bullets": [
+        "Also called the light-independent reactions; happens in the stroma",
+        "The enzyme RuBisCO fixes carbon dioxide by attaching it to RuBP, a five-carbon sugar",
+        "The unstable six-carbon product splits into two molecules of glycerate 3-phosphate (GP)",
+        "ATP and NADPH reduce GP to triose phosphate, a three-carbon sugar",
+        "Most triose phosphate is recycled to regenerate RuBP; it takes six turns of the cycle to make one glucose"
+      ]
+    },
+    {
+      "title": "Limiting factors",
+      "bullets": [
+        "The rate of photosynthesis depends on light intensity, carbon dioxide concentration and temperature",
+        "Whichever factor is in shortest supply limits the rate, even if the others are plentiful",
+        "On a bright warm day carbon dioxide is usually the limiting factor",
+        "Commercial greenhouse growers burn paraffin heaters or pump in extra carbon dioxide to raise yields",
+        "Above about 40 degrees Celsius the enzymes of photosynthesis start to denature"
+      ]
+    },
+    {
+      "title": "Stomata and transpiration",
+      "bullets": [
+        "Stomata are pores, mostly on the underside of leaves, each surrounded by two guard cells",
+        "To open a stoma, guard cells pump in potassium ions, water follows by osmosis and the guard cells swell and become turgid",
+        "Transpiration is the loss of water vapour from leaves through open stomata",
+        "It is faster when it is hot, windy, bright and when the air is dry",
+        "In drought the hormone abscisic acid makes the stomata close to save water"
+      ]
+    },
+    {
+      "title": "Xylem and phloem",
+      "bullets": [
+        "Xylem vessels are dead, hollow tubes strengthened with lignin",
+        "They carry water and mineral ions upwards from the roots, pulled by transpiration (cohesion-tension theory)",
+        "Phloem is made of living sieve tube elements supported by companion cells",
+        "Phloem moves dissolved sucrose and amino acids from sources such as leaves to sinks such as roots and fruits",
+        "This movement is called translocation and is explained by the mass flow hypothesis"
+      ]
+    },
+    {
+      "title": "Plant hormones",
+      "bullets": [
+        "Auxin is made in the shoot tip and makes cells elongate",
+        "In phototropism auxin collects on the shaded side of a shoot, those cells grow longer and the shoot bends towards the light",
+        "Gibberellins cause stem elongation and trigger seed germination",
+        "Ethylene is a gas that speeds up fruit ripening",
+        "Abscisic acid closes stomata and keeps seeds dormant"
+      ]
+    },
+    {
+      "title": "C4 and CAM plants",
+      "bullets": [
+        "In hot, dry conditions RuBisCO binds oxygen instead of carbon dioxide, a wasteful process called photorespiration",
+        "C4 plants such as maize and sugar cane first fix carbon dioxide into a four-carbon compound in mesophyll cells",
+        "The four-carbon compound releases carbon dioxide to RuBisCO in the bundle sheath cells, keeping its concentration high",
+        "CAM plants such as cacti and pineapple open their stomata only at night and store carbon dioxide as malic acid",
+        "During the day the stomata stay shut to save water while the stored carbon dioxide feeds the Calvin cycle"
+      ]
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NonRetriableError } from "inngest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { NonRetriableError, RetryAfterError } from "inngest";
+import { APICallError } from "ai";
 import { INGEST_ERROR_MESSAGES, type Segment } from "@/lib/rag/types";
 import { IngestError } from "@/lib/rag/errors";
 
@@ -87,6 +88,9 @@ vi.mock("@/lib/rag/ingest-store", () => ({
 }));
 
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
+
+const ensureIndexOnce = vi.fn(async () => undefined);
+vi.mock("@/lib/rag/vector-index-runtime", () => ({ ensureVectorIndexOnce: () => ensureIndexOnce() }));
 
 const embedDocuments = vi.fn(async (texts: string[]) => texts.map(() => [0.1, 0.2]));
 vi.mock("@/lib/ai/embeddings", () => ({
@@ -223,6 +227,13 @@ describe("ingest-note", () => {
     expect(stages).toEqual(["extracting", "embedding", "finalizing"]);
   });
 
+  it("prepare starts the self-healing vector index check without waiting for it", async () => {
+    seedNote();
+    ensureIndexOnce.mockImplementationOnce(() => new Promise(() => {})); // never settles
+    await expect(prepareStep(ctx)).resolves.toEqual({ version: 1 });
+    expect(ensureIndexOnce).toHaveBeenCalledTimes(1);
+  });
+
   it("old version stays until finalize", async () => {
     seedNote({ status: "ready", stage: undefined, ingestVersion: 1, chunkCount: 1 });
     chunks.set(`${NOTE_ID}:1:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 1, chunkIndex: 0, text: "old" });
@@ -290,7 +301,7 @@ describe("ingest-note", () => {
     expect(n.errorMessage).toBe(INGEST_ERROR_MESSAGES.EMPTY_CONTENT);
   });
 
-  it("onFailure stores errorCode + user-safe errorMessage and keeps the stage", async () => {
+  it("onFailure stores errorCode + user-safe errorMessage and clears the stage", async () => {
     seedNote({ stage: "embedding" });
     chunks.set(`${NOTE_ID}:1:0`, { noteId: NOTE_ID, userId: USER, ingestVersion: 1, chunkIndex: 0, text: "partial" });
     // Inngest hands onFailure a deserialised error: the IngestError `code` is lost, the message
@@ -300,7 +311,7 @@ describe("ingest-note", () => {
 
     const n = notes.get(NOTE_ID)!;
     expect(n.status).toBe("failed");
-    expect(n.stage).toBe("embedding");
+    expect(n.stage).toBeUndefined();
     expect(n.errorCode).toBe("URL_TIMEOUT");
     expect(n.errorMessage).toBe(INGEST_ERROR_MESSAGES.URL_TIMEOUT);
     expect(String(n.errorMessage)).not.toContain("10.0.0.7");
@@ -613,7 +624,7 @@ describe("ingest-note", () => {
     await markFailed(NOTE_ID, new Error("URL_TIMEOUT: slow [ingest-version=x]"), USER);
     const n = notes.get(NOTE_ID)!;
     expect(n.status).toBe("failed");
-    expect(n.stage).toBe("extracting");
+    expect(n.stage).toBeUndefined();
     expect(n.errorCode).toBe("URL_TIMEOUT");
     expect(chunks.size).toBe(1);
     expect(chunkDeleteMany).not.toHaveBeenCalled();
@@ -643,13 +654,154 @@ describe("ingest-note", () => {
     expect(notes.get(NOTE_ID)!.errorCode).toBe("URL_UNSUPPORTED_TYPE");
   });
 
-  it("step names are prepare, extract, split, embed-batch-0.., finalize (batches of 100)", async () => {
+  it("step names are prepare, extract, split, embed-batch-0.., finalize (batches of 50)", async () => {
     seedNote();
-    extractSegments.mockResolvedValue(Array.from({ length: 250 }, (_, i) => page(i + 1)));
+    extractSegments.mockResolvedValue(Array.from({ length: 120 }, (_, i) => page(i + 1)));
     const { step, names } = fakeStep();
     await ingestNoteHandler({ event: event(), step });
     expect(names).toEqual(["prepare", "extract", "split", "embed-batch-0", "embed-batch-1", "embed-batch-2", "finalize"]);
-    expect(embedDocuments.mock.calls.map((c) => c[0].length)).toEqual([100, 100, 50]);
-    expect(notes.get(NOTE_ID)!.chunkCount).toBe(250);
+    expect(embedDocuments.mock.calls.map((c) => c[0].length)).toEqual([50, 50, 20]);
+    expect(notes.get(NOTE_ID)!.chunkCount).toBe(120);
+  });
+});
+
+// ---------- embedding rate limits ----------
+
+const T0 = new Date("2026-12-12T15:00:00Z");
+
+function geminiLimited(details: unknown[]) {
+  return new APICallError({
+    message: "Resource has been exhausted",
+    url: "https://generativelanguage.test",
+    requestBodyValues: { requests: ["note text that must never be stored"] },
+    statusCode: 429,
+    responseBody: JSON.stringify({ error: { code: 429, message: "quota", status: "RESOURCE_EXHAUSTED", details } }),
+  });
+}
+const retryIn = (delay: string) => ({ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: delay });
+const perDay = {
+  "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+  violations: [{ quotaId: "EmbedContentRequestsPerDayPerProjectPerModel-FreeTier" }],
+};
+
+/** Runs prepare/extract/split for a fresh note and returns the version. */
+async function readyToEmbed(over: Rec = {}) {
+  seedNote(over);
+  const { version } = (await prepareStep(ctx))!;
+  const ext = await extractStep(ctx, version);
+  await splitStep(ctx, version, ext!.truncated);
+  return version;
+}
+
+describe("ingest-note: embedding rate limits", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(T0);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    embedDocuments.mockReset().mockImplementation(async (texts: string[]) => texts.map(() => [0.1, 0.2]));
+  });
+
+  it("a 429 -> RetryAfterError at the parsed reset; note waits (stage waiting + resumeAt), still processing", async () => {
+    const version = await readyToEmbed();
+    embedDocuments.mockRejectedValueOnce(geminiLimited([retryIn("34s")]));
+    const err = await embedBatchStep(ctx, version, 0).catch((e) => e);
+
+    expect(err).toBeInstanceOf(RetryAfterError);
+    expect(err.retryAfter).toBe("2026-12-12T15:00:34.000Z");
+    expect(err.message).toMatch(/^EMBEDDING_LIMIT\b/);
+    expect(err.message).not.toContain("note text");
+    expect(err.cause).toBeUndefined(); // the provider error (with the note's text) is not sent to Inngest
+    const n = notes.get(NOTE_ID)!;
+    expect(n.status).toBe("processing");
+    expect(n.stage).toBe("waiting");
+    expect(new Date(n.resumeAt as string).toISOString()).toBe("2026-12-12T15:00:34.000Z");
+  });
+
+  it("a 429 without reset info waits a minute", async () => {
+    const version = await readyToEmbed();
+    embedDocuments.mockRejectedValueOnce(geminiLimited([]));
+    const err = await embedBatchStep(ctx, version, 0).catch((e) => e);
+    expect(err).toBeInstanceOf(RetryAfterError);
+    expect(err.retryAfter).toBe("2026-12-12T15:01:00.000Z");
+  });
+
+  it("a re-index waits too, and the note stays ready", async () => {
+    const version = await readyToEmbed({ status: "ready", stage: undefined, ingestVersion: 1, chunkCount: 3 });
+    embedDocuments.mockRejectedValueOnce(geminiLimited([retryIn("10s")]));
+    await expect(embedBatchStep(ctx, version, 0)).rejects.toBeInstanceOf(RetryAfterError);
+    expect(notes.get(NOTE_ID)!).toMatchObject({ status: "ready", stage: "waiting" });
+  });
+
+  it("the next attempt that gets through restores the stage and clears resumeAt", async () => {
+    const version = await readyToEmbed();
+    embedDocuments.mockRejectedValueOnce(geminiLimited([retryIn("34s")]));
+    await embedBatchStep(ctx, version, 0).catch(() => {});
+    await expect(embedBatchStep(ctx, version, 0)).resolves.toEqual({ written: 2 });
+    const n = notes.get(NOTE_ID)!;
+    expect(n.stage).toBe("embedding");
+    expect(n.resumeAt).toBeUndefined();
+
+    // re-index: back to "reindexing"
+    notes.clear();
+    chunks.clear();
+    const v2 = await readyToEmbed({ status: "ready", stage: undefined, ingestVersion: 1, chunkCount: 3 });
+    embedDocuments.mockRejectedValueOnce(geminiLimited([retryIn("5s")]));
+    await embedBatchStep(ctx, v2, 0).catch(() => {});
+    await embedBatchStep(ctx, v2, 0);
+    expect(notes.get(NOTE_ID)!.stage).toBe("reindexing");
+  });
+
+  it("reset more than 6 h away (daily cap) -> fails now with EMBEDDING_LIMIT; onFailure keeps resumeAt", async () => {
+    const version = await readyToEmbed();
+    embedDocuments.mockRejectedValueOnce(geminiLimited([perDay, retryIn("20s")]));
+    const err = await embedBatchStep(ctx, version, 0).catch((e) => e);
+    expect(err).toBeInstanceOf(NonRetriableError);
+    expect(err.message).toMatch(/^EMBEDDING_LIMIT\b/);
+    // 07:00 PST -> next Pacific midnight is 08:00Z tomorrow
+    expect(new Date(notes.get(NOTE_ID)!.resumeAt as string).toISOString()).toBe("2026-12-13T08:00:00.000Z");
+
+    await markFailed(NOTE_ID, new Error(`${err.message} [ingest-version=${version}]`), USER);
+    const n = notes.get(NOTE_ID)!;
+    expect(n.status).toBe("failed");
+    expect(n.errorCode).toBe("EMBEDDING_LIMIT");
+    expect(n.errorMessage).toBe("Indexing limit reached.");
+    expect(n.stage).toBeUndefined();
+    expect(new Date(n.resumeAt as string).toISOString()).toBe("2026-12-13T08:00:00.000Z");
+  });
+
+  it("retries exhausted on a short limit -> handler fails with EMBEDDING_LIMIT (the last RetryAfterError)", async () => {
+    seedNote();
+    embedDocuments.mockRejectedValue(geminiLimited([retryIn("30s")]));
+    const err = await ingestNoteHandler({ event: event(), step: fakeStep().step }).catch((e) => e);
+    expect(err).toBeInstanceOf(NonRetriableError);
+    await ingestNoteOnFailure({
+      event: { data: { event: { data: { noteId: NOTE_ID, userId: USER, reason: "created" } } } },
+      error: new Error(err.message),
+    });
+    const n = notes.get(NOTE_ID)!;
+    expect(n).toMatchObject({ status: "failed", errorCode: "EMBEDDING_LIMIT", errorMessage: "Indexing limit reached." });
+    expect(n.resumeAt).toBeDefined();
+  });
+
+  it("a failure with any other code clears a leftover resumeAt", async () => {
+    seedNote({ stage: "waiting", resumeAt: "2026-12-12T15:05:00.000Z" });
+    await markFailed(NOTE_ID, new Error("EMBEDDING_FAILED: boom [ingest-version=1]"), USER);
+    const n = notes.get(NOTE_ID)!;
+    expect(n.errorCode).toBe("EMBEDDING_FAILED");
+    expect(n.resumeAt).toBeUndefined();
+    expect(n.stage).toBeUndefined();
+  });
+
+  it("other embedding errors are unchanged (EMBEDDING_FAILED, retried normally)", async () => {
+    const version = await readyToEmbed();
+    embedDocuments.mockRejectedValueOnce(new Error("socket hang up"));
+    const err = await embedBatchStep(ctx, version, 0).catch((e) => e);
+    expect(err).toBeInstanceOf(IngestError);
+    expect(err.code).toBe("EMBEDDING_FAILED");
+    expect(notes.get(NOTE_ID)!.stage).not.toBe("waiting");
   });
 });

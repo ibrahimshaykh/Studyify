@@ -9,6 +9,8 @@ import { GlowCard } from "@/components/ui/glow-card";
 import { TentacleLoader } from "@/components/ui/tentacle-loader";
 import { Skeleton } from "@/components/ui/skeleton";
 import { readCache, writeCache } from "@/lib/client-cache";
+import { LimitNotice, limitFromErrorBody, type LimitInfo } from "@/components/chat/limit-notice";
+import { MarkdownText } from "@/components/chat/markdown-content";
 
 type Analytics = {
   totals: {
@@ -35,6 +37,8 @@ export default function AnalyticsPage() {
   const [error, setError] = useState<string | null>(null);
   const [insights, setInsights] = useState<string | null>(null);
   const [loadingInsights, setLoadingInsights] = useState(false);
+  // A reached limit (the daily AI allowance) is shown as a notice in the coach card.
+  const [insightsLimit, setInsightsLimit] = useState<LimitInfo | null>(null);
 
   useEffect(() => {
     fetch("/api/analytics")
@@ -51,9 +55,15 @@ export default function AnalyticsPage() {
 
   async function loadInsights() {
     setLoadingInsights(true);
+    setInsightsLimit(null);
     try {
       const res = await fetch("/api/analytics/insights");
       const body = await res.json();
+      const reached = res.ok ? null : limitFromErrorBody(body);
+      if (reached) {
+        setInsightsLimit(reached);
+        return;
+      }
       setInsights(res.ok ? body.insights : (body.message ?? "Could not load insights."));
     } finally {
       setLoadingInsights(false);
@@ -150,7 +160,12 @@ export default function AnalyticsPage() {
           </Button>
         </div>
         {loadingInsights && <TentacleLoader label="Fetching insights" />}
-        {insights && <p className="whitespace-pre-wrap text-sm">{insights}</p>}
+        {insightsLimit && <LimitNotice limit={insightsLimit} />}
+        {insights && (
+          <div className="text-sm">
+            <MarkdownText text={insights} />
+          </div>
+        )}
         <BorderBeam />
       </GlowCard>
     </div>

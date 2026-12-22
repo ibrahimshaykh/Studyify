@@ -89,3 +89,14 @@ describe("csv + new schemas", () => {
     expect(addUrlNoteSchema.safeParse({ url: "x".repeat(2049) }).success).toBe(false);
   });
 });
+
+// Production, 2026-12-20: an empty file was uploaded, then refused by POST /api/notes with a generic
+// "Invalid upload details." (and its blob left behind). It is refused before upload now.
+describe("validateNoteFile: empty files", () => {
+  it("refuses a zero-byte file with a clear message", () => {
+    expect(validateNoteFile({ name: "notes.txt", type: "text/plain", size: 0 })).toEqual({
+      valid: false,
+      error: "This file is empty.",
+    });
+  });
+});

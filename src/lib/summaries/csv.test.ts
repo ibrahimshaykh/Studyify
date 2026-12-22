@@ -7,7 +7,7 @@ describe("buildSummaryCsvRows", () => {
       noteName: 'My "Big" Lecture',
       content: "## Overview\nAn overview line.",
       updatedAt: "2026-01-01T00:00:00.000Z",
-      aiModel: "llama-3.3-70b-versatile",
+      aiModel: "gpt-oss-120b",
     });
     expect(rows[0]).toEqual(["Section", "Content"]);
     expect(rows.some((r) => r[0] === "File" && r[1] === 'My "Big" Lecture')).toBe(true);

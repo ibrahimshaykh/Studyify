@@ -1,3 +1,4 @@
+import { GENERATION_MODEL_ID } from "@/lib/ai/model-ids";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { connectDB } from "@/lib/db";
@@ -6,8 +7,9 @@ import { Quiz } from "@/models/quiz.model";
 import { noteIdParamSchema } from "@/lib/validators/note.schema";
 import { quizzesRatelimit } from "@/lib/rate-limit";
 import { generateQuestions } from "@/lib/quizzes/generate";
+import { allowanceErrorResponse, generationBudget } from "@/lib/usage/guard";
 
-const QUIZ_MODEL = "llama-3.3-70b-versatile";
+const QUIZ_MODEL = GENERATION_MODEL_ID;
 const MAX_CHARS = 12000;
 // Generation time scales directly with question count (~10 per AI call), so
 // the default is a fast, substantial starter quiz — the add controls grow it
@@ -48,8 +50,13 @@ export async function POST(request: Request, { params }: RouteContext) {
     return NextResponse.json({ message: "Invalid note id." }, { status: 400 });
   }
 
-  const body = await request.json();
-  const { types, mcqCount, saqCount } = body as { types?: string[]; mcqCount?: number; saqCount?: number };
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ message: "Request body must be valid JSON." }, { status: 400 });
+  }
+  const { types, mcqCount, saqCount } = (body ?? {}) as { types?: string[]; mcqCount?: number; saqCount?: number };
   const wantMcq = Array.isArray(types) && types.includes("mcq");
   const wantSaq = Array.isArray(types) && types.includes("saq");
   if (!wantMcq && !wantSaq) {
@@ -65,6 +72,11 @@ export async function POST(request: Request, { params }: RouteContext) {
   }
 
   await connectDB();
+
+  // The student's daily allowance for the generation model: checked before any provider call, and each
+  // call reserves its tokens through the meter (parallel requests can't overrun it).
+  const budget = await generationBudget(userId, QUIZ_MODEL);
+  if (budget.blocked) return budget.blocked;
 
   const note = await Note.findById(parsed.data);
   if (!note) {
@@ -102,13 +114,15 @@ export async function POST(request: Request, { params }: RouteContext) {
     // MCQ batches for every generate/regenerate.
     [mcqs, saqs] = await Promise.all([
       wantMcq
-        ? generateQuestions({ kind: "mcq", text: source, target: nMcq, model: QUIZ_MODEL })
+        ? generateQuestions({ kind: "mcq", text: source, target: nMcq, model: QUIZ_MODEL, meter: budget.meter })
         : Promise.resolve([]),
       wantSaq
-        ? generateQuestions({ kind: "saq", text: source, target: nSaq, model: QUIZ_MODEL })
+        ? generateQuestions({ kind: "saq", text: source, target: nSaq, model: QUIZ_MODEL, meter: budget.meter })
         : Promise.resolve([]),
     ]);
   } catch (err) {
+    const refused = allowanceErrorResponse(err);
+    if (refused) return refused;
     return NextResponse.json({ message: (err as Error).message || "The AI request failed." }, { status: 502 });
   }
 

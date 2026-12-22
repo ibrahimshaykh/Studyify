@@ -1,4 +1,4 @@
-import { NonRetriableError } from "inngest";
+import { NonRetriableError, RetryAfterError } from "inngest";
 import { inngest, NOTE_DELETED, NOTE_INGEST_REQUESTED, type NoteIngestRequestedData } from "@/inngest/client";
 import { connectDB } from "@/lib/db";
 import { Note } from "@/models/note.model";
@@ -6,8 +6,10 @@ import { Chunk } from "@/models/chunk.model";
 import { putArtifact, getArtifact, deleteArtifacts } from "@/lib/rag/ingest-store";
 import { splitSegments } from "@/lib/rag/split";
 import { embedDocuments, EMBEDDING_MODEL_ID } from "@/lib/ai/embeddings";
+import { isRateLimitError, rateLimitResetOf } from "@/lib/ai/rate-limit-info";
 import { extractSegments } from "@/lib/text-extraction";
 import { IngestError } from "@/lib/rag/errors";
+import { ensureVectorIndexOnce } from "@/lib/rag/vector-index-runtime";
 import { isBlobStoreUrl } from "@/lib/blob-path";
 import { MAX_FILE_SIZE } from "@/lib/constants";
 import {
@@ -17,7 +19,12 @@ import {
   type Segment,
 } from "@/lib/rag/types";
 
-export const EMBED_BATCH_SIZE = 100;
+// Gemini Embedding free tier: 30K tokens/min, so one batch of <= 1,000-char chunks stays well under it.
+export const EMBED_BATCH_SIZE = 50;
+/** Wait assumed when an embedding 429 carries no reset info. */
+const UNKNOWN_RESET_MS = 60_000;
+/** A reset further away than this is a daily cap: fail now (EMBEDDING_LIMIT) instead of waiting. */
+const MAX_WAIT_MS = 6 * 60 * 60_000;
 const EXTRACTED_TEXT_CAP = 1_000_000;
 // The splitter stops at 2,000 chunks of <= 1,000 chars, so it never consumes
 // much more than ~2M chars. Capping stored segments well above that keeps the
@@ -48,6 +55,7 @@ type NoteRecord = {
   chunkCount?: number | null;
   ingestVersion?: number | null;
   status?: string | null;
+  stage?: string | null;
 };
 
 const isReindex = (note: Pick<NoteRecord, "chunkCount">) => (note.chunkCount ?? 0) > 0;
@@ -156,13 +164,18 @@ function capSegments(segments: Segment[]): { segments: Segment[]; capped: boolea
 export async function prepareStep(ctx: Ctx): Promise<{ version: number } | null> {
   const note = await loadNote(ctx);
   if (!note) return null;
+  // Chunks can be written before the index exists; this only makes sure it gets created (not awaited).
+  void ensureVectorIndexOnce();
   const version = (note.ingestVersion ?? 0) + 1;
   // A note with working chunks stays "ready" (old chunks keep serving) while
   // it is re-indexed; only notes without chunks show as processing.
   const $set = isReindex(note)
     ? { status: "ready", stage: "reindexing" }
     : { status: "processing", stage: "extracting" };
-  await Note.updateOne({ _id: ctx.noteId, userId: ctx.userId }, { $set, $unset: { errorCode: "", errorMessage: "" } });
+  await Note.updateOne(
+    { _id: ctx.noteId, userId: ctx.userId },
+    { $set, $unset: { errorCode: "", errorMessage: "", resumeAt: "" } },
+  );
   return { version };
 }
 
@@ -264,8 +277,12 @@ export async function embedBatchStep(
 ): Promise<{ written: number } | null> {
   const note = await loadPending(ctx, version);
   if (!note) return null;
-  if (batchIndex === 0 && !isReindex(note)) {
-    await Note.updateOne({ _id: ctx.noteId, userId: ctx.userId }, { $set: { stage: "embedding" } });
+  const filter = { _id: ctx.noteId, userId: ctx.userId };
+  if (note.stage === "waiting") {
+    // Resuming after a rate-limit pause.
+    await Note.updateOne(filter, { $set: { stage: isReindex(note) ? "reindexing" : "embedding" }, $unset: { resumeAt: "" } });
+  } else if (batchIndex === 0 && !isReindex(note)) {
+    await Note.updateOne(filter, { $set: { stage: "embedding" } });
   }
 
   const drafts = await getArtifact<ChunkDraft[]>(ctx.noteId, version, "chunks", {
@@ -277,6 +294,7 @@ export async function embedBatchStep(
   try {
     vectors = await embedDocuments(drafts.map((d) => d.text));
   } catch (err) {
+    if (isRateLimitError(err)) await waitForEmbeddingLimit(ctx, err, batchIndex);
     console.error(`[ingest-note] embedding failed for note ${ctx.noteId} batch ${batchIndex}:`, err);
     throw new IngestError("EMBEDDING_FAILED", err instanceof Error ? err.message : String(err));
   }
@@ -312,6 +330,23 @@ export async function embedBatchStep(
   return { written: drafts.length };
 }
 
+/**
+ * An embedding 429: the note shows "waiting" until `resumeAt` and Inngest retries the step then
+ * (RetryAfterError; still bounded by the function's retries). A reset more than 6 h away is a daily
+ * cap: fail now with EMBEDDING_LIMIT, keeping `resumeAt` for the UI. The provider error is not passed
+ * on as a cause (its request body holds the note's text).
+ */
+async function waitForEmbeddingLimit(ctx: Ctx, err: unknown, batchIndex: number): Promise<never> {
+  const now = Date.now();
+  const reset = rateLimitResetOf(err, now);
+  const waitMs = reset ? Date.parse(reset.resetAt) - now : UNKNOWN_RESET_MS;
+  const resumeAt = new Date(now + waitMs);
+  console.warn(`[ingest-note] embedding rate limited for note ${ctx.noteId} batch ${batchIndex}; resumes at ${resumeAt.toISOString()}`);
+  await Note.updateOne({ _id: ctx.noteId, userId: ctx.userId }, { $set: { stage: "waiting", resumeAt } });
+  if (waitMs > MAX_WAIT_MS) throw new NonRetriableError("EMBEDDING_LIMIT: daily embedding limit reached");
+  throw new RetryAfterError("EMBEDDING_LIMIT: embedding rate limited", resumeAt);
+}
+
 export async function finalizeStep(
   ctx: Ctx,
   version: number,
@@ -345,7 +380,7 @@ export async function finalizeStep(
     { _id: ctx.noteId, userId: ctx.userId },
     {
       $set: { status: "ready", chunkCount, ingestVersion: version, embeddingModel: EMBEDDING_MODEL_ID, truncated },
-      $unset: { stage: "", errorCode: "", errorMessage: "" },
+      $unset: { stage: "", errorCode: "", errorMessage: "", resumeAt: "" },
     },
   );
   if (res.matchedCount === 0) {
@@ -358,8 +393,8 @@ export async function finalizeStep(
 
 /**
  * Records a user-safe failure. A note that still has working chunks stays
- * "ready" (UI: "Last re-index failed"); otherwise it becomes "failed" with the
- * stage it failed in. Cleanup is scoped to the failed run's own version, so it
+ * "ready" (UI: "Last re-index failed"); otherwise it becomes "failed". Either
+ * way the stage is cleared. Cleanup is scoped to the failed run's own version, so it
  * can never touch the live version or another run's chunks; with no known
  * version (failure inside prepare) nothing is deleted and the TTL clears
  * artifacts.
@@ -379,11 +414,9 @@ export async function markFailed(noteId: string, err: unknown, userId?: string):
   }
 
   const errorFields = { errorCode: code, errorMessage: INGEST_ERROR_MESSAGES[code] };
-  if (isReindex(note)) {
-    await Note.updateOne(filter, { $set: { status: "ready", ...errorFields }, $unset: { stage: "" } });
-  } else {
-    await Note.updateOne(filter, { $set: { status: "failed", ...errorFields } });
-  }
+  // The stage is over either way; resumeAt (set while waiting) only still means something for EMBEDDING_LIMIT.
+  const $unset = code === "EMBEDDING_LIMIT" ? { stage: "" } : { stage: "", resumeAt: "" };
+  await Note.updateOne(filter, { $set: { status: isReindex(note) ? "ready" : "failed", ...errorFields }, $unset });
   // Only the failed run's own (never-live) version is cleaned up.
   if (failedVersion !== null && failedVersion > (note.ingestVersion ?? 0)) {
     await Chunk.deleteMany({ noteId, userId: note.userId, ingestVersion: failedVersion });

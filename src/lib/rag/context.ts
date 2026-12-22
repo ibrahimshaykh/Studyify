@@ -1,6 +1,6 @@
 import type { Citation } from "./types";
+import { contextChars } from "./budgets";
 
-const DEFAULT_MAX_CHARS = 24000;
 const OPEN = "<notes>\n";
 const CLOSE = "\n</notes>";
 const SEP = "\n\n";
@@ -36,7 +36,7 @@ export function buildContextMessage(
   opts: { maxChars?: number } = {},
 ): string | null {
   if (citations.length === 0) return null;
-  const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
+  const maxChars = opts.maxChars ?? contextChars();
 
   const blocks = citations.map((c) => {
     const head = header(c);

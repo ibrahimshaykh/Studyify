@@ -15,7 +15,7 @@ const conversationSchema = new Schema(
     title: { type: String, default: "New conversation" },
     messages: [messageSchema], // legacy; read only for one-time migration to ChatMessage
     noteIds: [{ type: Schema.Types.ObjectId, ref: "Note" }],
-    lastModel: { type: String, default: "llama-3.1-8b-instant" },
+    lastModel: { type: String, default: "qwen-3.8-27b" },
   },
   { timestamps: true }
 );

@@ -48,7 +48,7 @@ function sentBody(i = 0) {
   return JSON.parse(chatCalls()[i][1].body as string);
 }
 
-const defaults = { conversationId: null, model: "llama-3.1-8b-instant" as const, noteIds: [] as string[] };
+const defaults = { conversationId: null, model: "qwen-3.8-27b" as const, noteIds: [] as string[] };
 
 beforeEach(() => {
   replace.mockReset();
@@ -66,7 +66,7 @@ describe("buildChatRequestBody", () => {
       {
         id: "m1",
         role: "user",
-        metadata: { model: "llama-3.1-8b-instant" },
+        metadata: { model: "qwen-3.8-27b" },
         parts: [
           { type: "text", text: "Hello", state: "done" },
           { type: "file", mediaType: "image/png", url: "data:x" },
@@ -75,21 +75,27 @@ describe("buildChatRequestBody", () => {
       },
     ];
     expect(
-      buildChatRequestBody(messages, { conversationId: CONV, noteIds: [NOTE], model: "llama-3.3-70b-versatile", extra: 1 }),
+      buildChatRequestBody(messages, { conversationId: CONV, noteIds: [NOTE], model: "gpt-oss-120b", extra: 1 }),
     ).toStrictEqual({
       conversationId: CONV,
       message: { id: "m1", role: "user", parts: [{ type: "text", text: "Hello" }, { type: "text", text: " there" }] },
       noteIds: [NOTE],
-      model: "llama-3.3-70b-versatile",
+      model: "gpt-oss-120b",
     });
   });
 
   it("omits conversationId for a new chat; All notes is sent as noteIds: []", () => {
     const body = buildChatRequestBody([{ id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }], {
-      model: "llama-3.1-8b-instant",
+      model: "qwen-3.8-27b",
       noteIds: [],
     });
-    expect(body).toStrictEqual({ message: { id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }, noteIds: [], model: "llama-3.1-8b-instant" });
+    expect(body).toStrictEqual({ message: { id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }, noteIds: [], model: "qwen-3.8-27b" });
+  });
+
+  it("copies the browser time zone when given (only a string)", () => {
+    const messages: StudyifyUIMessage[] = [{ id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }];
+    expect(buildChatRequestBody(messages, { model: "qwen-3.8-27b", timeZone: "Asia/Karachi" }).timeZone).toBe("Asia/Karachi");
+    expect("timeZone" in buildChatRequestBody(messages, { model: "qwen-3.8-27b", timeZone: 5 })).toBe(false);
   });
 });
 
@@ -108,7 +114,7 @@ describe("chatErrorMessage", () => {
 });
 
 describe("useStudyifyChat", () => {
-  it("POSTs exactly { message, noteIds, model } for a new chat (no metadata, no part state, no chat id)", async () => {
+  it("POSTs exactly { message, noteIds, model, timeZone } for a new chat (no metadata, no part state, no chat id)", async () => {
     const { result } = renderHook(() => useStudyifyChat({ ...defaults, noteIds: [NOTE] }));
     await act(async () => {
       await result.current.send("What is mitosis?");
@@ -117,11 +123,12 @@ describe("useStudyifyChat", () => {
     const [, init] = chatCalls()[0];
     expect(init.method).toBe("POST");
     const body = sentBody();
-    expect(Object.keys(body).sort()).toEqual(["message", "model", "noteIds"]);
+    expect(Object.keys(body).sort()).toEqual(["message", "model", "noteIds", "timeZone"]);
+    expect(body.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(body.message).toStrictEqual({ id: body.message.id, role: "user", parts: [{ type: "text", text: "What is mitosis?" }] });
     expect(typeof body.message.id).toBe("string");
     expect(body.noteIds).toEqual([NOTE]);
-    expect(body.model).toBe("llama-3.1-8b-instant");
+    expect(body.model).toBe("qwen-3.8-27b");
   });
 
   it("All notes sends noteIds: [] (always the exact selection)", async () => {
@@ -129,7 +136,7 @@ describe("useStudyifyChat", () => {
     await act(async () => {
       await result.current.send("Hi");
     });
-    expect(Object.keys(sentBody()).sort()).toEqual(["message", "model", "noteIds"]);
+    expect(Object.keys(sentBody()).sort()).toEqual(["message", "model", "noteIds", "timeZone"]);
     expect(sentBody().noteIds).toEqual([]);
   });
 
@@ -179,6 +186,117 @@ describe("useStudyifyChat", () => {
     expect(result.current.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
   });
 
+  it("an app 429 with a reset: limit { scope user, message, resetAt }", async () => {
+    const resetAt = "2026-12-12T15:04:30.000Z";
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: { code: "RATE_LIMITED", message: "You've sent a lot of messages.", retryAfterSeconds: 270, resetAt } }),
+        { status: 429, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const { result } = renderHook(() => useStudyifyChat(defaults));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.limit).toEqual({ scope: "user", message: "You've sent a lot of messages.", resetAt });
+    expect(result.current.errorText).toBe("You've sent a lot of messages.");
+  });
+
+  it("a model limit: the data-rate-limit part becomes limit { scope model }; cleared by the next request", async () => {
+    const resetAt = "2026-12-12T15:02:59.560Z";
+    fetchMock.mockResolvedValueOnce(
+      streamResponse([
+        { type: "start" },
+        { type: "data-conversation", data: { conversationId: CONV, title: "t" } },
+        { type: "data-citations", data: [] },
+        {
+          type: "data-rate-limit",
+          data: { scope: "model", modelId: "qwen-3.8-27b", modelLabel: "Qwen (fast responses)", retryAfterSeconds: 180, resetAt },
+          transient: true,
+        },
+        { type: "error", errorText: "Limit reached." },
+      ]),
+    );
+    const { result } = renderHook(() => useStudyifyChat(defaults));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.errorText).toBe("Limit reached.");
+    expect(result.current.limit).toEqual({ scope: "model", modelId: "qwen-3.8-27b", modelLabel: "Qwen (fast responses)", resetAt });
+
+    await act(async () => {
+      await result.current.retry();
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.limit).toBeNull();
+  });
+
+  it("a data-usage part goes to onUsage (the meter)", async () => {
+    const usage = { modelId: "qwen-3.8-27b", label: "Qwen (fast responses)", used: 2_500, allowance: 50_000, resetAt: "2026-12-15T19:00:00.000Z" };
+    fetchMock.mockResolvedValueOnce(streamResponse([...reply().slice(0, -1), { type: "data-usage", data: usage, transient: true }, { type: "finish" }]));
+    const onUsage = vi.fn();
+    const { result } = renderHook(() => useStudyifyChat({ ...defaults, onUsage }));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(onUsage).toHaveBeenCalledWith(usage);
+  });
+
+  it("a 429 ALLOWANCE_REACHED: limit { scope allowance } and the meter learns the server's numbers", async () => {
+    const resetAt = "2026-12-15T19:00:00.000Z";
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "ALLOWANCE_REACHED",
+            message: "You've used today's allowance for Qwen (fast responses).",
+            modelId: "qwen-3.8-27b",
+            modelLabel: "Qwen (fast responses)",
+            used: 50_100,
+            allowance: 50_000,
+            resetAt,
+            retryAfterSeconds: 3600,
+          },
+        }),
+        { status: 429, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const onUsage = vi.fn();
+    const { result } = renderHook(() => useStudyifyChat({ ...defaults, onUsage }));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.limit).toEqual({
+      scope: "allowance",
+      modelId: "qwen-3.8-27b",
+      modelLabel: "Qwen (fast responses)",
+      used: 50_100,
+      allowance: 50_000,
+      resetAt,
+    });
+    expect(onUsage).toHaveBeenCalledWith({
+      modelId: "qwen-3.8-27b",
+      label: "Qwen (fast responses)",
+      used: 50_100,
+      allowance: 50_000,
+      resetAt,
+    });
+  });
+
+  it("other errors carry no limit", async () => {
+    fetchMock.mockResolvedValueOnce(streamResponse([{ type: "start" }, { type: "error", errorText: "The AI request failed. Please try again." }]));
+    const { result } = renderHook(() => useStudyifyChat(defaults));
+    await act(async () => {
+      await result.current.send("Hi");
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.limit).toBeNull();
+  });
+
   it("an error part during streaming shows its (user-safe) text", async () => {
     fetchMock.mockResolvedValueOnce(
       streamResponse([{ type: "start" }, { type: "data-conversation", data: { conversationId: CONV, title: "t" } }, { type: "error", errorText: "The AI service is busy. Try again." }]),
@@ -197,7 +315,7 @@ describe("useStudyifyChat", () => {
     ];
     fetchMock.mockImplementation(async (url: string) =>
       url === `/api/chat/conversations/${CONV}`
-        ? Response.json({ conversation: { _id: CONV, title: "Old", noteIds: [NOTE], lastModel: "llama-3.3-70b-versatile" }, messages: stored })
+        ? Response.json({ conversation: { _id: CONV, title: "Old", noteIds: [NOTE], lastModel: "gpt-oss-120b" }, messages: stored })
         : streamResponse(reply()),
     );
     const onLoaded = vi.fn();
@@ -206,7 +324,7 @@ describe("useStudyifyChat", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.messages.map((m) => m.id)).toEqual(["s1", "s2"]);
     expect(result.current.conversationId).toBe(CONV);
-    expect(onLoaded).toHaveBeenCalledWith({ noteIds: [NOTE], lastModel: "llama-3.3-70b-versatile" });
+    expect(onLoaded).toHaveBeenCalledWith({ noteIds: [NOTE], lastModel: "gpt-oss-120b" });
   });
 
   it("a conversation that fails to load falls back to a new chat with a message, cleared on the next send", async () => {

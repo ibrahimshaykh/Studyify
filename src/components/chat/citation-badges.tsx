@@ -12,11 +12,11 @@ export function citationHref(c: Citation): { href: string; external: boolean } {
   return { href: `/notes?focus=${encodeURIComponent(c.noteId)}`, external: false };
 }
 
-function sourceLabel(c: Citation): string {
+export function sourceLabel(c: Citation): string {
   return c.locLabel ? `${c.sourceName} \u00b7 ${c.locLabel}` : c.sourceName;
 }
 
-function SourceLink({
+export function SourceLink({
   citation,
   className,
   children,
@@ -43,9 +43,16 @@ function SourceLink({
 }
 
 const focusRing = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-from/60";
+export const citationBadgeClass = cn(
+  "mx-0.5 inline-flex -translate-y-px items-center rounded-md border border-accent-from/40 bg-accent-from/10 px-1 align-baseline text-[0.7rem] leading-4 font-medium text-foreground no-underline transition-colors duration-150 hover:border-accent-from/70 hover:bg-accent-from/20",
+  focusRing,
+);
 
-/** Message text with each known `[Sn]` marker rendered as a badge linking to its source. */
-export function CitationText({ text, citations }: { text: string; citations: Citation[] }) {
+/**
+ * Splits text on every known `[Sn]` marker into alternating plain strings and citation badges;
+ * unknown ids stay plain text. Shared by the plain-text and Markdown renderers.
+ */
+export function splitCitationMarkers(text: string, citations: Citation[]): ReactNode[] {
   const byId = new Map(citations.map((c) => [c.id, c]));
   const nodes: ReactNode[] = [];
   let last = 0;
@@ -55,22 +62,19 @@ export function CitationText({ text, citations }: { text: string; citations: Cit
     const start = match.index;
     if (start > last) nodes.push(text.slice(last, start));
     nodes.push(
-      <SourceLink
-        key={`${start}-${citation.id}`}
-        citation={citation}
-        label={`Source ${citation.id}: ${sourceLabel(citation)}`}
-        className={cn(
-          "mx-0.5 inline-flex -translate-y-px items-center rounded-md border border-accent-from/40 bg-accent-from/10 px-1 align-baseline text-[0.7rem] leading-4 font-medium text-foreground no-underline transition-colors duration-150 hover:border-accent-from/70 hover:bg-accent-from/20",
-          focusRing,
-        )}
-      >
+      <SourceLink key={`${start}-${citation.id}`} citation={citation} label={`Source ${citation.id}: ${sourceLabel(citation)}`} className={citationBadgeClass}>
         {citation.id}
       </SourceLink>,
     );
     last = start + match[0].length;
   }
   if (last < text.length) nodes.push(text.slice(last));
-  return <>{nodes}</>;
+  return nodes;
+}
+
+/** Message text with each known `[Sn]` marker rendered as a badge linking to its source. */
+export function CitationText({ text, citations }: { text: string; citations: Citation[] }) {
+  return <>{splitCitationMarkers(text, citations)}</>;
 }
 
 /** The sources an answer drew on ("sourceName, middle dot, locLabel"), one entry per note + location. */
@@ -86,11 +90,11 @@ export function SourcesRow({ citations }: { citations: Citation[] }) {
   return (
     <ul aria-label="Sources" className="mt-2 flex flex-wrap gap-1">
       {unique.map((c) => (
-        <li key={`${c.noteId}-${c.locLabel}`}>
+        <li key={`${c.noteId}-${c.locLabel}`} className="min-w-0 max-w-full">
           <SourceLink
             citation={c}
             className={cn(
-              "inline-block max-w-64 truncate rounded-md border border-border bg-background/60 px-2 py-0.5 text-xs text-muted-foreground transition-colors duration-150 hover:border-accent-from/60 hover:text-foreground",
+              "inline-block max-w-full truncate rounded-md border border-border bg-background/60 px-2 py-0.5 text-xs text-muted-foreground transition-colors duration-150 hover:border-accent-from/60 hover:text-foreground",
               focusRing,
             )}
           >

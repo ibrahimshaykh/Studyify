@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Collection } from "mongodb";
-import { VECTOR_INDEX_DEFINITION, ensureVectorIndex } from "./vector-index.ts";
+import { VECTOR_INDEX_DEFINITION, ensureCollection, ensureVectorIndex, indexMatches } from "./vector-index.ts";
 
 type Listed = {
   name: string;
@@ -76,6 +76,22 @@ describe("ensureVectorIndex", () => {
     expect(r).toEqual({ action: "recreated", queryable: true });
   });
 
+  it("treats a concurrent creation (code 68, already exists) as success and waits for it", async () => {
+    const c = fake([[], [existing(768, false)], [existing(768, true)]]);
+    c.createSearchIndex.mockRejectedValueOnce(
+      Object.assign(new Error('Index already exists with name "chunk_vector_index"'), { code: 68, codeName: "IndexAlreadyExists" }),
+    );
+    const p = ensureVectorIndex(asCol(c), { name: NAME, dims: 768 });
+    await vi.runAllTimersAsync();
+    expect(await p).toEqual({ action: "created", queryable: true });
+  });
+
+  it("still rethrows other creation errors", async () => {
+    const c = fake([[]]);
+    c.createSearchIndex.mockRejectedValueOnce(Object.assign(new Error("not authorized"), { code: 13 }));
+    await expect(ensureVectorIndex(asCol(c), { name: NAME, dims: 768 })).rejects.toThrow("not authorized");
+  });
+
   it("checkOnly reports missing without creating", async () => {
     const c = fake([[]]);
     const r = await ensureVectorIndex(asCol(c), { name: NAME, dims: 768, checkOnly: true });
@@ -97,5 +113,38 @@ describe("ensureVectorIndex", () => {
     const assertion = expect(p).rejects.toThrow(/not queryable after 5000ms/);
     await vi.advanceTimersByTimeAsync(10_000);
     await assertion;
+  });
+});
+
+describe("indexMatches", () => {
+  it("is true for the wanted definition in any field order", () => {
+    const def = VECTOR_INDEX_DEFINITION(768);
+    const listed = { name: NAME, latestDefinition: { fields: [...(def.fields as unknown[])].reverse() } };
+    expect(indexMatches(listed, 768)).toBe(true);
+  });
+
+  it("is false for other dimensions or a missing definition", () => {
+    expect(indexMatches(existing(384), 768)).toBe(false);
+    expect(indexMatches({ name: NAME }, 768)).toBe(false);
+  });
+});
+
+describe("ensureCollection", () => {
+  it("creates the collection", async () => {
+    const db = { createCollection: vi.fn(async () => ({})) };
+    await ensureCollection(db, "chunks");
+    expect(db.createCollection).toHaveBeenCalledWith("chunks");
+  });
+
+  it("ignores NamespaceExists (code 48)", async () => {
+    const err = Object.assign(new Error("Collection already exists"), { code: 48, codeName: "NamespaceExists" });
+    const db = { createCollection: vi.fn(async () => Promise.reject(err)) };
+    await expect(ensureCollection(db, "chunks")).resolves.toBeUndefined();
+  });
+
+  it("rethrows other errors", async () => {
+    const err = Object.assign(new Error("not authorized"), { code: 13 });
+    const db = { createCollection: vi.fn(async () => Promise.reject(err)) };
+    await expect(ensureCollection(db, "chunks")).rejects.toThrow("not authorized");
   });
 });

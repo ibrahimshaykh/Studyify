@@ -1,7 +1,17 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { __setModelFactoryForTests } from "@/lib/ai/models";
-import { routeQuery, classifyWithModel } from "./router";
+import { routeQuery, classifyWithModel, ROUTER_MAX_OUTPUT_TOKENS } from "./router";
+
+/** A TokenMeter whose reservations are recorded; `room` false refuses them. */
+function testMeter(room = true) {
+  const lease = { reserved: 0, commit: vi.fn(async () => null), release: vi.fn(async () => {}) };
+  const usage = { modelId: "qwen-3.8-27b" as const, label: "Qwen (fast responses)", used: 50_000, allowance: 50_000, resetAt: "2099-01-01T00:00:00.000Z" };
+  const reserve = vi.fn(async (estimate: number) =>
+    room ? { ok: true as const, lease: { ...lease, reserved: estimate }, usage } : { ok: false as const, usage },
+  );
+  return { meter: { reserve }, reserve, lease };
+}
 
 const history = [
   { role: "user" as const, text: "What is mitosis?" },
@@ -107,6 +117,13 @@ describe("routeQuery classifier", () => {
     expect(r).toEqual({ intent: "search", query: "explain that" });
   });
 
+  it("passes the token meter through to the classifier", async () => {
+    const classify = mk({ intent: "search", standaloneQuery: "meiosis stages" });
+    const { meter } = testMeter();
+    await routeQuery({ message: "what about meiosis", history }, { classify, meter });
+    expect(classify).toHaveBeenCalledWith(expect.anything(), expect.any(AbortSignal), meter);
+  });
+
   it("invalid output -> search with raw message", async () => {
     const classify = vi.fn(async () => ({ intent: "weird" }) as never);
     const r = await routeQuery({ message: "explain that", history }, { classify });
@@ -122,7 +139,6 @@ describe("classifyWithModel", () => {
 
   it("parses structured output from the model and sends truncated history", async () => {
     vi.stubEnv("GROQ_API_KEY", "k");
-    vi.stubEnv("CEREBRAS_API_KEY", "");
     const model = new MockLanguageModelV4({
       doGenerate: async () => ({
         content: [{ type: "text", text: JSON.stringify({ intent: "followup", standaloneQuery: "mitosis simply" }) }],
@@ -145,5 +161,58 @@ describe("classifyWithModel", () => {
     expect(prompt).not.toContain("t2");
     expect(prompt).toContain("t3");
     expect(prompt).not.toContain("x".repeat(600));
+  });
+
+  function routerModel(doGenerate: MockLanguageModelV4["doGenerate"]) {
+    vi.stubEnv("GROQ_API_KEY", "k");
+    const model = new MockLanguageModelV4({ doGenerate });
+    __setModelFactoryForTests(() => model);
+    return model;
+  }
+  const answer = (text: string) => async () => ({
+    content: [{ type: "text" as const, text }],
+    finishReason: { unified: "stop" as const, raw: "stop" },
+    usage: {
+      inputTokens: { total: 210, noCache: 210, cacheRead: 0, cacheWrite: 0 },
+      outputTokens: { total: 40, text: 10, reasoning: 30 },
+    },
+    warnings: [],
+  });
+
+  it("reserves prompt chars / 4 + its max output before the call, caps the output, and commits the reported tokens", async () => {
+    const model = routerModel(answer(JSON.stringify({ intent: "search", standaloneQuery: "q" })));
+    const { meter, reserve, lease } = testMeter();
+    await classifyWithModel({ message: "what about it", history: [] }, undefined, meter);
+    const [estimate] = reserve.mock.calls[0];
+    expect(estimate).toBeGreaterThan(ROUTER_MAX_OUTPUT_TOKENS);
+    expect(model.doGenerateCalls[0].maxOutputTokens).toBe(ROUTER_MAX_OUTPUT_TOKENS);
+    expect(lease.commit).toHaveBeenCalledWith(250);
+  });
+
+  it("a refused reservation: no model call, and routeQuery falls back to search", async () => {
+    const model = routerModel(answer("{}"));
+    const { meter } = testMeter(false);
+    await expect(classifyWithModel({ message: "x", history: [] }, undefined, meter)).rejects.toThrow(/allowance/);
+    expect(model.doGenerateCalls).toHaveLength(0);
+    const r = await routeQuery({ message: "explain that", history }, { meter });
+    expect(r).toEqual({ intent: "search", query: "explain that" });
+  });
+
+  it("a failure after the request was sent (unusable output) still charges the estimate", async () => {
+    routerModel(answer("not json at all"));
+    const { meter, reserve, lease } = testMeter();
+    await expect(classifyWithModel({ message: "x", history: [] }, undefined, meter)).rejects.toThrow();
+    expect(lease.commit).toHaveBeenCalledWith(reserve.mock.calls[0][0]);
+    expect(lease.release).not.toHaveBeenCalled();
+  });
+
+  it("no provider answered (chain error): the reservation is released", async () => {
+    routerModel(async () => {
+      throw Object.assign(new Error("rate limited"), { statusCode: 429 });
+    });
+    const { meter, lease } = testMeter();
+    await expect(classifyWithModel({ message: "x", history: [] }, undefined, meter)).rejects.toThrow();
+    expect(lease.release).toHaveBeenCalled();
+    expect(lease.commit).not.toHaveBeenCalled();
   });
 });

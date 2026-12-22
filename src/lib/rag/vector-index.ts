@@ -18,7 +18,7 @@ export type EnsureResult = {
   queryable: boolean;
 };
 
-type Listed = Document & { name: string; queryable?: boolean; latestDefinition?: Document };
+export type Listed = Document & { name: string; queryable?: boolean; latestDefinition?: Document };
 
 const POLL_MS = 2000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -31,6 +31,34 @@ function signature(def: Document | undefined): string {
       .map((f) => [f.type, f.path, f.numDimensions ?? null, f.similarity ?? null])
       .sort((a, b) => String(a[1]).localeCompare(String(b[1]))),
   );
+}
+
+/** True when a listed index has the wanted definition for `dims` (Atlas lists it as `latestDefinition`). */
+export function indexMatches(listed: Document, dims: number): boolean {
+  const def: unknown = listed.latestDefinition;
+  const actual = def && typeof def === "object" ? (def as Document) : undefined;
+  return signature(actual) === signature(VECTOR_INDEX_DEFINITION(dims));
+}
+
+/** A search index can't be created on a collection that doesn't exist yet: create it, tolerating NamespaceExists. */
+export async function ensureCollection(
+  db: { createCollection: (name: string) => Promise<unknown> },
+  name: string,
+): Promise<void> {
+  try {
+    await db.createCollection(name);
+  } catch (err) {
+    const e = err as { code?: unknown; codeName?: unknown } | null;
+    if (e?.code === 48 || e?.codeName === "NamespaceExists") return;
+    throw err;
+  }
+}
+
+/** Another process created the same index first (Atlas code 68, IndexAlreadyExists). */
+function alreadyExists(err: unknown): boolean {
+  const e = err as { code?: unknown; codeName?: unknown; message?: unknown } | null;
+  if (e?.code === 68 || e?.codeName === "IndexAlreadyExists") return true;
+  return typeof e?.message === "string" && /already exists|duplicate index/i.test(e.message);
 }
 
 async function find(collection: Collection, name: string): Promise<Listed | undefined> {
@@ -64,7 +92,7 @@ export async function ensureVectorIndex(
   const wanted = VECTOR_INDEX_DEFINITION(dims);
   const current = await find(collection, name);
 
-  const matches = current && signature(current.latestDefinition) === signature(wanted);
+  const matches = current && indexMatches(current, dims);
 
   if (checkOnly) {
     if (!current) return { action: "missing", queryable: false };
@@ -81,7 +109,12 @@ export async function ensureVectorIndex(
     } else {
       action = "created";
     }
-    await collection.createSearchIndex({ name, type: "vectorSearch", definition: wanted });
+    try {
+      await collection.createSearchIndex({ name, type: "vectorSearch", definition: wanted });
+    } catch (err) {
+      // A concurrent creator won the race: fine, wait for that index like for ours.
+      if (!alreadyExists(err)) throw err;
+    }
   } else if (current.queryable) {
     return { action: "exists", queryable: true };
   }
