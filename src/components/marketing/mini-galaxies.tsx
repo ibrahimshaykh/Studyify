@@ -126,10 +126,10 @@ function OneMiniGalaxy({
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
       // Shades of the one galaxy colour + a touch of hue jitter, so it reads
-      // as a coherent coloured galaxy rather than confetti. On white, a
-      // lighter core reads as washed-out pastel, so light mode only deepens.
+      // as a coherent coloured galaxy rather than confetti. Light mode keeps a
+      // gentler core lift so the bells stay saturated against the page.
       const shade = p.shade + (Math.random() - 0.5) * 0.08;
-      color.copy(baseColor).offsetHSL((Math.random() - 0.5) * 0.04, 0, isDark ? shade : -Math.abs(shade) * 0.2);
+      color.copy(baseColor).offsetHSL((Math.random() - 0.5) * 0.04, 0, isDark ? shade : shade * 0.4);
       mesh.setColorAt(i, color);
     }
     mesh.instanceMatrix.needsUpdate = true;
@@ -147,14 +147,19 @@ function OneMiniGalaxy({
       {/* renderOrder -1 draws the halo before the bells, so in light mode
           (normal blending) it sits behind them as a coloured glow instead of
           veiling them in a pale film. */}
-      <sprite scale={[cluster.radius * 2.2, cluster.radius * 2.2, 1]} renderOrder={-1}>
-        {/* Kept faint in light mode: over the transparent canvas on a white
-            page, a stronger halo reads as a milky disc, not a coloured glow. */}
+      <sprite
+        scale={[cluster.radius * (isDark ? 2.2 : 2.8), cluster.radius * (isDark ? 2.2 : 2.8), 1]}
+        renderOrder={-1}
+      >
+        {/* Light mode needs a much stronger halo than dark: without additive
+            blending, the faint alpha that glows over black barely tints a
+            light page. (Light mode renders without the EffectComposer, so this
+            alpha composites as a true coloured glow, not a milky haze.) */}
         <spriteMaterial
           map={glowTexture}
           color={baseColor}
           transparent
-          opacity={isDark ? 0.18 : 0.22}
+          opacity={isDark ? 0.18 : 0.75}
           depthWrite={false}
           blending={isDark ? AdditiveBlending : undefined}
         />

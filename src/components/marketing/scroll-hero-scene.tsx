@@ -15,7 +15,7 @@ import { useCanvasFrameloop } from "@/components/marketing/use-canvas-frameloop"
 // this file's heavy import graph; re-exported here so existing imports and
 // tests keep working unchanged.
 export { resolveAccentColors } from "@/components/marketing/accent-colors";
-import { resolveAccentColors, resolveJellyPalette } from "@/components/marketing/accent-colors";
+import { JELLY_PALETTE, resolveAccentColors, resolveJellyPalette } from "@/components/marketing/accent-colors";
 
 /** Looping video fallback for prefers-reduced-motion / no-WebGL visitors. */
 export function ReducedMotionFallback() {
@@ -59,6 +59,7 @@ export function ScrollHeroScene() {
   const { resolvedTheme } = useTheme();
   const { from, to } = resolveAccentColors(resolvedTheme);
   const jellyPalette = resolveJellyPalette(resolvedTheme);
+  const isLight = resolvedTheme === "light";
   const frameloop = useCanvasFrameloop();
 
   if (prefersReducedMotion) {
@@ -82,7 +83,11 @@ export function ScrollHeroScene() {
             as fast-loading. antialias off because EffectComposer renders
             through its own offscreen buffers; high-performance requests the
             discrete GPU on dual-GPU laptops. */}
+        {/* flat = no tone mapping, matching what EffectComposer forces in dark
+            mode, so light mode (which renders without the composer) keeps the
+            same untouched palette colours. */}
         <Canvas
+          flat
           camera={{ position: [0, 0, 5.5] }}
           dpr={[1, 2]}
           frameloop={frameloop}
@@ -96,14 +101,16 @@ export function ScrollHeroScene() {
           <pointLight position={[5, 5, 5]} intensity={0.5} color={to} />
           <pointLight position={[-5, -3, 2]} intensity={0.4} color={from} />
           <Suspense fallback={null}>
-            <MiniGalaxies palette={jellyPalette} isDark={resolvedTheme !== "light"} />
+            {/* The galaxies use the luminous neon palette in both themes, so
+                they glow in light mode the way they do in dark. */}
+            <MiniGalaxies palette={JELLY_PALETTE.dark} isDark={!isLight} />
             <JellyfishSwarm
               accentFrom={from}
               accentTo={to}
               isLowPower
               layout="galaxy"
               palette={jellyPalette}
-              isLight={resolvedTheme === "light"}
+              isLight={isLight}
             />
             <ShootingJellyfish accentFrom={from} accentTo={to} palette={jellyPalette} />
             {/* Environment generated LOCALLY from light panels (no CDN HDRI
@@ -124,9 +131,15 @@ export function ScrollHeroScene() {
           {/* Tight bloom: only the brightest bells get a soft halo, so the
               scene never builds a big off-centre warm wash that competes with
               the centred CSS main glow behind the hero copy. */}
-          <EffectComposer multisampling={0}>
-            <Bloom intensity={0.4} luminanceThreshold={0.65} luminanceSmoothing={0.3} mipmapBlur />
-          </EffectComposer>
+          {/* Dark mode only. Bloom adds nothing visible over a light page, and
+              the composer's linear-space output mis-composites soft
+              semi-transparent glows on the transparent canvas, washing them
+              out to white over a light background. */}
+          {!isLight && (
+            <EffectComposer multisampling={0}>
+              <Bloom intensity={0.4} luminanceThreshold={0.65} luminanceSmoothing={0.3} mipmapBlur />
+            </EffectComposer>
+          )}
         </Canvas>
       </motion.div>
     </motion.div>

@@ -11,14 +11,15 @@ import { ScrollHeroScene } from "@/components/marketing/scroll-hero-scene";
 export default function MarketingPage() {
   return (
     <div className="relative min-h-screen overflow-hidden">
-      {/* Light-mode only: a soft pastel wash behind the galaxy so the jellyfish
-          float in an airy sky instead of on flat white. */}
+      {/* Light-mode only: a fully coloured pastel sky (no plain white, which is
+          harsh on the eyes) -- rose, lavender, sky and peach blooms over a
+          soft lilac-to-blush base. */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 -z-20 dark:hidden"
         style={{
           background:
-            "radial-gradient(60% 50% at 15% 10%, #ffe4e6 0%, transparent 70%), radial-gradient(55% 50% at 85% 20%, #e0e7ff 0%, transparent 70%), radial-gradient(60% 55% at 80% 90%, #cffafe 0%, transparent 70%), radial-gradient(55% 50% at 10% 85%, #fef3c7 0%, transparent 70%), #fcfbff",
+            "radial-gradient(55% 50% at 12% 8%, #fecdd3 0%, transparent 70%), radial-gradient(50% 45% at 88% 14%, #ddd6fe 0%, transparent 70%), radial-gradient(55% 50% at 86% 88%, #bae6fd 0%, transparent 70%), radial-gradient(50% 45% at 10% 90%, #fed7aa 0%, transparent 70%), radial-gradient(40% 35% at 50% 100%, #fbcfe8 0%, transparent 70%), linear-gradient(160deg, #fdf2f8 0%, #f5f3ff 45%, #eff6ff 75%, #fff7ed 100%)",
         }}
       />
       <ScrollHeroScene />
@@ -47,7 +48,7 @@ export default function MarketingPage() {
               className="pointer-events-none absolute left-1/2 top-1/2 h-[80vh] w-[80vh] max-w-[120vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-100 blur-2xl dark:hidden"
               style={{
                 background:
-                  "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 42%, transparent), color-mix(in oklch, var(--color-accent-from) 30%, transparent) 40%, color-mix(in oklch, #8b5cf6 14%, transparent) 62%, transparent 80%)",
+                  "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-from) 62%, transparent), color-mix(in oklch, var(--color-accent-to) 42%, transparent) 38%, color-mix(in oklch, #a855f7 24%, transparent) 62%, transparent 80%)",
               }}
             />
             <div
@@ -92,7 +93,7 @@ export default function MarketingPage() {
             className="pointer-events-none absolute left-1/2 top-1/2 h-[70vh] w-[70vh] max-w-[110vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-100 blur-2xl dark:hidden"
             style={{
               background:
-                "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 42%, transparent), color-mix(in oklch, var(--color-accent-from) 30%, transparent) 40%, color-mix(in oklch, #8b5cf6 14%, transparent) 62%, transparent 80%)",
+                "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-from) 62%, transparent), color-mix(in oklch, var(--color-accent-to) 42%, transparent) 38%, color-mix(in oklch, #a855f7 24%, transparent) 62%, transparent 80%)",
             }}
           />
           <div
