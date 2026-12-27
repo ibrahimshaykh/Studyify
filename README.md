@@ -25,10 +25,10 @@ Built and shipped iteratively with a spec → plan → implement → review work
 | | |
 |---|---|
 | **📁 Notes** | Upload PDF, DOCX, PPTX, TXT, CSV, or images (JPG/PNG/WebP, OCR'd via Tesseract), or paste a public web page link. Files go straight from the browser to Vercel Blob; extraction, chunking, and embedding run as a durable background pipeline, with live progress on each note and a Retry button when something fails. |
-| **💬 RAG chat** | Ask questions in natural language (English, Urdu, Roman Urdu…) and get answers grounded in *your own notes*, with inline `[S1]` citation badges that point to the exact page, slide, row range, or section. Streamed token by token, with Stop, Retry, conversation history, a picker to limit the chat to chosen notes, and two models: **Qwen (fast responses)** and **GPT (deeper analysis)**. |
-| **📝 Summaries** | One-click summaries of any note — long documents are map-reduced in chunks, not truncated — exportable to PDF or CSV. |
+| **💬 RAG chat** | Ask questions in natural language (English, Urdu, Roman Urdu…) and get answers grounded in *your own notes*, with inline `[S1]` citation badges that point to the exact page, slide, row range, or section. Replies render as real Markdown (headings, lists, bold, code), with citation badges injected into the rendered tree rather than the raw text. Streamed token by token, with Stop (actually cancels the request on Vercel), Retry, conversation history, a picker to limit the chat to chosen notes, and two models: **Qwen (fast responses)** and **GPT (deeper analysis)**. |
+| **📝 Summaries** | One-click summaries of any note, rendered as Markdown — long documents are map-reduced in chunks, not truncated — exportable to PDF or CSV. |
 | **🧠 Adaptive quizzes** | Auto-generated MCQ and short-answer quizzes from whatever you've uploaded, with instant scoring, fuzzy answer matching, and regeneration. |
-| **📊 Analytics** | Real aggregation-pipeline analytics (not client-side reduce over everything): study streaks, activity heatmaps, quiz performance, and an on-demand AI study-coach summary of your own stats. |
+| **📊 Analytics** | Real aggregation-pipeline analytics (not client-side reduce over everything): study streaks, activity heatmaps, quiz performance, and an on-demand AI study-coach summary of your own stats, rendered as Markdown. |
 | **🔐 Auth** | Full Clerk integration — sign-up/sign-in, session management, account UI — wired into every API route with per-user data isolation. |
 | **🎨 A designed marketing site** | Not a template. A custom React Three Fiber scene (a colorful, cursor-reactive jellyfish galaxy with drifting mini-galaxies and shooting jellyfish), theme-aware in both light and dark mode, tuned for performance on low-end devices. |
 
@@ -121,6 +121,7 @@ Each of the two chat models is a **chain of three providers** (`src/lib/ai/model
 - **When it's computed:** once per UTC day, on the first request, and cached in Upstash. A changed `POOL_TOKENS_*` or `ALLOWANCE_*` value takes effect the next UTC day.
 - **When it resets:** each student's usage resets at their own local midnight.
 - **What counts:** chat, quizzes, summaries, and insights all draw on it. Tokens are reserved before each call and settled afterwards, so parallel requests can't overrun it. If Upstash is unreachable, generation is refused rather than left unmetered.
+- **Outage handling:** every Redis-touching call (limits, the allowance, upload quota checks) fails closed with an honest `503 SERVICE_UNAVAILABLE` message instead of a bare 500 or a misleading "limit reached" — including the upload flow, where the real check now happens in the preflight quota call so the browser can see the actual error (`@vercel/blob`'s client `upload()` otherwise hides the server's error body).
 - **For operators:** the `POOL_TOKENS_*` numbers describe your provider capacity, so raise them when you move to a paid tier. The `ALLOWANCE_*` values are guard rails. The arithmetic and how each default was measured are in `.env.local.example`.
 
 **When a limit is hit**, the student sees a plain-language notice instead of an error (`src/components/chat/limit-notice.tsx`):
@@ -152,6 +153,7 @@ Each of the two chat models is a **chain of three providers** (`src/lib/ai/model
 | **Validation** | [Zod](https://zod.dev/) | Every API input is schema-validated at the boundary |
 | **Testing** | [Vitest](https://vitest.dev/) + Testing Library, [Playwright](https://playwright.dev/) | 1,250+ unit/route/component tests, plus a real-browser e2e suite |
 | **File parsing** | pdf-parse, pdf-to-img, adm-zip (DOCX/PPTX), Papa Parse (CSV), Readability + linkedom (web pages), Tesseract.js (OCR), jsPDF (export) | |
+| **Markdown rendering** | [react-markdown](https://github.com/remarkjs/react-markdown) | Chat, summary, and insight replies render as real Markdown, with citation badges injected into the rendered tree |
 | **Hosting** | [Vercel](https://vercel.com/) | Single-platform deploy — Functions, Blob, and the app itself |
 
 ---
@@ -340,12 +342,13 @@ A note left in "Queued…" for 15 minutes gets a **Retry** button, so students c
 - Note text reaches the model only as quoted data in a `<notes>` block, with delimiter sequences neutralised, never as instructions.
 - AI endpoints are rate-limited per user and metered by the daily token allowance.
 - Uploaded files live in Vercel Blob, not on the server filesystem; ingestion only downloads from the app's own Blob store. Secrets and local env files are git-ignored.
+- Production has its own Vercel Blob store, connected to the project's Production environment only — development and production notes never share storage.
 
 ---
 
-## Known issues
+## Operational notes
 
-All three issues found during end-to-end testing — a mis-reported Upstash Redis outage, raw Markdown in chat/summary replies, and a layout squeeze at ~360 px — have been fixed and verified. If uploads suddenly report "limit reached" for everyone, check that the Upstash database still exists: free databases are deleted after 14 days of inactivity.
+If uploads suddenly report "limit reached" for everyone, check that the Upstash database still exists: free databases are deleted after 14 days of inactivity. A dedicated end-to-end bug hunt against production (full regression pass, not just the pre-launch e2e suite) found and fixed a handful of issues post-launch: Inngest going out of sync after a deploy, OCR worker files not bundled on Vercel, Stop not actually cancelling the request, raw Markdown in replies, a 360 px layout squeeze, and Redis outages surfacing as a bare 500 instead of an honest message. All are fixed and verified live.
 
 ---
 
