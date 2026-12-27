@@ -47,6 +47,8 @@ const CLUSTERS: Cluster[] = [
   { position: [-11, -6, -24], radius: 1.4, spin: 0.07, tilt: [0.2, 0.45, -0.3], count: 44, colorIndex: 1 },
 ];
 
+const LIGHT_BELL_SCALE = 1.6;
+
 const ARMS = 2;
 const ARM_TWIST = 3;
 
@@ -115,19 +117,24 @@ function OneMiniGalaxy({
     const color = new Color();
     for (let i = 0; i < points.length; i++) {
       const p = points[i];
+      // Light mode leans on bigger, saturated bells (not the halo, which can
+      // only read as a pale haze over white) to make each galaxy visible.
+      const s = isDark ? p.scale : p.scale * LIGHT_BELL_SCALE;
       dummy.position.set(p.x, p.y, p.z);
-      dummy.scale.set(p.scale, p.scale * 0.6, p.scale);
+      dummy.scale.set(s, s * 0.6, s);
       dummy.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
       // Shades of the one galaxy colour + a touch of hue jitter, so it reads
-      // as a coherent coloured galaxy rather than confetti.
-      color.copy(baseColor).offsetHSL((Math.random() - 0.5) * 0.04, 0, p.shade + (Math.random() - 0.5) * 0.08);
+      // as a coherent coloured galaxy rather than confetti. On white, a
+      // lighter core reads as washed-out pastel, so light mode only deepens.
+      const shade = p.shade + (Math.random() - 0.5) * 0.08;
+      color.copy(baseColor).offsetHSL((Math.random() - 0.5) * 0.04, 0, isDark ? shade : -Math.abs(shade) * 0.2);
       mesh.setColorAt(i, color);
     }
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }, [points, baseColor, dummy]);
+  }, [points, baseColor, dummy, isDark]);
 
   useFrame((_state, delta) => {
     if (groupRef.current) groupRef.current.rotation.y += delta * cluster.spin;
@@ -137,15 +144,17 @@ function OneMiniGalaxy({
     <group position={cluster.position} rotation={cluster.tilt}>
       {/* Faint glowing core so the cluster reads as a luminous galaxy, kept
           dim so the main swarm stays the focus. */}
-      <sprite scale={[cluster.radius * 2.2, cluster.radius * 2.2, 1]}>
-        {/* Light mode needs a much higher opacity than dark mode: without
-            additive blending to make it glow, the same faint alpha that reads
-            as a soft halo over black is nearly invisible over white. */}
+      {/* renderOrder -1 draws the halo before the bells, so in light mode
+          (normal blending) it sits behind them as a coloured glow instead of
+          veiling them in a pale film. */}
+      <sprite scale={[cluster.radius * 2.2, cluster.radius * 2.2, 1]} renderOrder={-1}>
+        {/* Kept faint in light mode: over the transparent canvas on a white
+            page, a stronger halo reads as a milky disc, not a coloured glow. */}
         <spriteMaterial
           map={glowTexture}
           color={baseColor}
           transparent
-          opacity={isDark ? 0.18 : 0.6}
+          opacity={isDark ? 0.18 : 0.22}
           depthWrite={false}
           blending={isDark ? AdditiveBlending : undefined}
         />
@@ -156,7 +165,7 @@ function OneMiniGalaxy({
               light background (translucent ones washed out). */}
           <meshBasicMaterial
             transparent
-            opacity={isDark ? 0.5 : 0.92}
+            opacity={isDark ? 0.5 : 1}
             side={DoubleSide}
             toneMapped={false}
             depthWrite={false}
