@@ -1,6 +1,6 @@
 "use client";
 
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Trail } from "@react-three/drei";
 import { useMemo, useRef, useState } from "react";
 import { Color, DoubleSide, type Group } from "three";
@@ -17,6 +17,9 @@ const SHOOTER_COUNT = 3;
 const CYCLE_SECONDS_MIN = 14;
 const CYCLE_SECONDS_MAX = 22;
 const STREAK_FRACTION = 0.55;
+// Largest per-frame move (world units) treated as smooth gliding. Peak glide
+// speed is up to ~8 units/s, so this only trips below ~15 fps or after a pause.
+const MAX_TRAIL_STEP = 0.5;
 
 type Shooter = {
   // Endpoints of the arc, well off either edge so it enters and exits unseen.
@@ -51,45 +54,77 @@ function makeShooter(): Shooter {
   };
 }
 
+/** Local 0..1 glide progress at time t, or a value > 1 between runs. */
+function glideProgress(shooter: Shooter, t: number): number {
+  const raw = t / shooter.cycle + shooter.phase;
+  return (((raw % 1) + 1) % 1) / STREAK_FRACTION;
+}
+
+function glidePosition(shooter: Shooter, p: number): [number, number, number] {
+  const clamped = Math.min(p, 1);
+  // Ease-in-out so it accelerates in and decelerates out rather than
+  // crossing at a constant, mechanical speed.
+  const eased = clamped < 0.5 ? 2 * clamped * clamped : 1 - Math.pow(-2 * clamped + 2, 2) / 2;
+  const [fx, fy, fz] = shooter.from;
+  const [tx, ty, tz] = shooter.to;
+  return [
+    fx + (tx - fx) * eased,
+    fy + (ty - fy) * eased + Math.sin(eased * Math.PI) * shooter.arcLift,
+    fz + (tz - fz) * eased,
+  ];
+}
+
 function OneShooter({ shooter, colors }: { shooter: Shooter; colors: Color[] }) {
   const groupRef = useRef<Group>(null);
   const bellRef = useRef<Group>(null);
-  // Remounting the Trail each pass clears its position history, so it never
-  // draws a hard line across the screen when the shooter teleports back to
-  // its start for the next run.
-  const [pass, setPass] = useState(0);
+  const clock = useThree((s) => s.clock);
+  // Remounting the Trail clears its position history. It happens on every new
+  // pass (the respawn teleport) and whenever the shooter jumps further in one
+  // frame than a smooth glide could -- after a paused frameloop (hidden tab,
+  // theme wipe) or on a slow device -- since Trail would otherwise bridge the
+  // gap with a long straight line across the screen.
+  const [trailKey, setTrailKey] = useState(0);
+  const lastPass = useRef<number | null>(null);
+  const lastPosition = useRef<[number, number, number] | null>(null);
   const color = useMemo(
     () => colors[Math.floor(shooter.colorMix * colors.length) % colors.length],
     [colors, shooter.colorMix],
   );
+  // Trail seeds its whole history from the group's position at mount, so the
+  // (re)mounted group must start where the shooter actually is -- not at the
+  // origin, which drew a straight line from the screen centre to the shooter.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- recomputed per trail reset on purpose
+  const mountPosition = useMemo(() => glidePosition(shooter, glideProgress(shooter, clock.elapsedTime)), [trailKey]);
 
   useFrame((state) => {
     const g = groupRef.current;
     if (!g) return;
     const t = state.clock.elapsedTime;
-    const raw = t / shooter.cycle + shooter.phase;
-    const currentPass = Math.floor(raw);
-    if (currentPass !== pass) setPass(currentPass);
-    // Local 0..1 progress within this shooter's own cycle.
-    const local = (((raw % 1) + 1) % 1) / STREAK_FRACTION;
-    if (local > 1) {
-      // Between runs: parked far off-screen and invisible so the Trail has
-      // nothing to draw.
+    const currentPass = Math.floor(t / shooter.cycle + shooter.phase);
+    const p = glideProgress(shooter, t);
+    if (p > 1) {
+      // Between runs: invisible so the Trail has nothing to draw.
       g.visible = false;
+      lastPosition.current = null;
       return;
     }
+    const position = glidePosition(shooter, p);
+    const prev = lastPosition.current;
+    const jumped =
+      prev !== null && Math.hypot(position[0] - prev[0], position[1] - prev[1], position[2] - prev[2]) > MAX_TRAIL_STEP;
+    if (currentPass !== lastPass.current || jumped) {
+      lastPass.current = currentPass;
+      lastPosition.current = position;
+      // Don't move this frame (the old Trail would record the jump); the
+      // fresh Trail mounts with the group already at the new position.
+      setTrailKey((k) => k + 1);
+      return;
+    }
+    lastPosition.current = position;
     g.visible = true;
-    const p = local;
-    // Ease-in-out so it accelerates in and decelerates out rather than
-    // crossing at a constant, mechanical speed.
-    const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-    const [fx, fy, fz] = shooter.from;
-    const [tx, ty, tz] = shooter.to;
-    g.position.set(
-      fx + (tx - fx) * eased,
-      fy + (ty - fy) * eased + Math.sin(eased * Math.PI) * shooter.arcLift,
-      fz + (tz - fz) * eased,
-    );
+    const [fx, fy] = shooter.from;
+    const [tx, ty] = shooter.to;
+    g.position.set(...position);
     // Face the direction of travel so the bell leads and tentacles trail,
     // like a jellyfish swimming rather than a tumbling rock.
     g.rotation.z = Math.atan2(ty - fy, tx - fx) - Math.PI / 2;
@@ -105,11 +140,9 @@ function OneShooter({ shooter, colors }: { shooter: Shooter; colors: Color[] }) 
 
   return (
     // The trailing ribbon is the "fast light" that streaks ahead of the
-    // gliding jellyfish. Keyed by `pass` so each run gets a fresh trail with
-    // no history carried across the respawn teleport (which otherwise draws a
-    // line clear across the screen).
-    <Trail key={pass} width={1.6} length={4} color={color} attenuation={(x) => x * x} decay={1.6}>
-      <group ref={groupRef} visible={false}>
+    // gliding jellyfish, remounted on every reset (see trailKey).
+    <Trail key={trailKey} width={1.6} length={4} color={color} attenuation={(x) => x * x} decay={1.6}>
+      <group ref={groupRef} visible={false} position={mountPosition}>
         <group ref={bellRef} scale={[1, 0.6, 1]}>
           {/* Bright bell -- the head of the gliding jellyfish. DoubleSide so
               the open dome's inner surface is filled too, never showing a

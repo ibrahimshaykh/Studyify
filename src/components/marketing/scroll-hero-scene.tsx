@@ -97,7 +97,14 @@ export function ScrollHeroScene() {
           <pointLight position={[-5, -3, 2]} intensity={0.4} color={from} />
           <Suspense fallback={null}>
             <MiniGalaxies palette={jellyPalette} isDark={resolvedTheme !== "light"} />
-            <JellyfishSwarm accentFrom={from} accentTo={to} isLowPower layout="galaxy" palette={jellyPalette} />
+            <JellyfishSwarm
+              accentFrom={from}
+              accentTo={to}
+              isLowPower
+              layout="galaxy"
+              palette={jellyPalette}
+              isLight={resolvedTheme === "light"}
+            />
             <ShootingJellyfish accentFrom={from} accentTo={to} palette={jellyPalette} />
             {/* Environment generated LOCALLY from light panels (no CDN HDRI
                 fetch that can stall the scene on a cold load). */}

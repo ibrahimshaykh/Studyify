@@ -11,6 +11,16 @@ import { ScrollHeroScene } from "@/components/marketing/scroll-hero-scene";
 export default function MarketingPage() {
   return (
     <div className="relative min-h-screen overflow-hidden">
+      {/* Light-mode only: a soft pastel wash behind the galaxy so the jellyfish
+          float in an airy sky instead of on flat white. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-20 dark:hidden"
+        style={{
+          background:
+            "radial-gradient(60% 50% at 15% 10%, #ffe4e6 0%, transparent 70%), radial-gradient(55% 50% at 85% 20%, #e0e7ff 0%, transparent 70%), radial-gradient(60% 55% at 80% 90%, #cffafe 0%, transparent 70%), radial-gradient(55% 50% at 10% 85%, #fef3c7 0%, transparent 70%), #fcfbff",
+        }}
+      />
       <ScrollHeroScene />
       <Spotlight className="left-1/2 top-[-10rem] -translate-x-1/2" />
       <MarketingNav />
@@ -37,7 +47,7 @@ export default function MarketingPage() {
               className="pointer-events-none absolute left-1/2 top-1/2 h-[80vh] w-[80vh] max-w-[120vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-100 blur-2xl dark:hidden"
               style={{
                 background:
-                  "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 82%, transparent), color-mix(in oklch, var(--color-accent-from) 60%, transparent) 45%, transparent 78%)",
+                  "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 42%, transparent), color-mix(in oklch, var(--color-accent-from) 30%, transparent) 40%, color-mix(in oklch, #8b5cf6 14%, transparent) 62%, transparent 80%)",
               }}
             />
             <div
@@ -82,7 +92,7 @@ export default function MarketingPage() {
             className="pointer-events-none absolute left-1/2 top-1/2 h-[70vh] w-[70vh] max-w-[110vw] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-100 blur-2xl dark:hidden"
             style={{
               background:
-                "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 80%, transparent), color-mix(in oklch, var(--color-accent-from) 55%, transparent) 45%, transparent 78%)",
+                "radial-gradient(closest-side, color-mix(in oklch, var(--color-accent-to) 42%, transparent), color-mix(in oklch, var(--color-accent-from) 30%, transparent) 40%, color-mix(in oklch, #8b5cf6 14%, transparent) 62%, transparent 80%)",
             }}
           />
           <div

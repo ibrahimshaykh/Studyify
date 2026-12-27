@@ -346,6 +346,10 @@ const GALAXY_SCALE_MAX = 0.11;
 // only to the galaxy layout so the auth river stays exactly as it was.
 const GALAXY_EMISSIVE_INTENSITY = 0.8;
 const RIVER_EMISSIVE_INTENSITY = 0.25;
+// Light-mode galaxy bells are self-lit in their own colour: the dim scene
+// lighting that reads as rich jewel tones over black reads as grey/brown mud
+// over white.
+const GALAXY_LIGHT_EMISSIVE_INTENSITY = 0.7;
 // A slow, per-jelly hue drift applied to a minority of galaxy pods so a few
 // jellyfish visibly shift colour over time (radians of hue per second is
 // small -> a full colour wheel takes ~40s). Zero for the rest, which keep
@@ -557,11 +561,13 @@ export function JellyfishSwarm({
   isLowPower,
   layout = "river",
   palette,
+  isLight = false,
 }: {
   accentFrom: string;
   accentTo: string;
   isLowPower: boolean;
   layout?: SwarmLayout;
+  isLight?: boolean;
   // Optional multi-hue palette (galaxy hero passes the 4-colour jelly
   // palette); when given, galaxy pods draw their base colour from it instead
   // of lerping the accent pair, for a richer, on-brand colourful field. The
@@ -649,6 +655,17 @@ export function JellyfishSwarm({
             transformed.z += cos(uTime * 2.1 + transformed.y * 3.0 + podPhase + tentaclePhase * 3.1) * amp * 0.7;
           }`,
         );
+      if (isGalaxy) {
+        // Tint the emissive term by each instance's colour. A no-op in dark
+        // mode, where the galaxy's emissiveIntensity is 0.
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <emissivemap_fragment>",
+          `#include <emissivemap_fragment>
+          #ifdef USE_COLOR
+            totalEmissiveRadiance *= vColor.rgb;
+          #endif`,
+        );
+      }
       wiggleShaderRef.current = shader;
     },
     [isGalaxy],
@@ -672,7 +689,11 @@ export function JellyfishSwarm({
     const shardColor = new Color();
     for (let p = 0; p < pods.length; p++) {
       const identity = podColorMixes[p];
-      const coreLightness = isGalaxy ? (1 - pods[p].distanceFromCore) * GALAXY_CORE_LIGHTNESS_BOOST : 0;
+      // On white, a lighter core reads as washed-out pastel, so light mode
+      // keeps core pods at full saturation and only lets jitter darken.
+      const coreLightness =
+        isGalaxy && !isLight ? (1 - pods[p].distanceFromCore) * GALAXY_CORE_LIGHTNESS_BOOST : 0;
+      const lightnessJitter = isLight ? -Math.abs(identity.lightnessJitter) * 0.6 : identity.lightnessJitter;
       if (paletteColors) {
         podColor.copy(paletteColors[Math.floor(identity.mix * paletteColors.length) % paletteColors.length]);
       } else if (isGalaxy) {
@@ -684,10 +705,10 @@ export function JellyfishSwarm({
         // of them". Lightness still varies a touch below for subtle depth.
         podColor.copy(from);
       }
-      podColor.offsetHSL(isGalaxy ? identity.hueJitter : 0, 0, identity.lightnessJitter + coreLightness);
+      podColor.offsetHSL(isGalaxy ? identity.hueJitter : 0, 0, lightnessJitter + coreLightness);
       podBaseColors.current[p] = podColor.clone();
       mesh.setColorAt(p * POD_SIZE, podColor);
-      shardColor.copy(podColor).offsetHSL(0, 0, 0.08);
+      shardColor.copy(podColor).offsetHSL(0, 0, isLight ? 0 : 0.08);
       for (let s = 1; s < POD_SIZE; s++) {
         mesh.setColorAt(p * POD_SIZE + s, shardColor);
       }
@@ -704,7 +725,7 @@ export function JellyfishSwarm({
     if (isGalaxy && materialRef.current) {
       materialRef.current.needsUpdate = true;
     }
-  }, [accentFrom, accentTo, pods, podColorMixes, isGalaxy, palette]);
+  }, [accentFrom, accentTo, pods, podColorMixes, isGalaxy, palette, isLight]);
 
   useFrame((state) => {
     if (!meshRef.current) return;
@@ -885,9 +906,9 @@ export function JellyfishSwarm({
           clearcoat={isLowPower ? 0 : 0.35}
           clearcoatRoughness={0.5}
           transparent
-          opacity={isGalaxy ? 0.95 : 0.65}
-          emissive={accentFrom}
-          emissiveIntensity={isGalaxy ? 0 : RIVER_EMISSIVE_INTENSITY}
+          opacity={isGalaxy ? (isLight ? 1 : 0.95) : 0.65}
+          emissive={isGalaxy ? "#ffffff" : accentFrom}
+          emissiveIntensity={isGalaxy ? (isLight ? GALAXY_LIGHT_EMISSIVE_INTENSITY : 0) : RIVER_EMISSIVE_INTENSITY}
           // Always render both faces: the geometry is an open dome, so
           // front-face-only rendering shows a hollow black interior
           // whenever a bell tumbles (or is simply viewed from below, as on
