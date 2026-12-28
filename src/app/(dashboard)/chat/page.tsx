@@ -15,7 +15,7 @@ import { useStudyifyChat } from "@/components/chat/use-studyify-chat";
 import { LimitNotice } from "@/components/chat/limit-notice";
 import { UsageMeter, useChatUsage } from "@/components/chat/usage-meter";
 import { isExhausted } from "@/lib/usage/types";
-import { DEFAULT_MODEL_ID, MODEL_IDS, MODEL_LABELS, isModelId, resolveModelId, type ModelId } from "@/lib/ai/model-ids";
+import { DEFAULT_MODEL_ID, MODEL_DESCRIPTIONS, MODEL_IDS, MODEL_LABELS, isModelId, resolveModelId, type ModelId } from "@/lib/ai/model-ids";
 import { readCache, writeCache } from "@/lib/client-cache";
 
 type ModelInfo = { id: string; label: string; description?: string; provider: string; available: boolean };
@@ -221,7 +221,13 @@ function ChatView() {
           busy={chat.busy}
           disabled={chat.loading}
           sendDisabled={!!allowanceNotice}
-          models={models.map((m) => ({ id: m.id, label: m.label, description: m.description }))}
+          models={
+            models.length > 0
+              ? models.map((m) => ({ id: m.id, label: m.label, description: m.description }))
+              : // Before /api/chat/models answers: the same plain-language labels,
+                // so the picker never flashes a technical id.
+                MODEL_IDS.map((id) => ({ id, label: MODEL_LABELS[id], description: MODEL_DESCRIPTIONS[id] }))
+          }
           selectedModel={model}
           onModelChange={(id) => isModelId(id) && setModel(id)}
           scopePicker={

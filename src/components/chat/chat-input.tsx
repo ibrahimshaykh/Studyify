@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, SendHorizontal, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MODEL_LABELS, isModelId } from "@/lib/ai/model-ids";
 import { cn } from "@/lib/utils";
 import { focusInitialOption, moveOptionFocus } from "./listbox-nav";
 
@@ -44,7 +45,10 @@ function ModelPicker({
     };
   }, [open]);
 
-  const selectedLabel = models.find((m) => m.id === selectedModel)?.label ?? selectedModel;
+  // Technical ids never reach the UI: fall back to the plain-language label.
+  const selectedLabel =
+    models.find((m) => m.id === selectedModel)?.label ??
+    (isModelId(selectedModel) ? MODEL_LABELS[selectedModel] : "Model");
 
   return (
     <div ref={rootRef} className="relative">

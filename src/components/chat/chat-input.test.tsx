@@ -28,6 +28,12 @@ function renderInput(overrides: Partial<Props> = {}) {
 }
 
 describe("ChatInput", () => {
+  it("shows the plain-language label, never the technical id, before the model list loads", () => {
+    renderInput({ models: [] });
+    expect(screen.getByText("Qwen (fast responses)")).toBeInTheDocument();
+    expect(screen.queryByText(/qwen-3\.8-27b/)).not.toBeInTheDocument();
+  });
+
   it("sends the typed message and calls onSend", () => {
     const { onSend } = renderInput();
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hello" } });
