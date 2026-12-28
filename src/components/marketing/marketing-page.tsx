@@ -1,6 +1,7 @@
 "use client";
 
 import { Spotlight } from "@/components/aceternity/spotlight";
+import { LightSky } from "@/components/layout/light-sky";
 import { AnimatedGradientText } from "@/components/magicui/animated-gradient-text";
 import { ArchitectureReveal } from "@/components/marketing/architecture-reveal";
 import { FeatureGrid } from "@/components/marketing/feature-grid";
@@ -11,17 +12,7 @@ import { ScrollHeroScene } from "@/components/marketing/scroll-hero-scene";
 export default function MarketingPage() {
   return (
     <div className="relative min-h-screen overflow-hidden">
-      {/* Light-mode only: a fully coloured pastel sky (no plain white, which is
-          harsh on the eyes) -- rose, lavender, sky and peach blooms over a
-          soft lilac-to-blush base. */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-20 dark:hidden"
-        style={{
-          background:
-            "radial-gradient(55% 50% at 12% 8%, #fecdd3 0%, transparent 70%), radial-gradient(50% 45% at 88% 14%, #ddd6fe 0%, transparent 70%), radial-gradient(55% 50% at 86% 88%, #bae6fd 0%, transparent 70%), radial-gradient(50% 45% at 10% 90%, #fed7aa 0%, transparent 70%), radial-gradient(40% 35% at 50% 100%, #fbcfe8 0%, transparent 70%), linear-gradient(160deg, #fdf2f8 0%, #f5f3ff 45%, #eff6ff 75%, #fff7ed 100%)",
-        }}
-      />
+      <LightSky className="-z-20" />
       <ScrollHeroScene />
       <Spotlight className="left-1/2 top-[-10rem] -translate-x-1/2" />
       <MarketingNav />

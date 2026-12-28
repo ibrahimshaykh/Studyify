@@ -163,6 +163,8 @@ function PlanktonField() {
     // Pastel hues at dark-mode alphas nearly disappear on the light page, so
     // the light theme draws the same jellies noticeably more opaque.
     let alphaBoost = 1;
+    // ...and slightly bigger, so they read as jellyfish against the sky.
+    let sizeBoost = 1;
     function readColors() {
       const styles = getComputedStyle(document.documentElement);
       palette = [
@@ -171,7 +173,9 @@ function PlanktonField() {
         hexToRgbTriplet(styles.getPropertyValue("--chart-3"), "45, 212, 191"),
         hexToRgbTriplet(styles.getPropertyValue("--chart-4"), "129, 140, 248"),
       ];
-      alphaBoost = document.documentElement.classList.contains("dark") ? 1 : 1.7;
+      const isDark = document.documentElement.classList.contains("dark");
+      alphaBoost = isDark ? 1 : 2.4;
+      sizeBoost = isDark ? 1 : 1.35;
     }
     readColors();
 
@@ -214,8 +218,8 @@ function PlanktonField() {
         const px = x + p.ox;
         const py = y + p.oy;
         const rgb = palette[p.colorIndex];
-        const r = p.radius;
-        const a = Math.min(0.85, p.alpha * alphaBoost);
+        const r = p.radius * sizeBoost;
+        const a = Math.min(0.95, p.alpha * alphaBoost);
         // Bell contraction: wide-and-flat <-> narrow-and-tall, like a resting
         // jellyfish pulse. Per-particle frequency + phase desyncs the bloom.
         const s = Math.sin(t * p.pulseFreq + p.phase);

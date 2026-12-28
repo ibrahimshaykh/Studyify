@@ -146,7 +146,7 @@ export function Sidebar() {
     // stop partway down the page with a hard corner. Flexbox's default
     // align-items: stretch is what actually pins it to the full column.
     <motion.nav
-      className="flex shrink-0 flex-col self-stretch border-r border-sidebar-border bg-sidebar/70 p-4"
+      className="flex shrink-0 flex-col self-stretch border-r border-sidebar-border bg-sidebar/35 p-4 dark:bg-sidebar/70"
       initial={false}
       animate={{ width: railCollapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH }}
       transition={prefersReducedMotion ? { duration: 0 } : WIDTH_SPRING}

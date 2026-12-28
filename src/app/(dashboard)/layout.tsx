@@ -1,6 +1,7 @@
 import { AccountMenu } from "@/components/layout/account-menu";
 import { Spotlight } from "@/components/aceternity/spotlight";
 import { AbyssBackdrop } from "@/components/layout/abyss-backdrop";
+import { LightSky } from "@/components/layout/light-sky";
 import { PageEnter } from "@/components/layout/page-enter";
 import { Sidebar } from "@/components/layout/sidebar";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -20,15 +21,18 @@ export default function DashboardLayout({
   // without it that ordering is left to default painting rules and the
   // backdrop can vanish behind the opaque dark background.
   return (
-    <div className="relative isolate flex min-h-screen bg-background/70 dark:bg-background">
+    <div className="relative isolate flex min-h-screen bg-background">
+      {/* Light mode: the landing page's coloured pastel sky instead of white.
+          First of the -z-10 layers, so the aurora and abyss paint above it. */}
+      <LightSky className="-z-10" />
       {/* Ambient aurora: low-opacity accent glows anchoring three corners,
           sharing the landing page's color DNA with zero motion cost -- pure
           CSS, fixed, behind everything. The bottom-left glow keeps the
           space under short pages from reading as a dead black void. */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-        <Spotlight className="-left-80 -top-96 opacity-10 dark:opacity-15" />
-        <Spotlight className="-bottom-96 -right-80 opacity-10 dark:opacity-15" />
-        <Spotlight className="-bottom-96 -left-80 opacity-10 dark:opacity-12" />
+        <Spotlight className="-left-80 -top-96 opacity-20 dark:opacity-15" />
+        <Spotlight className="-bottom-96 -right-80 opacity-25 dark:opacity-15" />
+        <Spotlight className="-bottom-96 -left-80 opacity-20 dark:opacity-12" />
       </div>
       {/* Deep-ocean ambience: pulsing blurred jellyfish silhouette +
           plankton canvas, painted above the aurora, still behind content. */}
