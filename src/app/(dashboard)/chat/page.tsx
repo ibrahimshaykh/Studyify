@@ -1,7 +1,10 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
+import type { Citation } from "@/lib/rag/types";
+import { SourceViewerProvider } from "@/components/chat/source-viewer-context";
 import { ChatInput } from "@/components/chat/chat-input";
 import { ChatThread } from "@/components/chat/chat-thread";
 import { ConversationSidebar, type ConversationSummary } from "@/components/chat/conversation-sidebar";
@@ -25,6 +28,12 @@ const MODELS_KEY = "api:/api/chat/models";
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 const NOTES_PAGE_SIZE = 50;
 const NOTES_MAX_PAGES = 4;
+
+// pdfjs-dist is large and browser-only: loaded the first time a PDF citation is opened.
+const SourcePanel = dynamic(() => import("@/components/chat/source-panel"), { ssr: false });
+
+/** The citation shown in the source panel, the chip that opened it, and the conversation it belongs to. */
+type OpenSource = { citation: Citation; trigger: HTMLElement; conversationId: string | null };
 
 /**
  * Ready notes for the scope picker's names and choices (first few pages of the notes list).
@@ -57,6 +66,7 @@ function ChatView() {
   const [noteIds, setNoteIds] = useState<string[]>([]);
   // Phone layout: the conversation list lives in an overlay drawer.
   const [listOpen, setListOpen] = useState(false);
+  const [source, setSource] = useState<OpenSource | null>(null);
 
   const setConversations = useCallback((next: (prev: ConversationSummary[]) => ConversationSummary[]) => {
     setConversationsState((prev) => writeCache(CONVERSATIONS_KEY, next(prev)));
@@ -116,13 +126,26 @@ function ChatView() {
     );
   }
 
+  const conversationId = chat.conversationId;
+  function openSource(citation: Citation, trigger: HTMLElement) {
+    setSource({ citation, trigger, conversationId });
+  }
+  function closeSource() {
+    setSource(null);
+    if (source?.trigger.isConnected) source.trigger.focus();
+  }
+  // A source opened in another conversation never shows in this one.
+  const shownSource = source && source.conversationId === conversationId ? source : null;
+
   function openConversation(id: string) {
     setListOpen(false);
+    setSource(null);
     void chat.openConversation(id);
   }
 
   function startNewChat() {
     setListOpen(false);
+    setSource(null);
     setNoteIds([]);
     void chat.newChat();
   }
@@ -198,51 +221,59 @@ function ChatView() {
           />
         </div>
       )}
-      <div className="flex min-w-0 flex-1 flex-col gap-4 p-4">
-        <button
-          type="button"
-          onClick={() => setListOpen(true)}
-          className="self-start rounded-lg border border-border bg-card/60 px-3 py-1.5 text-xs text-foreground transition-colors duration-150 hover:border-accent-from/60 focus:outline-none focus-visible:border-accent-from/60 md:hidden"
-        >
-          Chats
-        </button>
-        <ChatThread
-          messages={chat.messages}
-          status={chat.status}
-          errorText={chat.errorText ?? chat.loadError}
-          onRetry={chat.errorText ? () => void chat.retry() : undefined}
-          loading={chat.loading}
-          limitNotice={limitNotice}
-        />
-        {allowanceNotice}
-        <ChatInput
-          onSend={(text) => void chat.send(text)}
-          onStop={() => void chat.stop()}
-          busy={chat.busy}
-          disabled={chat.loading}
-          sendDisabled={!!allowanceNotice}
-          models={
-            models.length > 0
-              ? models.map((m) => ({ id: m.id, label: m.label, description: m.description }))
-              : // Before /api/chat/models answers: the same plain-language labels,
-                // so the picker never flashes a technical id.
-                MODEL_IDS.map((id) => ({ id, label: MODEL_LABELS[id], description: MODEL_DESCRIPTIONS[id] }))
-          }
-          selectedModel={model}
-          onModelChange={(id) => isModelId(id) && setModel(id)}
-          scopePicker={
-            <NoteScopePicker
-              notes={scopeNotes.notes}
-              status={scopeNotes.status}
-              onRetry={retryNotes}
-              selected={noteIds}
-              onChange={setNoteIds}
-              disabled={chat.busy || chat.loading}
-            />
-          }
-        />
-        <UsageMeter models={usage.models} modelId={model} className="-mt-2" />
-      </div>
+      <SourceViewerProvider onOpen={openSource}>
+        <div className="flex min-w-0 flex-1 flex-col gap-4 p-4">
+          <button
+            type="button"
+            onClick={() => setListOpen(true)}
+            className="self-start rounded-lg border border-border bg-card/60 px-3 py-1.5 text-xs text-foreground transition-colors duration-150 hover:border-accent-from/60 focus:outline-none focus-visible:border-accent-from/60 md:hidden"
+          >
+            Chats
+          </button>
+          <ChatThread
+            messages={chat.messages}
+            status={chat.status}
+            errorText={chat.errorText ?? chat.loadError}
+            onRetry={chat.errorText ? () => void chat.retry() : undefined}
+            loading={chat.loading}
+            limitNotice={limitNotice}
+          />
+          {allowanceNotice}
+          <ChatInput
+            onSend={(text) => void chat.send(text)}
+            onStop={() => void chat.stop()}
+            busy={chat.busy}
+            disabled={chat.loading}
+            sendDisabled={!!allowanceNotice}
+            models={
+              models.length > 0
+                ? models.map((m) => ({ id: m.id, label: m.label, description: m.description }))
+                : // Before /api/chat/models answers: the same plain-language labels,
+                  // so the picker never flashes a technical id.
+                  MODEL_IDS.map((id) => ({ id, label: MODEL_LABELS[id], description: MODEL_DESCRIPTIONS[id] }))
+            }
+            selectedModel={model}
+            onModelChange={(id) => isModelId(id) && setModel(id)}
+            scopePicker={
+              <NoteScopePicker
+                notes={scopeNotes.notes}
+                status={scopeNotes.status}
+                onRetry={retryNotes}
+                selected={noteIds}
+                onChange={setNoteIds}
+                disabled={chat.busy || chat.loading}
+              />
+            }
+          />
+          <UsageMeter models={usage.models} modelId={model} className="-mt-2" />
+        </div>
+      </SourceViewerProvider>
+      {shownSource && (
+        // Beside the chat on md+; a full-screen sheet on phones.
+        <div className="fixed inset-0 z-40 bg-background md:static md:z-auto md:w-[45%] md:min-w-95 md:shrink-0 md:border-l md:border-border md:bg-transparent">
+          <SourcePanel citation={shownSource.citation} onClose={closeSource} />
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import type { Citation } from "@/lib/rag/types";
 import { splitCitationMarkers } from "./citation-badges";
@@ -50,9 +50,14 @@ function markdownComponents(citations: Citation[]): Components {
   };
 }
 
-/** Assistant reply text, rendered as Markdown with `[Sn]` markers turned into citation badges. */
+/**
+ * Assistant reply text, rendered as Markdown with `[Sn]` markers turned into citation badges.
+ * The component map is memoized: a fresh map is a fresh set of component types, which would remount the
+ * whole message (and every citation chip in it) on each parent render.
+ */
 export function MarkdownMessage({ text, citations }: { text: string; citations: Citation[] }) {
-  return <ReactMarkdown components={markdownComponents(citations)}>{text}</ReactMarkdown>;
+  const components = useMemo(() => markdownComponents(citations), [citations]);
+  return <ReactMarkdown components={components}>{text}</ReactMarkdown>;
 }
 
 /** Plain Markdown with no citations (summaries have none). */
