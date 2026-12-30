@@ -85,6 +85,8 @@ function cleanCitation(c: Citation): Citation {
     score: c.score,
   };
   if (c.sourceUrl) out.sourceUrl = c.sourceUrl;
+  if (c.chunkId) out.chunkId = String(c.chunkId);
+  if (c.page && typeof c.page.start === "number") out.page = { start: c.page.start, end: c.page.end ?? c.page.start };
   return out;
 }
 

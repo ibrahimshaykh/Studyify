@@ -28,6 +28,21 @@ describe("ChatMessage model", () => {
     expect(m.validateSync()).toBeUndefined();
     expect(m.citations[0].locLabel).toBe("");
   });
+  it("stores a citation's chunkId and page range, and leaves page unset when absent", () => {
+    const m = new ChatMessage({
+      conversationId: new Types.ObjectId(),
+      userId: "u",
+      role: "assistant",
+      citations: [
+        { id: "S1", noteId: "n1", sourceName: "a.pdf", locLabel: "pp. 3–4", snippet: "s", score: 0.9, chunkId: "c1", page: { start: 3, end: 4 } },
+        { id: "S2", noteId: "n1", sourceName: "b.docx", locLabel: "Intro", snippet: "s", score: 0.9 },
+      ],
+    });
+    expect(m.validateSync()).toBeUndefined();
+    const [pdf, docx] = m.toObject().citations;
+    expect(pdf).toMatchObject({ chunkId: "c1", page: { start: 3, end: 4 } });
+    expect(docx.page).toBeUndefined();
+  });
   it("defaults a missing citation locLabel to an empty string", () => {
     const m = new ChatMessage({
       conversationId: new Types.ObjectId(),

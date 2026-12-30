@@ -240,6 +240,10 @@ export async function retrieveWithTexts(opts: RetrieveOptions): Promise<Retrieva
       locLabel: h.loc.label,
       snippet: makeSnippet(h.text),
       score: h.score,
+      chunkId: h.chunkId,
+      ...(h.loc.kind === "page" && typeof h.loc.start === "number"
+        ? { page: { start: h.loc.start, end: h.loc.end ?? h.loc.start } }
+        : {}),
     };
   });
   return { citations, texts };
