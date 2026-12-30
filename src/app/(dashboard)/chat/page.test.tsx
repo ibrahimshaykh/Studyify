@@ -388,6 +388,17 @@ describe("PDF source panel", () => {
     expect(chip).toHaveFocus();
   });
 
+  it("with a source open, the conversation list moves into the Chats drawer below xl", async () => {
+    const list = () => screen.getByRole("navigation", { name: "Conversations" });
+    search = `c=${CONV}`;
+    await openSaved();
+    expect(list()).toHaveClass("hidden", "xl:flex");
+    expect(list()).not.toHaveClass("md:flex");
+    expect(screen.getByRole("button", { name: "Chats" })).toHaveClass("xl:hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Close source" }));
+    expect(list()).toHaveClass("md:flex");
+  });
+
   it("closes the panel when a new chat starts", async () => {
     await openSaved();
     fireEvent.click(screen.getAllByRole("button", { name: "New chat" })[0]);

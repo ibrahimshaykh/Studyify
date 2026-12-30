@@ -211,9 +211,10 @@ function ChatView() {
     <div className="flex h-[calc(100dvh-7.25rem)]">
       {/* Every other dashboard page has a visible h1; chat's layout has no room for one. */}
       <h1 className="sr-only">Chat</h1>
-      <ConversationSidebar className="hidden md:flex" {...sidebarProps} />
+      {/* With a source open the chat needs the room: the list becomes the drawer below xl too. */}
+      <ConversationSidebar className={shownSource ? "hidden xl:flex" : "hidden md:flex"} {...sidebarProps} />
       {listOpen && (
-        <div className="fixed inset-0 z-30 md:hidden">
+        <div className={`fixed inset-0 z-30 ${shownSource ? "xl:hidden" : "md:hidden"}`}>
           <div aria-hidden="true" className="absolute inset-0 bg-black/50" onClick={() => setListOpen(false)} />
           <ConversationSidebar
             className="absolute inset-y-0 left-0 w-72 border-r border-border bg-background shadow-2xl"
@@ -226,7 +227,7 @@ function ChatView() {
           <button
             type="button"
             onClick={() => setListOpen(true)}
-            className="self-start rounded-lg border border-border bg-card/60 px-3 py-1.5 text-xs text-foreground transition-colors duration-150 hover:border-accent-from/60 focus:outline-none focus-visible:border-accent-from/60 md:hidden"
+            className={`self-start rounded-lg border border-border bg-card/60 px-3 py-1.5 text-xs text-foreground transition-colors duration-150 hover:border-accent-from/60 focus:outline-none focus-visible:border-accent-from/60 ${shownSource ? "xl:hidden" : "md:hidden"}`}
           >
             Chats
           </button>
