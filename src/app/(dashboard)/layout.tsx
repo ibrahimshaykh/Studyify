@@ -2,6 +2,7 @@ import { AccountMenu } from "@/components/layout/account-menu";
 import { Spotlight } from "@/components/aceternity/spotlight";
 import { AbyssBackdrop } from "@/components/layout/abyss-backdrop";
 import { LightSky } from "@/components/layout/light-sky";
+import { MobileTabBar } from "@/components/layout/mobile-tab-bar";
 import { PageEnter } from "@/components/layout/page-enter";
 import { Sidebar } from "@/components/layout/sidebar";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -50,12 +51,14 @@ export default function DashboardLayout({
           <ThemeToggle />
           <AccountMenu />
         </header>
-        <main className="flex-1 p-4 sm:p-6">
+        {/* Below md the bottom tab bar overlays the page: pad past it (4rem bar + safe area). */}
+        <main className="flex-1 px-4 pt-4 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-6 md:pb-6">
           <div className="mx-auto w-full max-w-6xl">
             <PageEnter>{children}</PageEnter>
           </div>
         </main>
       </div>
+      <MobileTabBar />
     </div>
   );
 }
