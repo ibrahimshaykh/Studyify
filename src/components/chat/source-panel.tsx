@@ -114,7 +114,7 @@ function PdfPage({
       data-testid="pdf-page"
       data-page={pageNumber}
       className="relative mx-auto mb-3 overflow-hidden bg-white shadow-sm ring-1 ring-black/10 last:mb-0"
-      style={{ width, aspectRatio: `1 / ${doc.aspectRatio}` }}
+      style={{ width, height: Math.round(width * (doc.pageAspectRatios[pageNumber - 1] ?? 1)) }}
     >
       <canvas ref={canvasRef} className="block h-full w-full" />
       <div
