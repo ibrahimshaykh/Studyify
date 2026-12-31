@@ -23,6 +23,13 @@ describe("Sidebar", () => {
     expect(screen.getByRole("link", { name: "Chat" })).not.toHaveAttribute("aria-current");
   });
 
+  it("hides the rail on phone widths, where the bottom tab bar takes over", () => {
+    render(<Sidebar />);
+    const rail = screen.getByRole("navigation", { name: "Main navigation" });
+    expect(rail).toHaveClass("hidden");
+    expect(rail).toHaveClass("md:flex");
+  });
+
   it("renders the Studify wordmark linking to the dashboard", () => {
     render(<Sidebar />);
     expect(screen.getByRole("link", { name: "Studify" })).toHaveAttribute("href", "/dashboard");

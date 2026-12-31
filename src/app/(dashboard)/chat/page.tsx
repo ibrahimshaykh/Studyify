@@ -207,8 +207,8 @@ function ChatView() {
 
   return (
     // Fixed height (viewport minus header + main padding) so messages scroll inside this pane and the
-    // input stays pinned at the bottom.
-    <div className="flex h-[calc(100dvh-7.25rem)]">
+    // input stays pinned at the bottom. Below md it also clears the bottom tab bar (4rem + safe area).
+    <div className="flex h-[calc(100dvh-7.25rem)] max-md:h-[calc(100dvh-11.25rem-env(safe-area-inset-bottom))]">
       {/* Every other dashboard page has a visible h1; chat's layout has no room for one. */}
       <h1 className="sr-only">Chat</h1>
       {/* With a source open the chat needs the room: the list becomes the drawer below 2xl too. */}
