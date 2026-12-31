@@ -6,6 +6,8 @@ export type Segment = { text: string; loc: Loc };
 
 export type ChunkDraft = { text: string; loc: Loc; chunkIndex: number };
 
+export type PageRange = { start: number; end: number };
+
 export type Citation = {
   id: string;
   noteId: string;
@@ -14,6 +16,10 @@ export type Citation = {
   locLabel: string;
   snippet: string;
   score: number;
+  /** The chunk this citation came from (absent on citations saved before it existed). */
+  chunkId?: string;
+  /** PDF pages the chunk spans; set only for PDF (`loc.kind === "page"`) sources. */
+  page?: PageRange;
 };
 
 /** "waiting": indexing is paused by the embedding rate limit until the note's `resumeAt`. */

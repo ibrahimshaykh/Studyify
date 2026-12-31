@@ -11,6 +11,9 @@ const citationSchema = new Schema(
     // "" on migrated legacy citations (scripts/migrate-conversations.ts).
     snippet: { type: String, default: "" },
     score: { type: Number, required: true },
+    // Absent on citations saved before the PDF source panel.
+    chunkId: { type: String },
+    page: { type: new Schema({ start: Number, end: Number }, { _id: false }), default: undefined },
   },
   { _id: false }
 );

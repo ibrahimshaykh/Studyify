@@ -1,7 +1,11 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useContext, type ReactNode } from "react";
 import Link from "next/link";
 import type { Citation } from "@/lib/rag/types";
+import { pdfPageRange } from "@/lib/chat/pdf-citation";
 import { cn } from "@/lib/utils";
+import { SourceViewerContext } from "./source-viewer-context";
 
 /** Only the exact `[S<digits>]` form is a citation; anything looser stays plain text. */
 const CITATION_MARK = /\[S(\d+)\]/g;
@@ -27,6 +31,21 @@ export function SourceLink({
   children: ReactNode;
   label?: string;
 }) {
+  const openSource = useContext(SourceViewerContext);
+  // PDF sources open beside the chat (with the passage highlighted) when the page offers a viewer.
+  if (openSource && pdfPageRange(citation)) {
+    return (
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        className={cn("cursor-pointer", className)}
+        onClick={(e) => openSource(citation, e.currentTarget)}
+      >
+        {children}
+      </button>
+    );
+  }
   const { href, external } = citationHref(citation);
   if (external) {
     return (

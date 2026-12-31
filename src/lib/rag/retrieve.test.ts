@@ -275,6 +275,17 @@ describe("retrieve citations", () => {
     expect(texts.get("S2")).toBe(r1.text);
   });
 
+  it("carries the chunk id, and the page range for PDF (page) hits only", async () => {
+    const pdf = { ...row({ noteId: N1, text: "Cells divide using spindles.", score: 0.9 }), loc: { kind: "page", start: 3, end: 4, label: "pp. 3–4" } };
+    const slide = { ...row({ noteId: N2, text: "Mitosis splits the nucleus.", score: 0.85 }), loc: { kind: "slide", start: 2, end: 2, label: "Slide 2" } };
+    aggregateMock.mockResolvedValue([pdf, slide]);
+    const citations = await retrieve({ userId: USER, query: "q words" });
+    const byNote = new Map(citations.map((c) => [c.noteId, c]));
+    expect(byNote.get(N1)).toMatchObject({ chunkId: String(pdf._id), page: { start: 3, end: 4 } });
+    expect(byNote.get(N2)).toMatchObject({ chunkId: String(slide._id) });
+    expect(byNote.get(N2)).not.toHaveProperty("page");
+  });
+
   it("returns at most k citations", async () => {
     aggregateMock.mockResolvedValue(
       Array.from({ length: 10 }, (_, i) => row({ noteId: N1, text: `alpha${i} beta${i} gamma${i} delta${i}`, score: 0.9 - i * 0.005 })),

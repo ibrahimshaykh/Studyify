@@ -154,6 +154,19 @@ describe("loadHistory", () => {
     expect(convFindOne).not.toHaveBeenCalled();
   });
 
+  it("keeps a citation's chunkId and page range; citations without them load without those keys", async () => {
+    const pdfCite = { ...CITE, chunkId: "507f1f77bcf86cd799439099", page: { start: 3, end: 4 } };
+    const rows = [
+      { _id: new Types.ObjectId(), role: "assistant", parts: [{ type: "text", text: "A [S1] [S2]." }], citations: [pdfCite, { ...CITE, id: "S2" }], createdAt: new Date() },
+    ];
+    msgFind.mockReturnValue(query(rows));
+    const [msg] = await loadHistory(CONV, USER, 20);
+    const part = msg.parts.find((p) => p.type === "data-citations") as { data: Citation[] };
+    expect(part.data[0]).toEqual(pdfCite);
+    expect(part.data[1]).not.toHaveProperty("chunkId");
+    expect(part.data[1]).not.toHaveProperty("page");
+  });
+
   it("maps legacy embedded messages on the fly when there are no ChatMessage rows", async () => {
     msgFind.mockReturnValue(query([]));
     const legacy = {

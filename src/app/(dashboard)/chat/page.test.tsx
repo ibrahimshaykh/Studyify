@@ -9,6 +9,18 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(search),
 }));
 
+// The real panel draws PDFs with pdfjs-dist; here it only shows which citation it was opened with.
+vi.mock("@/components/chat/source-panel", () => ({
+  default: ({ citation, onClose }: { citation: { id: string }; onClose: () => void }) => (
+    <aside aria-label="Source">
+      Showing {citation.id}
+      <button type="button" onClick={onClose}>
+        Close source
+      </button>
+    </aside>
+  ),
+}));
+
 import { clearCache } from "@/lib/client-cache";
 import ChatPage from "./page";
 
@@ -19,6 +31,7 @@ const NOTE_GONE = "507f1f77bcf86cd799439014";
 
 let notesFail = false;
 let savedNoteIds: string[] = [];
+let savedMessages: object[] = [];
 
 function sse(chunks: object[]): Response {
   const text = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
@@ -33,6 +46,7 @@ beforeEach(() => {
   search = "";
   notesFail = false;
   savedNoteIds = [];
+  savedMessages = [];
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/chat/conversations") return Response.json({ conversations: [] });
     if (url === "/api/chat/models")
@@ -55,7 +69,7 @@ beforeEach(() => {
         ],
       });
     if (url === `/api/chat/conversations/${CONV}`)
-      return Response.json({ conversation: { _id: CONV, title: "Saved", noteIds: savedNoteIds }, messages: [] });
+      return Response.json({ conversation: { _id: CONV, title: "Saved", noteIds: savedNoteIds }, messages: savedMessages });
     if (url.startsWith("/api/notes?") && notesFail) return Response.json({ error: { code: "X", message: "down" } }, { status: 500 });
     if (url.startsWith("/api/notes?"))
       return Response.json({
@@ -344,6 +358,51 @@ describe("Chat page", () => {
     const body = JSON.parse(fetchMock.mock.calls.find(([url]) => url === "/api/chat")![1].body as string);
     expect(body.conversationId).toBe(CONV);
     expect(body.noteIds).toEqual([]);
+  });
+});
+
+describe("PDF source panel", () => {
+  const pdfCite = { id: "S1", noteId: NOTE_READY, sourceName: "Biology.pdf", locLabel: "p. 2", snippet: "Mitosis…", score: 0.9, page: { start: 2, end: 2 } };
+
+  async function openSaved() {
+    search = `c=${CONV}`;
+    savedMessages = [
+      { id: "u1", role: "user", parts: [{ type: "text", text: "What is mitosis?" }] },
+      { id: "a1", role: "assistant", parts: [{ type: "data-citations", data: [pdfCite] }, { type: "text", text: "Cell division [S1]." }] },
+    ];
+    render(<ChatPage />);
+    const chip = await screen.findByRole("button", { name: /^Source S1/ });
+    fireEvent.click(chip);
+    expect(await screen.findByRole("complementary", { name: "Source" })).toHaveTextContent("Showing S1");
+    return chip;
+  }
+
+  it("opens the panel when a PDF citation is clicked", async () => {
+    await openSaved();
+  });
+
+  it("closing returns focus to the clicked chip", async () => {
+    const chip = await openSaved();
+    fireEvent.click(screen.getByRole("button", { name: "Close source" }));
+    expect(screen.queryByRole("complementary", { name: "Source" })).not.toBeInTheDocument();
+    expect(chip).toHaveFocus();
+  });
+
+  it("with a source open, the conversation list moves into the Chats drawer below 2xl", async () => {
+    const list = () => screen.getByRole("navigation", { name: "Conversations" });
+    search = `c=${CONV}`;
+    await openSaved();
+    expect(list()).toHaveClass("hidden", "2xl:flex");
+    expect(list()).not.toHaveClass("md:flex");
+    expect(screen.getByRole("button", { name: "Chats" })).toHaveClass("2xl:hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Close source" }));
+    expect(list()).toHaveClass("md:flex");
+  });
+
+  it("closes the panel when a new chat starts", async () => {
+    await openSaved();
+    fireEvent.click(screen.getAllByRole("button", { name: "New chat" })[0]);
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Source" })).not.toBeInTheDocument());
   });
 });
 
