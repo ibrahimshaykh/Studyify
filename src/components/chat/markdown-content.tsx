@@ -1,7 +1,12 @@
 import { Fragment, useMemo, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import type { Citation } from "@/lib/rag/types";
 import { splitCitationMarkers } from "./citation-badges";
+import { normalizeMath } from "@/lib/chat/normalize-math";
 import { cn } from "@/lib/utils";
 
 /** Walks rendered markdown children, replacing `[Sn]` markers in every text leaf with a citation badge. */
@@ -42,6 +47,17 @@ function markdownComponents(citations: Citation[]): Components {
     pre: ({ children }) => (
       <pre className="mb-2 overflow-x-auto rounded-md bg-foreground/10 p-2 text-[0.85em] last:mb-0">{children}</pre>
     ),
+    table: ({ children }) => (
+      <div className="mb-2 overflow-x-auto rounded-md border border-border last:mb-0">
+        <table className="w-full border-collapse text-left text-[0.92em]">{children}</table>
+      </div>
+    ),
+    thead: ({ children }) => <thead className="bg-foreground/5">{children}</thead>,
+    th: ({ children }) => (
+      <th className="min-w-28 border-b border-border px-3 py-1.5 font-semibold">{inject(children)}</th>
+    ),
+    td: ({ children }) => <td className="min-w-28 border-t border-border px-3 py-1.5 align-top">{inject(children)}</td>,
+    del: ({ children }) => <del className="text-muted-foreground">{inject(children)}</del>,
     a: ({ href, children }) => (
       <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
         {children}
@@ -50,6 +66,11 @@ function markdownComponents(citations: Citation[]): Components {
   };
 }
 
+/** GitHub-flavoured Markdown (tables, strikethrough) plus `$…$` / `$$…$$` math typeset by KaTeX. */
+const remarkPlugins: Options["remarkPlugins"] = [remarkGfm, remarkMath];
+// A malformed formula renders as its (red) source instead of throwing and losing the whole message.
+const rehypePlugins: Options["rehypePlugins"] = [[rehypeKatex, { throwOnError: false, strict: "ignore" }]];
+
 /**
  * Assistant reply text, rendered as Markdown with `[Sn]` markers turned into citation badges.
  * The component map is memoized: a fresh map is a fresh set of component types, which would remount the
@@ -57,10 +78,18 @@ function markdownComponents(citations: Citation[]): Components {
  */
 export function MarkdownMessage({ text, citations }: { text: string; citations: Citation[] }) {
   const components = useMemo(() => markdownComponents(citations), [citations]);
-  return <ReactMarkdown components={components}>{text}</ReactMarkdown>;
+  return (
+    <ReactMarkdown components={components} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}>
+      {normalizeMath(text)}
+    </ReactMarkdown>
+  );
 }
 
 /** Plain Markdown with no citations (summaries have none). */
 export function MarkdownText({ text }: { text: string }) {
-  return <ReactMarkdown components={markdownComponents([])}>{text}</ReactMarkdown>;
+  return (
+    <ReactMarkdown components={markdownComponents([])} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}>
+      {normalizeMath(text)}
+    </ReactMarkdown>
+  );
 }

@@ -211,3 +211,10 @@
 ::view-transition-old(root) {
   animation: none;
 }
+
+/* Long display formulas in chat answers and summaries scroll sideways instead of overflowing their bubble. */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.25rem;
+}
