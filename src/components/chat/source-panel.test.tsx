@@ -27,7 +27,7 @@ const cite: Citation = {
 function fakeDoc(pages: Record<number, string[]>, numPages = Object.keys(pages).length): PdfDoc & { renderPage: ReturnType<typeof vi.fn> } {
   return {
     numPages,
-    aspectRatio: 1.3,
+    pageAspectRatios: Array.from({ length: numPages }, () => 1.3),
     renderPage: vi.fn(async (n: number, _canvas: HTMLCanvasElement, layer: HTMLElement) => {
       const items = pages[n] ?? [];
       const spans = items.map((text) => {
@@ -103,6 +103,18 @@ describe("SourcePanel", () => {
     expect(scrollIntoView).toHaveBeenCalled();
     expect(scrollIntoView.mock.contexts.at(-1)).toBe(mark);
     expect(screen.queryByText("Before.", { selector: "mark" })).not.toBeInTheDocument();
+  });
+
+  it("sizes each page box from that page's own dimensions when page sizes differ", async () => {
+    // Slides 1–22 at 4:3, the rest A4 landscape: one shared ratio stretches half the deck (and its highlights).
+    const doc = { ...fakeDoc({ 1: [], 2: ["Mitosis splits the nucleus into two."] }), pageAspectRatios: [0.75, 0.5] };
+    loads(doc);
+    render(<SourcePanel citation={cite} onClose={() => {}} />);
+    await screen.findByText("Mitosis splits the nucleus into two.", { selector: "mark" });
+    const [first, second] = screen.getAllByTestId("pdf-page");
+    // jsdom has no layout, so the panel uses its 600px fallback width.
+    expect(first.style.height).toBe("450px");
+    expect(second.style.height).toBe("300px");
   });
 
   it("wraps only the matched part of a partially matching item", async () => {

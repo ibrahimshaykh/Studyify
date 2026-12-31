@@ -1,4 +1,5 @@
 import { getDocument, GlobalWorkerOptions, TextLayer, type RenderTask } from "pdfjs-dist";
+import { layerRotation } from "./layer-rotation";
 
 // The worker file ships inside pdfjs-dist; the bundler emits it as an asset from this URL reference.
 if (typeof window !== "undefined" && !GlobalWorkerOptions.workerSrc) {
@@ -10,8 +11,8 @@ export type RenderedPage = { items: string[]; spans: HTMLElement[] };
 
 export type PdfDoc = {
   numPages: number;
-  /** Page 1's height / width, used to size placeholders for pages not drawn yet. */
-  aspectRatio: number;
+  /** Each page's height / width as drawn (rotation applied), index 0 = page 1: pages of one PDF can differ in size. */
+  pageAspectRatios: number[];
   /** Draws page `pageNumber` at `width` CSS px into `canvas`, and its selectable text into `textLayer`. */
   renderPage(pageNumber: number, canvas: HTMLCanvasElement, textLayer: HTMLElement, width: number): Promise<RenderedPage>;
 };
@@ -23,10 +24,15 @@ export function loadPdf(url: string): { promise: Promise<PdfDoc>; destroy(): voi
   const active = new WeakMap<HTMLCanvasElement, RenderTask>();
 
   const promise = loading.promise.then(async (doc): Promise<PdfDoc> => {
-    const first = (await doc.getPage(1)).getViewport({ scale: 1 });
+    const pageAspectRatios = await Promise.all(
+      Array.from({ length: doc.numPages }, async (_, i) => {
+        const { width, height } = (await doc.getPage(i + 1)).getViewport({ scale: 1 });
+        return height / width;
+      }),
+    );
     return {
       numPages: doc.numPages,
-      aspectRatio: first.height / first.width,
+      pageAspectRatios,
       async renderPage(pageNumber, canvas, textLayer, width) {
         const page = await doc.getPage(pageNumber);
         const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
@@ -46,6 +52,9 @@ export function loadPdf(url: string): { promise: Promise<PdfDoc>; destroy(): voi
         textLayer.style.setProperty("--scale-round-y", "1px");
         const layer = new TextLayer({ textContentSource: page.streamTextContent(), container: textLayer, viewport });
         await layer.render();
+        // The layer is laid out in the page's unrotated frame; turn it onto the drawn (rotated) canvas.
+        textLayer.style.transformOrigin = "0 0";
+        textLayer.style.transform = layerRotation(viewport.rotation);
         return { items: [...layer.textContentItemsStr], spans: [...layer.textDivs] };
       },
     };
